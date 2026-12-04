@@ -3,8 +3,6 @@ package com.stomo.builder.engine
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
-import android.os.Process as AndroidProcess
-import android.system.Os
 import com.stomo.builder.model.BuildOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -276,7 +274,7 @@ class StomoEngine(private val context: Context) {
                 .toList()
             if (generatedImages.isNotEmpty()) {
                 runRootProcess(
-                    listOf("chown", "${AndroidProcess.myUid()}:${Os.getgid()}") +
+                    listOf("chown", "0:0") +
                         generatedImages.map { it.absolutePath },
                     emptyMap(),
                     onLog,
