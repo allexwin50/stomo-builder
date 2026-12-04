@@ -198,6 +198,11 @@ class StomoEngine(private val context: Context) {
                 }
                 partitionTypes[partition] = imageFile to fsType
             }
+            val fileContexts = if (partitionTypes.values.any { it.second == FsType.EROFS }) {
+                prepareErofsFileContexts(onLog)
+            } else {
+                null
+            }
 
             onLog(">>> [5/11] Executando os scripts (exceto fix-wallpapers)...")
             val scriptEnv = options.toEnvironmentMap().toMutableMap().apply {
@@ -228,7 +233,7 @@ class StomoEngine(private val context: Context) {
             val firmwareDir = flashXml.parentFile
 
             onLog(">>> [9/11] Recompilando as quatro imagens como sparse...")
-            compilePartitionImages(partitionTypes, firmwareDir, onLog)
+            compilePartitionImages(partitionTypes, firmwareDir, fileContexts, onLog)
 
             onLog(">>> [10/11] Patcheando os vbmetas...")
             if (options.patchVbmeta) {
@@ -575,6 +580,7 @@ class StomoEngine(private val context: Context) {
     private fun compilePartitionImages(
         partitionTypes: Map<String, Pair<File, FsType>>,
         firmwareDir: File,
+        fileContexts: File?,
         onLog: (String) -> Unit
     ) {
         for ((partition, source) in partitionTypes) {
@@ -588,8 +594,17 @@ class StomoEngine(private val context: Context) {
 
             when (fsType) {
                 FsType.EROFS -> {
+                    val contextsFile = fileContexts
+                        ?: throw IllegalStateException("Arquivo de contextos SELinux ausente para $partition.")
                     runRootProcess(
-                        listOf(mkfsErofsBin, "-z", "lz4", rawImage.absolutePath, partitionDir.absolutePath),
+                        listOf(
+                            mkfsErofsBin,
+                            "-z", "lz4",
+                            "--file-contexts=${contextsFile.absolutePath}",
+                            "--mount-point=${partition.removeSuffix("_a")}",
+                            rawImage.absolutePath,
+                            partitionDir.absolutePath
+                        ),
                         emptyMap(),
                         onLog
                     )
@@ -651,6 +666,36 @@ class StomoEngine(private val context: Context) {
             }
             onLog("[OK] ${sparseImage.name} gerada (${sparseImage.length()} bytes sparse).")
         }
+    }
+
+    private fun prepareErofsFileContexts(onLog: (String) -> Unit): File {
+        val contextFiles = extractedDir.walkTopDown()
+            .filter {
+                it.isFile && (it.name == "file_contexts" || it.name.endsWith("_file_contexts"))
+            }
+            .sortedBy { it.absolutePath }
+            .toList()
+        if (contextFiles.isEmpty()) {
+            throw IllegalStateException(
+                "Nenhum arquivo de contextos SELinux foi encontrado nas partições extraídas."
+            )
+        }
+
+        val combinedFile = File(workRoot, "erofs_file_contexts")
+        FileOutputStream(combinedFile).bufferedWriter(Charsets.UTF_8).use { writer ->
+            contextFiles.forEach { contextFile ->
+                contextFile.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    lines.forEach { line ->
+                        writer.appendLine(line)
+                    }
+                }
+            }
+        }
+        if (combinedFile.length() == 0L) {
+            throw IllegalStateException("Os arquivos de contextos SELinux encontrados estão vazios.")
+        }
+        onLog("[SELINUX] ${contextFiles.size} arquivos de contextos preparados para recriar EROFS.")
+        return combinedFile
     }
 
     private fun isAndroidSparseImage(image: File): Boolean {
