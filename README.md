@@ -27,6 +27,7 @@ Na opção **Stock ROM**, selecione um ZIP ou uma pasta da Stock já extraída. 
 O app processa a ROM nesta ordem: extrai a Stock e mescla `super`, desempacota somente `system_a`, `system_ext_a`, `product_a` e `vendor_a`, extrai os arquivos preservando metadados, executa os scripts habilitados pelas opções selecionadas, aplica os conteúdos Stomo selecionados, executa o script de wallpapers se ativado e recompila as quatro imagens em formato Android sparse. As imagens podem ser maiores que as partições originais. Por último, aplica o patch opcional nos vbmetas e recria o ZIP.
 
 O arquivo final fica em `Download/STOMO_BUILD`. Ele contém os arquivos da Stock exceto `super.img`/sparsechunks, as quatro novas imagens `_a.img` e scripts Fastboot `.sh`/`.bat` gerados pelos XML Motorola. Se os XMLs tiverem comandos para apagar `userdata` ou `metadata`, eles ficam apenas em `wipe-data.sh`/`.bat`, com confirmação explícita.
+O ZIP recebe o nome `Stomo-modelo-produto-versao-build-tip-FILESYSTEM-buildId-AAAAMMDD_HHMMSS.zip`, usando as propriedades de `product/etc/build.prop`; em imagens com sistemas de arquivos mistos, o campo lista cada tipo detectado.
 
 Ative **Preservar permissões usando root** antes de iniciar. Partições F2FS não são recompiladas; o app interrompe o build com uma mensagem explícita se encontrar uma delas.
 
