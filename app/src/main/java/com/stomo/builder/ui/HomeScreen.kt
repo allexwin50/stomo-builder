@@ -9,6 +9,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -24,6 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -50,6 +54,10 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     val snackbarHostState = remember { SnackbarHostState() }
     val copiedMessage = stringResource(R.string.console_copied)
     var showStockSourceDialog by remember { mutableStateOf(false) }
+    var showStartBuildConfirmation by remember { mutableStateOf(false) }
+    var showCancelBuildConfirmation by remember { mutableStateOf(false) }
+    var consolePointerPressed by remember { mutableStateOf(false) }
+    var consoleFollowTail by remember { mutableStateOf(true) }
     var hasAllFilesPermission by remember {
         mutableStateOf(
             Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
@@ -81,9 +89,51 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     }
 
     LaunchedEffect(vm.logs.size) {
-        if (vm.logs.isNotEmpty()) {
+        if (vm.logs.isNotEmpty() && consoleFollowTail && !consolePointerPressed) {
             consoleListState.animateScrollToItem(vm.logs.lastIndex)
         }
+    }
+
+    if (showStartBuildConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showStartBuildConfirmation = false },
+            title = { Text(stringResource(R.string.confirm_start_build_title)) },
+            text = { Text(stringResource(R.string.confirm_start_build_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showStartBuildConfirmation = false
+                    vm.startBuild()
+                }) {
+                    Text(stringResource(R.string.btn_start_build))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStartBuildConfirmation = false }) {
+                    Text(stringResource(R.string.addon_cancel))
+                }
+            }
+        )
+    }
+
+    if (showCancelBuildConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showCancelBuildConfirmation = false },
+            title = { Text(stringResource(R.string.confirm_cancel_build_title)) },
+            text = { Text(stringResource(R.string.confirm_cancel_build_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showCancelBuildConfirmation = false
+                    vm.cancelBuild()
+                }) {
+                    Text(stringResource(R.string.btn_cancel_build))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCancelBuildConfirmation = false }) {
+                    Text(stringResource(R.string.addon_cancel))
+                }
+            }
+        )
     }
 
     if (showStockSourceDialog) {
@@ -243,7 +293,13 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Button(
-                    onClick = { if (vm.isBuilding) vm.cancelBuild() else vm.startBuild() },
+                    onClick = {
+                        if (vm.isBuilding) {
+                            showCancelBuildConfirmation = true
+                        } else {
+                            showStartBuildConfirmation = true
+                        }
+                    },
                     enabled = vm.stockUri != null && !vm.isCancellingBuild && !vm.isPreparingAddons,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
@@ -326,7 +382,33 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         } else {
-                            LazyColumn(state = consoleListState) {
+                            LazyColumn(
+                                state = consoleListState,
+                                modifier = Modifier.pointerInput(consoleListState) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(
+                                            requireUnconsumed = false,
+                                            pass = PointerEventPass.Initial
+                                        )
+                                        val firstVisibleIndex = consoleListState.firstVisibleItemIndex
+                                        val firstVisibleOffset = consoleListState.firstVisibleItemScrollOffset
+                                        consolePointerPressed = true
+                                        try {
+                                            do {
+                                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                            } while (event.changes.any { it.pressed })
+                                        } finally {
+                                            val listMoved =
+                                                firstVisibleIndex != consoleListState.firstVisibleItemIndex ||
+                                                    firstVisibleOffset != consoleListState.firstVisibleItemScrollOffset
+                                            if (listMoved) {
+                                                consoleFollowTail = !consoleListState.canScrollForward
+                                            }
+                                            consolePointerPressed = false
+                                        }
+                                    }
+                                }
+                            ) {
                                 itemsIndexed(vm.logs) { _, logLine ->
                                     Text(
                                         text = logLine,

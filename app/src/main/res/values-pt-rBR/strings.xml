@@ -58,6 +58,10 @@
     <string name="btn_building">Compilando Stomo ROM...</string>
     <string name="btn_cancel_build">Cancelar build</string>
     <string name="btn_cancelling_build">Cancelando build...</string>
+    <string name="confirm_start_build_title">Iniciar compilação da ROM?</string>
+    <string name="confirm_start_build_message">A compilação pode levar vários minutos. Deseja continuar com a Stock ROM e as opções selecionadas?</string>
+    <string name="confirm_cancel_build_title">Cancelar a compilação?</string>
+    <string name="confirm_cancel_build_message">A compilação atual será interrompida e o ZIP final não será gerado. Tem certeza?</string>
     <string name="btn_export_output">Exportar Resultado</string>
     <string name="section_console">Terminal em Tempo Real</string>
     <string name="console_idle">Pronto. Selecione a Stock ROM e configure os patches.</string>

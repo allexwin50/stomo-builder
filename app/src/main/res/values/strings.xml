@@ -58,6 +58,10 @@
     <string name="btn_building">Building Stomo ROM...</string>
     <string name="btn_cancel_build">Cancel build</string>
     <string name="btn_cancelling_build">Cancelling build...</string>
+    <string name="confirm_start_build_title">Start ROM build?</string>
+    <string name="confirm_start_build_message">The build can take several minutes. Continue with the selected Stock ROM and options?</string>
+    <string name="confirm_cancel_build_title">Cancel ROM build?</string>
+    <string name="confirm_cancel_build_message">The current build will be interrupted and the final ZIP will not be generated. Are you sure?</string>
     <string name="btn_export_output">Export Output Folder</string>
     <string name="section_console">Live Build Terminal</string>
     <string name="console_idle">Ready. Select Stock ROM and configure patches to begin.</string>

@@ -53,6 +53,19 @@ else
     exit 1
 fi
 
+run_apktool() {
+    if command -v dalvikvm >/dev/null 2>&1; then
+        dalvikvm $_heap -cp "$APKTOOL" brut.apktool.Main "$@"
+    elif command -v dalvikvm64 >/dev/null 2>&1; then
+        dalvikvm64 $_heap -cp "$APKTOOL" brut.apktool.Main "$@"
+    elif command -v app_process >/dev/null 2>&1; then
+        app_process $_heap -cp "$APKTOOL" /system/bin brut.apktool.Main "$@"
+    else
+        echo "[ERRO] Runtime ART nao encontrado (dalvikvm, dalvikvm64 ou app_process)." >&2
+        return 127
+    fi
+}
+
 AWK_PROG='
 function trim(s) {
     sub(/^[ 	]+/, "", s)
@@ -790,7 +803,7 @@ process_jar() {
 
     rm -rf "$WORK"
     mkdir -p "$WORK"
-    dalvikvm $_heap -cp "$APKTOOL" brut.apktool.Main d -f "$jar_path" -o "$WORK/jar" >"$WORK/decompile.log" 2>&1 </dev/null
+    run_apktool d -f "$jar_path" -o "$WORK/jar" >"$WORK/decompile.log" 2>&1 </dev/null
     _decompile_status=$?
     if [ "$_decompile_status" -ne 0 ] || [ ! -d "$WORK/jar" ]; then
         echo "[ERRO] Falha ao descompilar $label."
@@ -847,7 +860,7 @@ process_jar() {
         rm -f "$WORK/jar"/smali*/patched 2>/dev/null
     fi
 
-    dalvikvm $_heap -cp "$APKTOOL" brut.apktool.Main b -f "$WORK/jar" -o "$WORK/rebuilt.jar" >"$WORK/build.log" 2>&1 </dev/null
+    run_apktool b -f "$WORK/jar" -o "$WORK/rebuilt.jar" >"$WORK/build.log" 2>&1 </dev/null
     if [ "$?" != "0" ]; then
         echo "[ERRO] Falha ao recompilar $label."
         [ ! -s "$WORK/build.log" ] || tail -n 40 "$WORK/build.log"
