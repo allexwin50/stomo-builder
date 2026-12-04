@@ -124,7 +124,7 @@ class BuildForegroundService : Service() {
         NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(message)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(R.drawable.ic_stat_stomo_builder)
             .setOngoing(ongoing)
             .setOnlyAlertOnce(true)
             .setContentIntent(
@@ -159,7 +159,7 @@ class BuildForegroundService : Service() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(message)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setSmallIcon(R.drawable.ic_stat_stomo_builder)
             .setOngoing(false)
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
