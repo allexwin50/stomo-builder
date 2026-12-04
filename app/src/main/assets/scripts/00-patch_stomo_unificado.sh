@@ -806,7 +806,7 @@ process_jar() {
 
     rm -rf "$WORK"
     mkdir -p "$WORK"
-    run_apktool d -f "$jar_path" -o "$WORK/jar" >"$WORK/decompile.log" 2>&1 </dev/null
+    run_apktool d -j 1 -f "$jar_path" -o "$WORK/jar" >"$WORK/decompile.log" 2>&1 </dev/null
     _decompile_status=$?
     if [ "$_decompile_status" -ne 0 ] || [ ! -d "$WORK/jar" ]; then
         echo "[ERRO] Falha ao descompilar $label."
@@ -863,9 +863,10 @@ process_jar() {
         rm -f "$WORK/jar"/smali*/patched 2>/dev/null
     fi
 
-    run_apktool b -f "$WORK/jar" -o "$WORK/rebuilt.jar" >"$WORK/build.log" 2>&1 </dev/null
-    if [ "$?" != "0" ]; then
-        echo "[ERRO] Falha ao recompilar $label."
+    run_apktool b -j 1 -f "$WORK/jar" -o "$WORK/rebuilt.jar" >"$WORK/build.log" 2>&1 </dev/null
+    _build_status=$?
+    if [ "$_build_status" != "0" ]; then
+        echo "[ERRO] Falha ao recompilar $label (Apktool exit code $_build_status)."
         [ ! -s "$WORK/build.log" ] || tail -n 40 "$WORK/build.log"
         rm -rf "$WORK"
         return 1
