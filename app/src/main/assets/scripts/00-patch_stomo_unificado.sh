@@ -54,16 +54,19 @@ else
 fi
 
 run_apktool() {
-    if command -v dalvikvm >/dev/null 2>&1; then
-        dalvikvm $_heap -cp "$APKTOOL" brut.apktool.Main "$@"
-    elif command -v dalvikvm64 >/dev/null 2>&1; then
-        dalvikvm64 $_heap -cp "$APKTOOL" brut.apktool.Main "$@"
-    elif command -v app_process >/dev/null 2>&1; then
-        app_process $_heap -cp "$APKTOOL" /system/bin brut.apktool.Main "$@"
-    else
-        echo "[ERRO] Runtime ART nao encontrado (dalvikvm, dalvikvm64 ou app_process)." >&2
-        return 127
-    fi
+    (
+        unset LD_LIBRARY_PATH
+        if command -v dalvikvm >/dev/null 2>&1; then
+            dalvikvm $_heap -cp "$APKTOOL" brut.apktool.Main "$@"
+        elif command -v dalvikvm64 >/dev/null 2>&1; then
+            dalvikvm64 $_heap -cp "$APKTOOL" brut.apktool.Main "$@"
+        elif command -v app_process >/dev/null 2>&1; then
+            app_process $_heap -cp "$APKTOOL" /system/bin brut.apktool.Main "$@"
+        else
+            echo "[ERRO] Runtime ART nao encontrado (dalvikvm, dalvikvm64 ou app_process)." >&2
+            return 127
+        fi
+    )
 }
 
 AWK_PROG='
@@ -894,12 +897,36 @@ process_jar() {
 JAR_LIST="$BASE_DIR/.lista_jars.tmp"
 find "$BASE_DIR" -path "$WORK" -prune -o -type f \( -name "services.jar" -o -name "framework.jar" \) -print > "$JAR_LIST" 2>/dev/null
 
+services_patches_enabled() {
+    [ "$PATCH_CAPTURA_TELA" = "1" ] ||
+        [ "$PATCH_DOWNGRADE" = "1" ] ||
+        [ "$PATCH_ASSINATURA" = "1" ] ||
+        [ "$PATCH_CONFIANCA_RUNTIME" = "1" ]
+}
+
+framework_patches_enabled() {
+    [ "$PATCH_ASSINATURA_FRAMEWORK" = "1" ] ||
+        [ "$PATCH_GAMES_SPOOF" = "1" ]
+}
+
 PATCH_FAILURE=0
 while read -r found_jar <&3; do
     [ -n "$found_jar" ] || continue
     case "$(basename "$found_jar")" in
-        services.jar)  process_jar "$found_jar" "services.jar" "services" || PATCH_FAILURE=1 ;;
-        framework.jar) process_jar "$found_jar" "framework.jar" "framework" || PATCH_FAILURE=1 ;;
+        services.jar)
+            if services_patches_enabled; then
+                process_jar "$found_jar" "services.jar" "services" || PATCH_FAILURE=1
+            else
+                echo "[PULADO] services.jar: patches correspondentes desativados."
+            fi
+            ;;
+        framework.jar)
+            if framework_patches_enabled; then
+                process_jar "$found_jar" "framework.jar" "framework" || PATCH_FAILURE=1
+            else
+                echo "[PULADO] framework.jar: patches correspondentes desativados."
+            fi
+            ;;
     esac
 done 3< "$JAR_LIST"
 rm -f "$JAR_LIST"

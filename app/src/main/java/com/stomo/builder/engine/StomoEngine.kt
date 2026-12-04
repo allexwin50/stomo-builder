@@ -204,15 +204,39 @@ class StomoEngine(private val context: Context) {
                 null
             }
 
-            onLog(">>> [5/11] Executando os scripts (exceto fix-wallpapers)...")
+            onLog(">>> [5/11] Executando os scripts ativos conforme as opções...")
             val scriptEnv = options.toEnvironmentMap().toMutableMap().apply {
                 put("STOMO_WORK_DIR", extractedDir.absolutePath)
                 put("STOMO_APKTOOL_JAR", apktoolJar.absolutePath)
                 put("STOMO_ZIP_BIN", zipBin)
             }
-            if (options.enableDebloater) runScript("01-debloater.sh", scriptEnv, onLog, asRoot = true)
-            runScript("00-patch_stomo_unificado.sh", scriptEnv, onLog, asRoot = true)
-            runScript("02-optimizations.sh", scriptEnv, onLog, asRoot = true)
+            if (options.enableDebloater) {
+                runScript("01-debloater.sh", scriptEnv, onLog, asRoot = true)
+            } else {
+                onLog("[INFO] 01-debloater.sh desativado pelas opções.")
+            }
+
+            val hasJarPatches = options.patchScreenCapture ||
+                options.patchGamesSpoof ||
+                options.patchDowngrade ||
+                options.patchSignatureInstall ||
+                options.patchRuntimeTrust ||
+                options.patchFrameworkSignature
+            if (hasJarPatches) {
+                runScript("00-patch_stomo_unificado.sh", scriptEnv, onLog, asRoot = true)
+            } else {
+                onLog("[INFO] 00-patch_stomo_unificado.sh desativado pelas opções.")
+            }
+
+            val hasOptimizations = options.optBuildProp ||
+                options.optSysconfig ||
+                options.optXmlGames ||
+                options.optRemoveOemCrypto
+            if (hasOptimizations) {
+                runScript("02-optimizations.sh", scriptEnv, onLog, asRoot = true)
+            } else {
+                onLog("[INFO] 02-optimizations.sh desativado pelas opções.")
+            }
 
             onLog(">>> [6/11] Copiando os arquivos comuns e a versão selecionada de Stomo Base...")
             copySelectedBaseAddons(stomoBaseUri, stomoBaseVersion, onLog)
@@ -223,6 +247,8 @@ class StomoEngine(private val context: Context) {
             if (options.fixWallpapers) {
                 onLog(">>> [8/11] Executando fix-wallpapers após as cópias...")
                 runScript("03-fix_wallpapers.sh", scriptEnv, onLog, asRoot = true)
+            } else {
+                onLog("[INFO] 03-fix_wallpapers.sh desativado pelas opções.")
             }
 
             val flashXml = findStockFile("flashfile.xml")
