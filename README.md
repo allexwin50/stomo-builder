@@ -18,6 +18,8 @@ O ícone do app é adaptativo e inclui uma camada monocromática para ícones te
 
 ## Pacotes Stomo Base e Stomo Devices
 
+Downloads: [Stomo Base](https://drive.google.com/drive/folders/1T54Qh6_FJrtXd5uB8K8-HIU57K32ZdrW?usp=sharing) · [Stomo Devices](https://drive.google.com/drive/folders/1T54Qh6_FJrtXd5uB8K8-HIU57K32ZdrW?usp=sharing).
+
 Depois de selecionar os dois ZIPs, o app os extrai e abre uma janela para escolher a pasta `android_XX` do Stomo Base e a pasta do dispositivo no Stomo Devices. O conteúdo comum do Stomo Base (por exemplo, `product/`, `system/` e `system_ext/`) é aplicado a todos os aparelhos. Somente as variantes escolhidas são mescladas na raiz da ROM; os arquivos do dispositivo são aplicados por último para prevalecer em caso de conflito.
 
 ## Formato da saída
