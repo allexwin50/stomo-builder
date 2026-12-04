@@ -1,0 +1,261 @@
+package com.stomo.builder.ui
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.stomo.builder.engine.AddonPackageCatalog
+import com.stomo.builder.engine.StomoEngine
+import com.stomo.builder.model.BuildOptions
+import com.stomo.builder.service.BuildRuntime
+import com.stomo.builder.service.BuildForegroundService
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+class StomoViewModel(application: Application) : AndroidViewModel(application) {
+    private val engine = StomoEngine(application)
+
+    var stockUri by mutableStateOf<Uri?>(null)
+    var stockName by mutableStateOf<String?>(null)
+    var stockIsFolder by mutableStateOf(false)
+        private set
+
+    var stomoDevicesUri by mutableStateOf<Uri?>(null)
+    var stomoDevicesName by mutableStateOf<String?>(null)
+
+    var stomoBaseUri by mutableStateOf<Uri?>(null)
+    var stomoBaseName by mutableStateOf<String?>(null)
+
+    var options by mutableStateOf(BuildOptions())
+    var isBuilding by mutableStateOf(false)
+    var isCancellingBuild by mutableStateOf(false)
+        private set
+    val logs = mutableStateListOf<String>()
+
+    var addonCatalog by mutableStateOf<AddonPackageCatalog?>(null)
+        private set
+    var isPreparingAddons by mutableStateOf(false)
+        private set
+    var showAddonSelectionDialog by mutableStateOf(false)
+        private set
+    var addonPreparationError by mutableStateOf<String?>(null)
+        private set
+    var selectedBaseVersion by mutableStateOf<String?>(null)
+        private set
+    var selectedDeviceVariant by mutableStateOf<String?>(null)
+        private set
+
+    private val addonPreparationMutex = Mutex()
+    private var addonPreparationRequest = 0
+    private var preparedAddonUris: Pair<Uri?, Uri?>? = null
+    private var addonSelectionConfirmed = false
+    private var pendingBuildAfterSelection = false
+
+    init {
+        viewModelScope.launch {
+            var observedLogVersion = -1
+            BuildRuntime.progress.collect { progress ->
+                isBuilding = progress.isBuilding
+                isCancellingBuild = progress.isCancelling
+                if (observedLogVersion != progress.logVersion) {
+                    logs.clear()
+                    logs.addAll(BuildRuntime.logsSnapshot())
+                    observedLogVersion = progress.logVersion
+                }
+            }
+        }
+    }
+
+    fun onSelectStock(uri: Uri?) {
+        if (uri == null) return
+        persistReadPermission(uri)
+        stockUri = uri
+        stockIsFolder = DocumentsContract.isTreeUri(uri)
+        stockName = resolveDisplayName(uri)
+    }
+
+    fun onSelectStomoDevices(uri: Uri?) {
+        if (uri == null) return
+        persistReadPermission(uri)
+        stomoDevicesUri = uri
+        stomoDevicesName = resolveDisplayName(uri)
+        onAddonPackageChanged()
+    }
+
+    fun onSelectStomoBase(uri: Uri?) {
+        if (uri == null) return
+        persistReadPermission(uri)
+        stomoBaseUri = uri
+        stomoBaseName = resolveDisplayName(uri)
+        onAddonPackageChanged()
+    }
+
+    fun updateOptions(newOptions: BuildOptions) {
+        options = newOptions
+    }
+
+    fun startBuild() {
+        val currentStock = stockUri ?: return
+        if (isBuilding) return
+
+        if (stomoBaseUri != null || stomoDevicesUri != null) {
+            val selectedUris = stomoBaseUri to stomoDevicesUri
+            if (preparedAddonUris != selectedUris || addonCatalog == null) {
+                prepareAddonPackages(afterConfirmationBuild = true)
+                return
+            }
+            if (!addonSelectionConfirmed) {
+                pendingBuildAfterSelection = true
+                showAddonSelectionDialog = true
+                return
+            }
+        }
+
+        runBuild(currentStock)
+    }
+
+    fun cancelBuild() {
+        if (!isBuilding || isCancellingBuild) return
+        BuildRuntime.requestCancellation()
+        BuildRuntime.appendLog("[INFO] Cancelamento da build solicitado...")
+        getApplication<Application>().startService(
+            Intent(getApplication(), BuildForegroundService::class.java)
+                .setAction(BuildForegroundService.ACTION_CANCEL)
+        )
+    }
+
+    fun confirmAddonSelection() {
+        addonSelectionConfirmed = true
+        showAddonSelectionDialog = false
+        if (pendingBuildAfterSelection) {
+            pendingBuildAfterSelection = false
+            stockUri?.let(::runBuild)
+        }
+    }
+
+    fun cancelAddonSelection() {
+        showAddonSelectionDialog = false
+        pendingBuildAfterSelection = false
+    }
+
+    fun dismissAddonPreparationError() {
+        addonPreparationError = null
+    }
+
+    fun selectBaseVersion(version: String?) {
+        selectedBaseVersion = version
+    }
+
+    fun selectDeviceVariant(variant: String?) {
+        selectedDeviceVariant = variant
+    }
+
+    private fun onAddonPackageChanged() {
+        addonCatalog = null
+        preparedAddonUris = null
+        addonSelectionConfirmed = false
+        selectedBaseVersion = null
+        selectedDeviceVariant = null
+        showAddonSelectionDialog = false
+        pendingBuildAfterSelection = false
+        addonPreparationError = null
+        if (stomoBaseUri != null && stomoDevicesUri != null) {
+            prepareAddonPackages(afterConfirmationBuild = false)
+        }
+    }
+
+    private fun prepareAddonPackages(afterConfirmationBuild: Boolean) {
+        pendingBuildAfterSelection = afterConfirmationBuild
+        val baseUri = stomoBaseUri
+        val devicesUri = stomoDevicesUri
+        val request = ++addonPreparationRequest
+        viewModelScope.launch {
+            addonPreparationMutex.withLock {
+                if (request != addonPreparationRequest) return@withLock
+                isPreparingAddons = true
+                addonPreparationError = null
+                try {
+                    val catalog = engine.prepareAddonPackages(baseUri, devicesUri)
+                    if (request == addonPreparationRequest) {
+                        addonCatalog = catalog
+                        preparedAddonUris = baseUri to devicesUri
+                        showAddonSelectionDialog = true
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (request == addonPreparationRequest) {
+                        addonPreparationError = e.message ?: "Falha ao extrair os pacotes Stomo."
+                        logs.add("[ERRO] ${addonPreparationError}")
+                    }
+                } finally {
+                    if (request == addonPreparationRequest) {
+                        isPreparingAddons = false
+                    }
+                }
+            }
+        }
+    }
+
+    private fun runBuild(currentStock: Uri) {
+        val ctx = getApplication<Application>()
+        val serviceIntent = Intent(ctx, BuildForegroundService::class.java).apply {
+            action = BuildForegroundService.ACTION_START
+            putExtra(BuildForegroundService.EXTRA_STOCK_URI, currentStock.toString())
+            putExtra(BuildForegroundService.EXTRA_BASE_URI, stomoBaseUri?.toString())
+            putExtra(BuildForegroundService.EXTRA_DEVICES_URI, stomoDevicesUri?.toString())
+            putExtra(BuildForegroundService.EXTRA_BASE_VERSION, selectedBaseVersion)
+            putExtra(BuildForegroundService.EXTRA_DEVICE_VARIANT, selectedDeviceVariant)
+            putExtra(BuildForegroundService.EXTRA_OPTIONS, options)
+        }
+        BuildRuntime.start()
+        try {
+            ctx.startForegroundService(serviceIntent)
+        } catch (e: IllegalStateException) {
+            reportServiceStartFailure(e)
+        } catch (e: SecurityException) {
+            reportServiceStartFailure(e)
+        }
+    }
+
+    private fun reportServiceStartFailure(error: Exception) {
+        BuildRuntime.appendLog("[ERRO FATAL] Não foi possível iniciar o serviço: ${error.message}")
+        BuildRuntime.finish()
+    }
+
+    private fun persistReadPermission(uri: Uri) {
+        try {
+            getApplication<Application>().contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (e: SecurityException) {
+            logs.add("[AVISO] O acesso persistente ao arquivo não foi concedido: ${e.message}")
+        }
+    }
+
+    private fun resolveDisplayName(uri: Uri): String {
+        val queryUri = if (DocumentsContract.isTreeUri(uri)) {
+            DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
+        } else {
+            uri
+        }
+        val cursor = getApplication<Application>().contentResolver.query(queryUri, null, null, null, null)
+        cursor?.use {
+            if (it.moveToFirst()) {
+                val idx = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) return it.getString(idx)
+            }
+        }
+        return uri.lastPathSegment ?: "arquivo.zip"
+    }
+}

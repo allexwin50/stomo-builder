@@ -1,0 +1,338 @@
+name: Build Stomo Builder APK (Ultra Fast)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Cache Native Binaries & Apktool
+        id: cache-bins
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/src/main/assets/bin
+            app/src/main/jniLibs/arm64-v8a
+          key: stomo-native-bins-v8
+
+      - name: Set up Android NDK for EROFS tools
+        if: steps.cache-bins.outputs.cache-hit != 'true'
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ndk;27.2.12479018
+          accept-android-sdk-licenses: true
+
+      - name: Use project-provided Android Apktool when available
+        run: |
+          mkdir -p app/src/main/assets/bin
+          for candidate in \
+            app/src/main/assets/scritps/apktool.jar \
+            app/src/main/assets/scripts/apktool.jar; do
+            if [ -s "$candidate" ]; then
+              cp "$candidate" app/src/main/assets/bin/apktool.jar
+              echo "[OK] Using project Apktool from $candidate"
+              exit 0
+            fi
+          done
+          echo "[INFO] No project Apktool found; the cached or official build will be used."
+
+      - name: Fetch Prebuilt ARM64 Binaries & Apktool
+        if: steps.cache-bins.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y \
+            autoconf automake binutils cmake curl git jq libtool ninja-build \
+            patchelf pkg-config xz-utils zstd
+          mkdir -p app/src/main/assets/bin app/src/main/jniLibs/arm64-v8a /tmp/debs
+          JNIDIR="$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
+
+          # 1. Apktool (com fallback direto garantido)
+          if [ ! -s app/src/main/assets/bin/apktool.jar ]; then
+            APKTOOL_URL=$(curl -s --max-time 15 -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+              https://api.github.com/repos/iBotPeaches/Apktool/releases/latest \
+              | jq -r '.assets[] | select(.name | endswith(".jar")) | .browser_download_url' | head -n 1 || true)
+            if [ -z "$APKTOOL_URL" ] || [ "$APKTOOL_URL" = "null" ]; then
+              APKTOOL_URL="https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar"
+            fi
+            echo "Downloading Apktool: $APKTOOL_URL"
+            curl -fL --retry 3 --retry-delay 2 "$APKTOOL_URL" -o app/src/main/assets/bin/apktool.jar
+          else
+            echo "[OK] Keeping project-provided Apktool."
+          fi
+
+          # 2. 7-Zip (7zzs) ARM64 estatico oficial
+          echo "Downloading 7-Zip ARM64..."
+          SEVEN_ZIP_URL=$(curl -fsSL --retry 3 --retry-delay 2 --max-time 30 https://www.7-zip.org/download.html \
+            | grep -Eo 'https://github\.com/ip7z/7zip/releases/download/[^"]*/7z[0-9]+-linux-arm64\.tar\.xz' \
+            | head -n 1)
+          if [ -z "$SEVEN_ZIP_URL" ]; then
+            echo "[ERRO] Could not find the official 7-Zip ARM64 download URL." >&2
+            exit 1
+          fi
+          echo "Downloading: $SEVEN_ZIP_URL"
+          curl -fL --retry 3 --retry-delay 2 "$SEVEN_ZIP_URL" -o /tmp/debs/7z.tar.xz
+          tar -xf /tmp/debs/7z.tar.xz -C /tmp/debs
+          if [ -f /tmp/debs/7zzs ]; then
+            cp /tmp/debs/7zzs "$JNIDIR/lib7z.so"
+          elif [ -f /tmp/debs/7zz ]; then
+            cp /tmp/debs/7zz "$JNIDIR/lib7z.so"
+          else
+            echo "[ERRO] The 7-Zip ARM64 archive does not contain 7zzs or 7zz." >&2
+            exit 1
+          fi
+
+          # 3. Extrai binarios ARM64 dos pacotes Termux tentando mirrors oficiais com verificacao de 404
+          fetch_from_mirrors() {
+            PKG_NAME="$1"
+            for MIRROR in "https://packages-cf.termux.dev/apt/termux-main" "https://packages.termux.dev/apt/termux-main"; do
+              PKG_IDX="/tmp/debs/Packages_${PKG_NAME}"
+              if curl -fsSL --retry 2 --max-time 20 "$MIRROR/dists/stable/main/binary-aarch64/Packages" -o "$PKG_IDX" 2>/dev/null; then
+                FILENAME=$(awk -v pkg="$PKG_NAME" '$1=="Package:" && $2==pkg {found=1} found && $1=="Filename:" {print $2; exit}' "$PKG_IDX")
+                if [ -n "$FILENAME" ]; then
+                  DEB_PATH="/tmp/debs/${PKG_NAME}.deb"
+                  echo "Trying $MIRROR/$FILENAME ..."
+                  if curl -fsSL --retry 2 --max-time 30 "$MIRROR/$FILENAME" -o "$DEB_PATH" 2>/dev/null && [ -s "$DEB_PATH" ]; then
+                    mkdir -p "/tmp/debs/ext_${PKG_NAME}"
+                    dpkg-deb -x "$DEB_PATH" "/tmp/debs/ext_${PKG_NAME}"
+                    echo "[OK] Extracted $PKG_NAME from $MIRROR"
+                    return 0
+                  fi
+                fi
+              fi
+            done
+            echo "[AVISO] Could not fetch $PKG_NAME from mirrors, continuing..."
+            return 0
+          }
+
+          fetch_from_mirrors "android-tools"
+          fetch_from_mirrors "e2fsprogs"
+          fetch_from_mirrors "zip"
+          fetch_from_mirrors "zlib"
+          fetch_from_mirrors "libc++"
+          fetch_from_mirrors "libandroid-support"
+          fetch_from_mirrors "libbz2"
+          fetch_from_mirrors "libuuid"
+          fetch_from_mirrors "libblkid"
+          fetch_from_mirrors "libcom_err"
+          fetch_from_mirrors "libext2fs"
+          fetch_from_mirrors "libe2p"
+          fetch_from_mirrors "libandroid-selinux"
+          fetch_from_mirrors "pcre2"
+
+          copy_termux_tool() {
+            BIN_NAME="$1"
+            DEST_NAME="$2"
+            FOUND_BIN=$(find /tmp/debs -type f -name "$BIN_NAME" -print -quit)
+            if [ -z "$FOUND_BIN" ] || [ ! -s "$FOUND_BIN" ]; then
+              echo "[ERRO] Required Termux tool not found: $BIN_NAME" >&2
+              exit 1
+            fi
+            cp "$FOUND_BIN" "$JNIDIR/$DEST_NAME"
+            echo "[OK] Installed $DEST_NAME"
+          }
+
+          copy_termux_tool "simg2img" "libsimg2img.so"
+          copy_termux_tool "img2simg" "libimg2simg.so"
+          copy_termux_tool "lpunpack" "liblpunpack.so"
+          copy_termux_tool "mke2fs" "libmke2fs.so"
+          copy_termux_tool "zip" "libzip.so"
+
+          # Build mkfs.erofs and fsck.erofs for Android ARM64, with LZ4 support.
+          NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          ANDROID_CC="$TOOLCHAIN/bin/aarch64-linux-android26-clang"
+          PREFIX="/tmp/erofs-android"
+          mkdir -p "$PREFIX/lib/pkgconfig"
+          curl -fL --retry 3 \
+            https://github.com/lz4/lz4/archive/refs/tags/v1.10.0.tar.gz \
+            -o /tmp/debs/lz4.tar.gz
+          tar -xzf /tmp/debs/lz4.tar.gz -C /tmp/debs
+          cmake -S /tmp/debs/lz4-1.10.0/build/cmake -B /tmp/lz4-build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-26 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DLZ4_BUILD_CLI=OFF \
+            -DLZ4_BUILD_LEGACY_LZ4C=OFF
+          cmake --build /tmp/lz4-build --target install --parallel 2
+          cat > "$PREFIX/lib/pkgconfig/liblz4.pc" <<EOF
+          prefix=$PREFIX
+          libdir=\${prefix}/lib
+          includedir=\${prefix}/include
+          Name: lz4
+          Description: LZ4 compression library
+          Version: 1.10.0
+          Libs: -L\${libdir} -llz4
+          Cflags: -I\${includedir}
+          EOF
+
+          SELINUX_PREFIX="/tmp/debs/ext_libandroid-selinux/data/data/com.termux/files/usr"
+          PCRE2_PREFIX="/tmp/debs/ext_pcre2/data/data/com.termux/files/usr"
+          mkdir -p "$PREFIX/include" "$PREFIX/lib"
+          if [ ! -d "$SELINUX_PREFIX/include/selinux" ] || \
+             [ ! -s "$SELINUX_PREFIX/lib/libandroid-selinux.so" ] || \
+             [ ! -s "$PCRE2_PREFIX/lib/libpcre2-8.so" ]; then
+            echo "[ERRO] Termux SELinux/PCRE2 development files are missing." >&2
+            exit 1
+          fi
+          cp -a "$SELINUX_PREFIX/include/selinux" "$PREFIX/include/"
+          cp "$PCRE2_PREFIX/include/pcre2.h" "$PREFIX/include/"
+          cp -L "$SELINUX_PREFIX/lib/libandroid-selinux.so" "$PREFIX/lib/"
+          cp -L "$PCRE2_PREFIX/lib/libpcre2-8.so" "$PREFIX/lib/"
+          ln -sf libandroid-selinux.so "$PREFIX/lib/libselinux.so"
+          cat > "$PREFIX/lib/pkgconfig/libselinux.pc" <<EOF
+          prefix=$PREFIX
+          libdir=\${prefix}/lib
+          includedir=\${prefix}/include
+          Name: libselinux
+          Description: Android SELinux label lookup library
+          Version: 14.0.0
+          Libs: -L\${libdir} -landroid-selinux -lpcre2-8
+          Cflags: -I\${includedir}
+          EOF
+
+          git clone --depth 1 --branch v1.8.10 \
+            https://github.com/erofs/erofs-utils.git /tmp/erofs-utils
+          cd /tmp/erofs-utils
+          git apply "$GITHUB_WORKSPACE/.github/patches/erofs-skip-host-selinux.patch"
+          ./autogen.sh
+          export CC="$ANDROID_CC"
+          export AR="$TOOLCHAIN/bin/llvm-ar"
+          export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
+          export STRIP="$TOOLCHAIN/bin/llvm-strip"
+          export CFLAGS="-O2 -D_FILE_OFFSET_BITS=64 -I$PREFIX/include"
+          export LDFLAGS="-L$PREFIX/lib"
+          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+          export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
+          MAX_BLOCK_SIZE=4096 ./configure \
+            --host=aarch64-linux-android \
+            --prefix="$PREFIX" \
+            --enable-lz4 \
+            --with-selinux \
+            --disable-lzma \
+            --without-zlib \
+            --without-uuid
+          make -j2
+          cp mkfs/mkfs.erofs "$JNIDIR/libmkfserofs.so"
+          cp fsck/fsck.erofs "$JNIDIR/libfsckerofs.so"
+          cd "$GITHUB_WORKSPACE"
+
+          MKE2FS_CONFIG=$(find /tmp/debs -type f -name mke2fs.conf -print -quit)
+          if [ -z "$MKE2FS_CONFIG" ]; then
+            echo "[ERRO] e2fsprogs mke2fs.conf was not found." >&2
+            exit 1
+          fi
+          cp "$MKE2FS_CONFIG" app/src/main/assets/bin/mke2fs.conf
+
+          # Se libzip.so nao veio do repo, usa o 7zz como fallback para compactar/descompactar
+          if [ ! -f "$JNIDIR/libzip.so" ] && [ -f "$JNIDIR/lib7z.so" ]; then
+            cp "$JNIDIR/lib7z.so" "$JNIDIR/libzip.so"
+            echo "[OK] Using lib7z.so fallback as libzip.so"
+          fi
+
+          copy_runtime_library() {
+            SOURCE_NAME="$1"
+            BUNDLE_NAME="$2"
+            FOUND_LIB=$(find /tmp/debs/ext_* \( -type f -o -type l \) -name "$SOURCE_NAME" -print -quit)
+            if [ -z "$FOUND_LIB" ]; then
+              echo "[ERRO] Required runtime library not found: $SOURCE_NAME" >&2
+              exit 1
+            fi
+            cp -L "$FOUND_LIB" "$JNIDIR/$BUNDLE_NAME"
+            echo "[OK] Bundled $SOURCE_NAME as $BUNDLE_NAME"
+          }
+
+          copy_runtime_library "libz.so.1" "libz.so"
+          copy_runtime_library "libc++_shared.so" "libc++_shared.so"
+          copy_runtime_library "libandroid-support.so" "libandroid-support.so"
+          copy_runtime_library "libbz2.so.1.0" "libbz2.so"
+          for package_dir in \
+            /tmp/debs/ext_e2fsprogs /tmp/debs/ext_libuuid /tmp/debs/ext_libblkid \
+            /tmp/debs/ext_libandroid-selinux /tmp/debs/ext_pcre2; do
+            if [ -d "$package_dir" ]; then
+              find "$package_dir" \( -type f -o -type l \) \
+                -name 'lib*.so*' -exec cp -L {} "$JNIDIR/" \;
+            fi
+          done
+
+          for tool in libsimg2img.so libimg2simg.so liblpunpack.so libmke2fs.so libzip.so; do
+            TOOL_PATH="$JNIDIR/$tool"
+            if [ ! -s "$TOOL_PATH" ]; then
+              echo "[ERRO] Required executable missing: $tool" >&2
+              exit 1
+            fi
+
+            if readelf -d "$TOOL_PATH" | grep -Fq '[libz.so.1]'; then
+              patchelf --replace-needed libz.so.1 libz.so "$TOOL_PATH"
+            fi
+            if readelf -d "$TOOL_PATH" | grep -Fq '[libbz2.so.1.0]'; then
+              patchelf --replace-needed libbz2.so.1.0 libbz2.so "$TOOL_PATH"
+            fi
+            if readelf -d "$TOOL_PATH" | grep -q '(NEEDED)'; then
+              patchelf --set-rpath '$ORIGIN' "$TOOL_PATH"
+            fi
+          done
+
+          for TOOL_PATH in "$JNIDIR"/*.so*; do
+            [ -f "$TOOL_PATH" ] || continue
+            if readelf -d "$TOOL_PATH" | grep -Fq '[libz.so.1]'; then
+              patchelf --replace-needed libz.so.1 libz.so "$TOOL_PATH"
+            fi
+            if readelf -d "$TOOL_PATH" | grep -Fq '[libbz2.so.1.0]'; then
+              patchelf --replace-needed libbz2.so.1.0 libbz2.so "$TOOL_PATH"
+            fi
+            if readelf -d "$TOOL_PATH" | grep -q '(NEEDED)'; then
+              patchelf --set-rpath '$ORIGIN' "$TOOL_PATH"
+            fi
+          done
+
+          for required_lib in libz.so libc++_shared.so libandroid-support.so libbz2.so \
+            libandroid-selinux.so libpcre2-8.so; do
+            if [ ! -s "$JNIDIR/$required_lib" ]; then
+              echo "[ERRO] Required runtime library missing from APK inputs: $required_lib" >&2
+              exit 1
+            fi
+          done
+
+          chmod +x "$JNIDIR"/*.so 2>/dev/null || true
+          for tool in \
+            libsimg2img.so libimg2simg.so liblpunpack.so libmke2fs.so \
+            libmkfserofs.so libfsckerofs.so libzip.so; do
+            echo "--- Dependencies: $tool ---"
+            readelf -d "$JNIDIR/$tool" | grep -E 'NEEDED|RUNPATH|RPATH' || true
+          done
+          ls -lh "$JNIDIR"
+          ls -lh app/src/main/assets/bin
+
+      - name: Setup Gradle with Cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+          cache-read-only: false
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --build-cache --parallel
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: StomoBuilder-debug
+          path: app/build/outputs/apk/debug/app-debug.apk

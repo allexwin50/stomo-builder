@@ -1,0 +1,840 @@
+package com.stomo.builder.engine
+
+import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import android.provider.DocumentsContract
+import com.stomo.builder.model.BuildOptions
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.Deflater
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+data class AddonPackageCatalog(
+    val androidVersions: List<String>,
+    val deviceVariants: List<String>
+)
+
+class StomoEngine(private val context: Context) {
+
+    private val appFilesDir = context.filesDir
+    private val nativeLibDir = context.applicationInfo.nativeLibraryDir
+    private val scriptsDir = File(appFilesDir, "scripts")
+    private val workRoot = File(appFilesDir, "stomo_workspace")
+    private val addonRoot = File(appFilesDir, "stomo_addons")
+    private val baseAddonDir = File(addonRoot, "base")
+    private val devicesAddonDir = File(addonRoot, "devices")
+    val extractedDir = File(workRoot, "extracted")
+    private val romOutputDir = File(workRoot, "rom_output")
+    private val stockRawDir = File(workRoot, "stock_raw")
+    private val superWorkDir = File(workRoot, "super_work")
+    private val imageWorkDir = File(workRoot, "image_work")
+    private val cancellationRequested = AtomicBoolean(false)
+    private val runningProcess = AtomicReference<Process?>(null)
+
+    private val zipBin = File(nativeLibDir, "libzip.so").absolutePath
+    private val simg2imgBin = File(nativeLibDir, "libsimg2img.so").absolutePath
+    private val img2simgBin = File(nativeLibDir, "libimg2simg.so").absolutePath
+    private val lpunpackBin = File(nativeLibDir, "liblpunpack.so").absolutePath
+    private val extractErofsBin = File(nativeLibDir, "libfsckerofs.so").absolutePath
+    private val mkfsErofsBin = File(nativeLibDir, "libmkfserofs.so").absolutePath
+    private val mke2fsBin = File(nativeLibDir, "libmke2fs.so").absolutePath
+    private val apktoolJar = File(scriptsDir, "apktool.jar")
+
+    suspend fun prepareAddonPackages(
+        stomoBaseUri: Uri?,
+        stomoDevicesUri: Uri?
+    ): AddonPackageCatalog = withContext(Dispatchers.IO) {
+        cancellationRequested.set(false)
+        addonRoot.deleteRecursively()
+        if (stomoBaseUri != null) {
+            baseAddonDir.mkdirs()
+            unzipFromUri(stomoBaseUri, baseAddonDir)
+        }
+        if (stomoDevicesUri != null) {
+            devicesAddonDir.mkdirs()
+            unzipFromUri(stomoDevicesUri, devicesAddonDir)
+        }
+
+        AddonPackageCatalog(
+            androidVersions = baseAddonDir.listFiles()
+                .orEmpty()
+                .filter { it.isDirectory && it.name.matches(Regex("android_\\d+")) }
+                .map { it.name }
+                .sorted(),
+            deviceVariants = devicesAddonDir.listFiles()
+                .orEmpty()
+                .filter { it.isDirectory }
+                .map { it.name }
+                .sorted()
+        )
+    }
+
+    suspend fun prepareEnvironment(onLog: (String) -> Unit) = withContext(Dispatchers.IO) {
+        scriptsDir.mkdirs()
+        val assetsToCopy = listOf(
+            "bin/apktool.jar" to "apktool.jar",
+            "bin/mke2fs.conf" to "mke2fs.conf",
+            "scripts/00-patch_stomo_unificado.sh" to "00-patch_stomo_unificado.sh",
+            "scripts/01-debloater.sh" to "01-debloater.sh",
+            "scripts/02-optimizations.sh" to "02-optimizations.sh",
+            "scripts/03-fix_wallpapers.sh" to "03-fix_wallpapers.sh"
+        )
+        for ((assetPath, destName) in assetsToCopy) {
+            val outFile = File(scriptsDir, destName)
+            context.assets.open(assetPath).use { input ->
+                FileOutputStream(outFile).use { output -> input.copyTo(output) }
+            }
+            if (destName.endsWith(".sh")) outFile.setExecutable(true)
+        }
+        onLog("[OK] Ambiente interno pronto em ${workRoot.absolutePath}")
+    }
+
+    fun cancelBuild() {
+        cancellationRequested.set(true)
+        runningProcess.get()?.destroyForcibly()
+    }
+
+    fun resetBuildCancellation() {
+        cancellationRequested.set(false)
+    }
+
+    suspend fun runFullBuild(
+        stockUri: Uri,
+        stomoBaseUri: Uri?,
+        stomoDevicesUri: Uri?,
+        stomoBaseVersion: String?,
+        stomoDeviceVariant: String?,
+        options: BuildOptions,
+        onLog: (String) -> Unit
+    ): File = withContext(Dispatchers.IO) {
+        if (!options.preservePermissionsWithRoot) {
+            throw IllegalStateException(
+                "Ative “Preservar permissões usando root” para manter proprietário, modos e atributos Android ao compilar as imagens."
+            )
+        }
+        prepareEnvironment(onLog)
+
+        try {
+            runRootProcess(listOf("rm", "-rf", workRoot.absolutePath), emptyMap(), onLog)
+            superWorkDir.mkdirs()
+            stockRawDir.mkdirs()
+            extractedDir.mkdirs()
+            romOutputDir.mkdirs()
+            imageWorkDir.mkdirs()
+
+            onLog(">>> [1/11] Extraindo a Stock: arquivos originais e sparsechunks de super...")
+            unzipStockToBuildDirs(stockUri, romOutputDir, stockRawDir, onLog)
+
+            onLog(">>> [2/11] Mesclando os sparsechunks de super...")
+            val sparseChunks = stockRawDir.walkTopDown()
+                .filter { it.isFile && it.name.startsWith("super.img_sparsechunk") }
+                .sortedBy { it.name.substringAfterLast(".").toIntOrNull() ?: 0 }
+                .toList()
+            val superImg = File(superWorkDir, "super.img")
+            if (sparseChunks.isNotEmpty()) {
+                onLog("Encontrados ${sparseChunks.size} sparsechunks. Mesclando com simg2img...")
+                runProcess(
+                    listOf(simg2imgBin) + sparseChunks.map { it.absolutePath } + superImg.absolutePath,
+                    emptyMap(),
+                    onLog
+                )
+            } else {
+                val rawSuper = stockRawDir.walkTopDown().firstOrNull { it.name == "super.img" }
+                    ?: throw IllegalStateException("Nenhum super.img ou sparsechunk encontrado na Stock.")
+                rawSuper.copyTo(superImg, overwrite = true)
+            }
+
+            onLog(">>> [3/11] Extraindo de super somente as partições _a...")
+            runProcess(
+                listOf(lpunpackBin, "--slot=0", superImg.absolutePath, superWorkDir.absolutePath),
+                emptyMap(),
+                onLog
+            )
+
+            onLog(">>> [4/11] Extraindo o conteúdo das quatro imagens e preservando metadados...")
+            val targetPartitions = listOf("product_a", "system_a", "system_ext_a", "vendor_a")
+            val partitionTypes = linkedMapOf<String, Pair<File, FsType>>()
+            for (partition in targetPartitions) {
+                checkBuildCancellation()
+                val imageFile = File(superWorkDir, "$partition.img")
+                if (!imageFile.isFile) {
+                    throw IllegalStateException("$partition.img não encontrada no slot _a de super.")
+                }
+                val fsType = FilesystemDetector.detect(imageFile)
+                val partitionDir = File(extractedDir, partition.removeSuffix("_a")).apply { mkdirs() }
+                onLog("[FS] $partition.img -> $fsType")
+                when (fsType) {
+                    FsType.EROFS -> runRootProcess(
+                        listOf(
+                            extractErofsBin,
+                            "--extract=${partitionDir.absolutePath}",
+                            "--preserve",
+                            "--xattrs",
+                            "--overwrite",
+                            imageFile.absolutePath
+                        ),
+                        emptyMap(),
+                        onLog
+                    )
+                    FsType.EXT4 -> extractWithRootMount(imageFile, partitionDir, onLog)
+                    FsType.F2FS -> throw IllegalStateException(
+                        "A recompilação de imagens F2FS ainda não é suportada: $partition."
+                    )
+                    FsType.UNKNOWN -> throw IllegalStateException("Tipo de filesystem desconhecido em $partition.img.")
+                }
+                partitionTypes[partition] = imageFile to fsType
+            }
+            val fileContexts = if (partitionTypes.values.any { it.second == FsType.EROFS }) {
+                prepareErofsFileContexts(onLog)
+            } else {
+                null
+            }
+
+            onLog(">>> [5/11] Executando os scripts ativos conforme as opções...")
+            val scriptEnv = options.toEnvironmentMap().toMutableMap().apply {
+                put("STOMO_WORK_DIR", extractedDir.absolutePath)
+                put("STOMO_APKTOOL_JAR", apktoolJar.absolutePath)
+                put("STOMO_ZIP_BIN", zipBin)
+            }
+            if (options.enableDebloater) {
+                runScript("01-debloater.sh", scriptEnv, onLog, asRoot = true)
+            } else {
+                onLog("[INFO] 01-debloater.sh desativado pelas opções.")
+            }
+
+            val hasJarPatches = options.patchScreenCapture ||
+                options.patchGamesSpoof ||
+                options.patchDowngrade ||
+                options.patchSignatureInstall ||
+                options.patchRuntimeTrust ||
+                options.patchFrameworkSignature
+            if (hasJarPatches) {
+                runScript("00-patch_stomo_unificado.sh", scriptEnv, onLog, asRoot = true)
+            } else {
+                onLog("[INFO] 00-patch_stomo_unificado.sh desativado pelas opções.")
+            }
+
+            val hasOptimizations = options.optBuildProp ||
+                options.optSysconfig ||
+                options.optXmlGames ||
+                options.optRemoveOemCrypto
+            if (hasOptimizations) {
+                runScript("02-optimizations.sh", scriptEnv, onLog, asRoot = true)
+            } else {
+                onLog("[INFO] 02-optimizations.sh desativado pelas opções.")
+            }
+
+            onLog(">>> [6/11] Copiando os arquivos comuns e a versão selecionada de Stomo Base...")
+            copySelectedBaseAddons(stomoBaseUri, stomoBaseVersion, onLog)
+
+            onLog(">>> [7/11] Copiando os arquivos da variante selecionada de Stomo Devices...")
+            copySelectedDeviceAddons(stomoDevicesUri, stomoDeviceVariant, onLog)
+
+            if (options.fixWallpapers) {
+                onLog(">>> [8/11] Executando fix-wallpapers após as cópias...")
+                runScript("03-fix_wallpapers.sh", scriptEnv, onLog, asRoot = true)
+            } else {
+                onLog("[INFO] 03-fix_wallpapers.sh desativado pelas opções.")
+            }
+
+            val flashXml = findStockFile("flashfile.xml")
+            val serviceXml = findStockFile("servicefile.xml")
+            if (flashXml.parentFile.canonicalPath != serviceXml.parentFile.canonicalPath) {
+                throw IllegalStateException("flashfile.xml e servicefile.xml devem estar na mesma pasta da Stock.")
+            }
+            val firmwareDir = flashXml.parentFile
+
+            onLog(">>> [9/11] Recompilando as quatro imagens como sparse...")
+            compilePartitionImages(partitionTypes, firmwareDir, fileContexts, onLog)
+
+            onLog(">>> [10/11] Patcheando os vbmetas...")
+            if (options.patchVbmeta) {
+                romOutputDir.walkTopDown()
+                    .filter { it.isFile && it.name.startsWith("vbmeta") && it.name.endsWith(".img") }
+                    .forEach { vbmeta ->
+                        checkBuildCancellation()
+                        val patched = VbmetaPatcher.patch(vbmeta)
+                        onLog(if (patched) "[OK] VBMeta patcheado: ${vbmeta.name}" else "[AVISO] VBMeta ignorado: ${vbmeta.name}")
+                    }
+            } else {
+                onLog("[INFO] Patch de VBMeta desativado.")
+            }
+
+            onLog("Gerando scripts Fastboot .sh/.bat a partir dos XML da Stock...")
+            MotorolaFlashScripts.generate(listOf(flashXml, serviceXml), firmwareDir, onLog)
+
+            onLog(">>> [11/11] Recriando o ZIP da ROM...")
+            val downloadsDir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "STOMO_BUILD"
+            )
+            if (!downloadsDir.isDirectory && !downloadsDir.mkdirs()) {
+                throw IllegalStateException("Não foi possível criar o diretório de saída Downloads/STOMO_BUILD.")
+            }
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val finalZip = File(downloadsDir, "StomoROM_Build_$stamp.zip")
+            onLog("Empacotando a Stock sem super, as quatro imagens novas e os scripts em ${finalZip.absolutePath}...")
+            try {
+                zipDirectory(romOutputDir, finalZip)
+            } catch (e: Exception) {
+                finalZip.delete()
+                throw e
+            }
+
+            onLog("=== BUILD STOMO CONCLUÍDA! Salvo em Downloads/${finalZip.name} ===")
+            finalZip
+        } finally {
+            val builtImageNames = setOf(
+                "product_a.img",
+                "system_a.img",
+                "system_ext_a.img",
+                "vendor_a.img"
+            )
+            val generatedImages = romOutputDir.walkTopDown()
+                .filter { it.isFile && it.name in builtImageNames }
+                .toList()
+            if (generatedImages.isNotEmpty()) {
+                runRootProcess(
+                    listOf("chown", "0:0") +
+                        generatedImages.map { it.absolutePath },
+                    emptyMap(),
+                    onLog,
+                    allowDuringCancellation = true
+                )
+            }
+        }
+    }
+
+    private fun runScript(
+        scriptName: String,
+        env: Map<String, String>,
+        onLog: (String) -> Unit,
+        asRoot: Boolean
+    ) {
+        val scriptFile = File(scriptsDir, scriptName)
+        val command = listOf("/system/bin/sh", scriptFile.absolutePath, extractedDir.absolutePath)
+        if (asRoot) runRootProcess(command, env, onLog) else runProcess(command, env, onLog)
+    }
+
+    private fun runProcess(
+        command: List<String>,
+        env: Map<String, String>,
+        onLog: (String) -> Unit,
+        allowDuringCancellation: Boolean = false
+    ) {
+        if (!allowDuringCancellation) checkBuildCancellation()
+        val pb = ProcessBuilder(command).redirectErrorStream(true)
+        pb.environment().putAll(env)
+        val existingLibraryPath = pb.environment()["LD_LIBRARY_PATH"]
+        pb.environment()["LD_LIBRARY_PATH"] = listOfNotNull(nativeLibDir, existingLibraryPath)
+            .filter { it.isNotBlank() }
+            .joinToString(File.pathSeparator)
+        val process = pb.start()
+        runningProcess.set(process)
+        try {
+            if (cancellationRequested.get() && !allowDuringCancellation) process.destroyForcibly()
+            process.inputStream.bufferedReader().useLines { lines ->
+                lines.forEach { line ->
+                    if (!allowDuringCancellation) checkBuildCancellation()
+                    onLog(line)
+                }
+            }
+            val exitCode = process.waitFor()
+            if (!allowDuringCancellation) checkBuildCancellation()
+            if (exitCode != 0) {
+                val processName = File(command.first()).name
+                onLog("[ERRO] Processo retornou código $exitCode: $processName")
+                throw IllegalStateException("$processName falhou com código $exitCode.")
+            }
+        } catch (e: CancellationException) {
+            process.destroyForcibly()
+            throw e
+        } catch (e: Exception) {
+            if (cancellationRequested.get()) {
+                throw CancellationException("Build cancelada pelo usuário.").also { it.initCause(e) }
+            }
+            throw e
+        } finally {
+            runningProcess.compareAndSet(process, null)
+        }
+    }
+
+    private fun runRootProcess(
+        command: List<String>,
+        env: Map<String, String>,
+        onLog: (String) -> Unit,
+        allowDuringCancellation: Boolean = false
+    ) {
+        val rootEnv = env + mapOf(
+            "LD_LIBRARY_PATH" to nativeLibDir,
+            "PATH" to listOf(
+                "/system/bin",
+                "/system/xbin",
+                "/system_ext/bin",
+                "/product/bin",
+                "/vendor/bin",
+                "/vendor/xbin",
+                "/apex/com.android.art/bin",
+                "/apex/com.android.runtime/bin",
+                nativeLibDir
+            ).joinToString(File.pathSeparator)
+        )
+        val shellCommand = buildString {
+            rootEnv.forEach { (key, value) ->
+                require(key.matches(Regex("[A-Za-z_][A-Za-z0-9_]*")))
+                append("export ")
+                append(key)
+                append("=")
+                append(shellQuote(value))
+                append("; ")
+            }
+            append(command.joinToString(" ") { shellQuote(it) })
+        }
+        runProcess(
+            listOf("su", "-c", shellCommand),
+            emptyMap(),
+            onLog,
+            allowDuringCancellation
+        )
+    }
+
+    private fun extractWithRootMount(imgFile: File, outDir: File, onLog: (String) -> Unit) {
+        onLog("[INFO] Montando ${imgFile.name} como somente leitura para preservar metadados...")
+        val tmpMnt = File(workRoot, "mnt_${imgFile.nameWithoutExtension}").apply { mkdirs() }
+        val mountPath = shellQuote(tmpMnt.absolutePath)
+        val copyPath = shellQuote(outDir.absolutePath)
+        val imagePath = shellQuote(imgFile.absolutePath)
+        val script = """
+            mount -o ro,loop $imagePath $mountPath || exit 1
+            rm -rf $copyPath
+            copy_status=${'$'}?
+            if [ ${'$'}copy_status -eq 0 ]; then
+                cp -a $mountPath $copyPath
+                copy_status=${'$'}?
+            fi
+            umount $mountPath
+            umount_status=${'$'}?
+            [ ${'$'}copy_status -eq 0 ] || exit ${'$'}copy_status
+            exit ${'$'}umount_status
+        """.trimIndent()
+        runRootProcess(listOf("/system/bin/sh", "-c", script), emptyMap(), onLog)
+    }
+
+    private fun unzipStockToBuildDirs(
+        stockUri: Uri,
+        outputDir: File,
+        superDir: File,
+        onLog: (String) -> Unit
+    ) {
+        if (DocumentsContract.isTreeUri(stockUri)) {
+            copyStockFolderToBuildDirs(stockUri, outputDir, superDir, onLog)
+            return
+        }
+        val input = context.contentResolver.openInputStream(stockUri)
+            ?: throw IllegalStateException("Não foi possível abrir o arquivo ZIP da Stock ROM.")
+        input.use {
+            ZipInputStream(it.buffered()).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    checkBuildCancellation()
+                    val fileName = entry.name.substringAfterLast('/')
+                    val isSuperInput = fileName.startsWith("super")
+                    val destinationRoot = if (isSuperInput) superDir else outputDir
+                    val outFile = File(destinationRoot, entry.name)
+                    val destinationPath = destinationRoot.canonicalPath + File.separator
+                    if (!outFile.canonicalPath.startsWith(destinationPath)) {
+                        throw SecurityException("Zip Path Traversal bloqueado: ${entry.name}")
+                    }
+                    if (entry.isDirectory) {
+                        if (!isSuperInput) outFile.mkdirs()
+                    } else {
+                        outFile.parentFile?.mkdirs()
+                        FileOutputStream(outFile).use { output -> copyWithCancellation(zis, output) }
+                        setWorkspacePermissions(outFile, isDirectory = false)
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+        }
+    }
+
+    private fun copyStockFolderToBuildDirs(
+        treeUri: Uri,
+        outputDir: File,
+        superDir: File,
+        onLog: (String) -> Unit
+    ) {
+        onLog("[INFO] Copiando os arquivos da pasta Stock selecionada...")
+        val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
+        copyStockFolderContents(treeUri, rootDocumentId, "", outputDir, superDir)
+    }
+
+    private fun copyStockFolderContents(
+        treeUri: Uri,
+        parentDocumentId: String,
+        relativeParent: String,
+        outputDir: File,
+        superDir: File
+    ) {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocumentId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        val cursor = context.contentResolver.query(childrenUri, projection, null, null, null)
+            ?: throw IllegalStateException("Não foi possível listar a pasta Stock selecionada.")
+        cursor.use {
+            while (it.moveToNext()) {
+                checkBuildCancellation()
+                val documentId = it.getString(0)
+                    ?: throw IllegalStateException("A pasta Stock contém um item sem identificador.")
+                val name = it.getString(1)
+                    ?: throw IllegalStateException("A pasta Stock contém um item sem nome.")
+                val mimeType = it.getString(2)
+                    ?: throw IllegalStateException("Não foi possível identificar o tipo de $name.")
+                val relativePath = if (relativeParent.isEmpty()) name else "$relativeParent/$name"
+                val isDirectory = mimeType == DocumentsContract.Document.MIME_TYPE_DIR
+                val isSuperInput = name.startsWith("super")
+                val destinationRoot = if (isSuperInput) superDir else outputDir
+                val destination = File(destinationRoot, relativePath)
+                val destinationPath = destinationRoot.canonicalPath + File.separator
+                if (!destination.canonicalPath.startsWith(destinationPath)) {
+                    throw SecurityException("Caminho inválido na pasta Stock: $relativePath")
+                }
+
+                if (isDirectory) {
+                    if (!isSuperInput && !destination.isDirectory && !destination.mkdirs()) {
+                        throw IllegalStateException("Não foi possível criar ${destination.absolutePath}.")
+                    }
+                    copyStockFolderContents(
+                        treeUri,
+                        documentId,
+                        relativePath,
+                        outputDir,
+                        superDir
+                    )
+                } else {
+                    destination.parentFile?.let { parent ->
+                        if (!parent.isDirectory && !parent.mkdirs()) {
+                            throw IllegalStateException("Não foi possível criar ${parent.absolutePath}.")
+                        }
+                    }
+                    val documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
+                    val input = context.contentResolver.openInputStream(documentUri)
+                        ?: throw IllegalStateException("Não foi possível abrir $relativePath.")
+                    input.use { source ->
+                        FileOutputStream(destination).use { target ->
+                            copyWithCancellation(source, target)
+                        }
+                    }
+                    setWorkspacePermissions(destination, isDirectory = false)
+                }
+            }
+        }
+    }
+
+    private fun copySelectedBaseAddons(
+        stomoBaseUri: Uri?,
+        baseVersion: String?,
+        onLog: (String) -> Unit
+    ) {
+        if (stomoBaseUri != null) {
+            onLog("Copiando arquivos comuns de Stomo Base...")
+            baseAddonDir.listFiles().orEmpty()
+                .filterNot { it.isDirectory && it.name.matches(Regex("android_\\d+")) }
+                .forEach { copyAddonSource(it, extractedDir, includeFolderName = true, onLog = onLog) }
+            if (baseVersion != null) {
+                val versionDir = selectedAddonDir(baseAddonDir, baseVersion)
+                onLog("Copiando arquivos específicos de $baseVersion...")
+                copyAddonSource(versionDir, extractedDir, includeFolderName = false, onLog = onLog)
+            }
+        } else {
+            onLog("[INFO] Stomo Base não foi selecionado.")
+        }
+    }
+
+    private fun copySelectedDeviceAddons(
+        stomoDevicesUri: Uri?,
+        deviceVariant: String?,
+        onLog: (String) -> Unit
+    ) {
+        if (stomoDevicesUri != null && deviceVariant != null) {
+            val deviceDir = selectedAddonDir(devicesAddonDir, deviceVariant)
+            onLog("Copiando arquivos exclusivos de $deviceVariant...")
+            copyAddonSource(deviceDir, extractedDir, includeFolderName = false, onLog = onLog)
+        } else {
+            onLog("[INFO] Nenhuma variante Stomo Devices foi selecionada.")
+        }
+    }
+
+    private fun copyAddonSource(
+        source: File,
+        destination: File,
+        includeFolderName: Boolean,
+        onLog: (String) -> Unit
+    ) {
+        val sourcePath = shellQuote(source.absolutePath)
+        val destinationPath = shellQuote(destination.absolutePath)
+        val copyCommand = if (source.isDirectory && !includeFolderName) {
+            "cp -R $sourcePath/. $destinationPath/."
+        } else {
+            "cp -R $sourcePath $destinationPath/"
+        }
+        runRootProcess(
+            listOf(
+                "/system/bin/sh",
+                "-c",
+                "mkdir -p $destinationPath && $copyCommand"
+            ),
+            emptyMap(),
+            onLog
+        )
+    }
+
+    private fun compilePartitionImages(
+        partitionTypes: Map<String, Pair<File, FsType>>,
+        firmwareDir: File,
+        fileContexts: File?,
+        onLog: (String) -> Unit
+    ) {
+        for ((partition, source) in partitionTypes) {
+            checkBuildCancellation()
+            val (originalImage, fsType) = source
+            val partitionDir = File(extractedDir, partition.removeSuffix("_a"))
+            val rawImage = File(imageWorkDir, "$partition.raw.img")
+            val sparseImage = File(firmwareDir, "$partition.img")
+            rawImage.delete()
+            sparseImage.delete()
+
+            when (fsType) {
+                FsType.EROFS -> {
+                    val contextsFile = fileContexts
+                        ?: throw IllegalStateException("Arquivo de contextos SELinux ausente para $partition.")
+                    runRootProcess(
+                        listOf(
+                            mkfsErofsBin,
+                            "-z", "lz4",
+                            "--file-contexts=${contextsFile.absolutePath}",
+                            "--mount-point=${partition.removeSuffix("_a")}",
+                            rawImage.absolutePath,
+                            partitionDir.absolutePath
+                        ),
+                        emptyMap(),
+                        onLog
+                    )
+                    if (rawImage.length() < originalImage.length()) {
+                        runRootProcess(
+                            listOf("truncate", "-s", originalImage.length().toString(), rawImage.absolutePath),
+                            emptyMap(),
+                            onLog
+                        )
+                    }
+                }
+                FsType.EXT4 -> {
+                    val blockSize = 4096L
+                    val originalBlockCount = originalImage.length() / blockSize
+                    if (originalBlockCount == 0L || originalImage.length() % blockSize != 0L) {
+                        throw IllegalStateException("Tamanho inválido para recriar a partição EXT4 $partition.")
+                    }
+                    var entryCount = 0L
+                    val minimumSizeBytes = partitionDir.walkTopDown().fold(16L * 1024 * 1024) { total, entry ->
+                        entryCount++
+                        total + (if (entry.isFile) entry.length() else 0L) + blockSize
+                    }
+                    val requiredBlockCount = (minimumSizeBytes + blockSize - 1) / blockSize
+                    val blockCount = maxOf(originalBlockCount, requiredBlockCount)
+                    val inodeCount = maxOf(16L, entryCount + maxOf(1024L, entryCount / 10))
+                    runRootProcess(
+                        listOf(
+                            mke2fsBin,
+                            "-F",
+                            "-t", "ext4",
+                            "-b", blockSize.toString(),
+                            "-N", inodeCount.toString(),
+                            "-m", "0",
+                            "-d", partitionDir.absolutePath,
+                            "-E", "root_owner=0:0",
+                            rawImage.absolutePath,
+                            blockCount.toString()
+                        ),
+                        mapOf("MKE2FS_CONFIG" to File(scriptsDir, "mke2fs.conf").absolutePath),
+                        onLog
+                    )
+                }
+                FsType.F2FS -> throw IllegalStateException(
+                    "A recompilação de imagens F2FS ainda não é suportada: $partition."
+                )
+                FsType.UNKNOWN -> throw IllegalStateException("Filesystem desconhecido ao compilar $partition.")
+            }
+
+            if (!rawImage.isFile || rawImage.length() == 0L || rawImage.length() % 4096L != 0L) {
+                throw IllegalStateException("A imagem raw recompilada de $partition tem tamanho inválido.")
+            }
+            if (FilesystemDetector.detect(rawImage) != fsType) {
+                throw IllegalStateException("A validação do filesystem recompilado de $partition falhou.")
+            }
+            runRootProcess(
+                listOf(img2simgBin, rawImage.absolutePath, sparseImage.absolutePath),
+                emptyMap(),
+                onLog
+            )
+            if (!sparseImage.isFile || sparseImage.length() == 0L) {
+                throw IllegalStateException("A imagem sparse recompilada de $partition não foi gerada.")
+            }
+            if (!isAndroidSparseImage(sparseImage)) {
+                throw IllegalStateException("${sparseImage.name} não contém um cabeçalho Android sparse válido.")
+            }
+            onLog("[OK] ${sparseImage.name} gerada (${sparseImage.length()} bytes sparse).")
+        }
+    }
+
+    private fun prepareErofsFileContexts(onLog: (String) -> Unit): File {
+        val contextFiles = extractedDir.walkTopDown()
+            .filter {
+                it.isFile && (it.name == "file_contexts" || it.name.endsWith("_file_contexts"))
+            }
+            .sortedBy { it.absolutePath }
+            .toList()
+        if (contextFiles.isEmpty()) {
+            throw IllegalStateException(
+                "Nenhum arquivo de contextos SELinux foi encontrado nas partições extraídas."
+            )
+        }
+
+        val combinedFile = File(workRoot, "erofs_file_contexts")
+        FileOutputStream(combinedFile).bufferedWriter(Charsets.UTF_8).use { writer ->
+            contextFiles.forEach { contextFile ->
+                contextFile.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    lines.forEach { line ->
+                        writer.appendLine(line)
+                    }
+                }
+            }
+        }
+        if (combinedFile.length() == 0L) {
+            throw IllegalStateException("Os arquivos de contextos SELinux encontrados estão vazios.")
+        }
+        onLog("[SELINUX] ${contextFiles.size} arquivos de contextos preparados para recriar EROFS.")
+        return combinedFile
+    }
+
+    private fun isAndroidSparseImage(image: File): Boolean {
+        if (image.length() < 28) return false
+        val magic = ByteArray(4)
+        FileInputStream(image).use { input ->
+            if (input.read(magic) != magic.size) return false
+        }
+        return magic.contentEquals(byteArrayOf(0x3a, 0xff.toByte(), 0x26, 0xed.toByte()))
+    }
+
+    private fun findStockFile(name: String): File =
+        romOutputDir.walkTopDown().firstOrNull {
+            it.isFile && it.name.equals(name, ignoreCase = true)
+        } ?: throw IllegalStateException("$name não encontrado na Stock ROM.")
+
+    private fun unzipFromUri(
+        uri: Uri,
+        destDir: File,
+        shouldExtract: (ZipEntry) -> Boolean = { true }
+    ) {
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Não foi possível abrir o arquivo ZIP selecionado.")
+        input.use {
+            ZipInputStream(it.buffered()).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    checkBuildCancellation()
+                    if (!shouldExtract(entry)) {
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                        continue
+                    }
+                    val outFile = File(destDir, entry.name)
+                    val destinationPath = destDir.canonicalPath + File.separator
+                    if (!outFile.canonicalPath.startsWith(destinationPath)) {
+                        throw SecurityException("Zip Path Traversal bloqueado: ${entry.name}")
+                    }
+                    if (entry.isDirectory) {
+                        outFile.mkdirs()
+                        setWorkspacePermissions(outFile, isDirectory = true)
+                    } else {
+                        outFile.parentFile?.mkdirs()
+                        outFile.parentFile?.let { setWorkspacePermissions(it, isDirectory = true) }
+                        FileOutputStream(outFile).use { fos ->
+                            copyWithCancellation(zis, fos)
+                        }
+                        setWorkspacePermissions(outFile, isDirectory = false)
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+        }
+    }
+
+    private fun selectedAddonDir(parentDir: File, name: String): File {
+        val selected = File(parentDir, name)
+        val parentPath = parentDir.canonicalPath + File.separator
+        if (!selected.canonicalPath.startsWith(parentPath) || !selected.isDirectory) {
+            throw IllegalArgumentException("Seleção de pacote inválida: $name")
+        }
+        return selected
+    }
+
+    private fun setWorkspacePermissions(file: File, isDirectory: Boolean) {
+        file.setReadable(true, false)
+        file.setWritable(true, true)
+        file.setExecutable(
+            isDirectory || file.extension.equals("sh", ignoreCase = true),
+            false
+        )
+    }
+
+    private fun shellQuote(value: String): String =
+        "'" + value.replace("'", "'\\''") + "'"
+
+    private fun zipDirectory(sourceDir: File, zipFile: File) {
+        ZipOutputStream(FileOutputStream(zipFile).buffered()).use { zos ->
+            zos.setLevel(Deflater.BEST_SPEED)
+            sourceDir.walkTopDown().filter { it.isFile }.forEach { file ->
+                checkBuildCancellation()
+                val relPath = file.relativeTo(sourceDir).path
+                zos.putNextEntry(ZipEntry(relPath))
+                file.inputStream().use { copyWithCancellation(it, zos) }
+                zos.closeEntry()
+            }
+        }
+    }
+
+    private fun copyWithCancellation(input: InputStream, output: OutputStream) {
+        val buffer = ByteArray(256 * 1024)
+        while (true) {
+            checkBuildCancellation()
+            val count = input.read(buffer)
+            if (count < 0) return
+            output.write(buffer, 0, count)
+        }
+    }
+
+    private fun checkBuildCancellation() {
+        if (cancellationRequested.get()) {
+            throw CancellationException("Build cancelada pelo usuário.")
+        }
+    }
+}

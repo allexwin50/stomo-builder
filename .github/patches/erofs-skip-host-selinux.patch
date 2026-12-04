@@ -1,0 +1,31 @@
+diff --git a/fsck/main.c b/fsck/main.c
+--- a/fsck/main.c
++++ b/fsck/main.c
+@@ -8,6 +8,7 @@
+ #include <unistd.h>
+ #include <sys/stat.h>
+ #include <sys/xattr.h>
++#include <string.h>
+ #include "erofs/print.h"
+ #include "erofs/compress.h"
+ #include "erofs/decompress.h"
+@@ -454,15 +455,17 @@ static int erofsfsck_dump_xattrs(struct erofs_inode *inode)
+ 			break;
+ 		}
+-		if (fsckcfg.extract_path)
++		if (fsckcfg.extract_path && strcmp(key, "security.selinux")) {
+ #ifdef HAVE_LSETXATTR
+ 			ret = lsetxattr(fsckcfg.extract_path, key, value, size,
+ 					0);
+ #elif defined(__APPLE__)
+ 			ret = setxattr(fsckcfg.extract_path, key, value, size,
+ 				       0, XATTR_NOFOLLOW);
+ #else
+ 			ret = -EOPNOTSUPP;
+ #endif
+-		else
++		} else {
++			/* mkfs.erofs restores SELinux labels from file_contexts. */
+ 			ret = 0;
++		}
+ 		free(value);
