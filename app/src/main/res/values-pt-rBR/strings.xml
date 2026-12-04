@@ -57,6 +57,18 @@
     <string name="btn_export_output">Exportar Resultado</string>
     <string name="section_console">Terminal em Tempo Real</string>
     <string name="console_idle">Pronto. Selecione a Stock ROM e configure os patches.</string>
+    <string name="btn_copy_log">Copiar registro</string>
+    <string name="console_copied">Registro completo copiado.</string>
     <string name="perm_storage_banner">Permita acesso ao armazenamento para ler os ZIPs da ROM.</string>
     <string name="btn_grant">Permitir</string>
+    <string name="notification_channel_name">Compilação da ROM</string>
+    <string name="notification_build_running">Compilando ROM em segundo plano…</string>
+    <string name="notification_build_complete">Compilação da ROM concluída com sucesso.</string>
+    <string name="notification_build_cancelled">Compilação da ROM cancelada.</string>
+    <string name="notification_build_failed">Falha na compilação. Abra o app para consultar o registro.</string>
+    <string name="notification_cancel">Cancelar compilação</string>
+    <string name="notification_title_complete">Compilação concluída</string>
+    <string name="notification_title_stopped">Compilação interrompida</string>
+    <string name="startup_root_granted">Permissão root concedida.</string>
+    <string name="startup_root_denied">Acesso root não concedido; a compilação da ROM exige root.</string>
 </resources>

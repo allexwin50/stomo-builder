@@ -2,33 +2,217 @@ package com.stomo.builder.service
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import com.stomo.builder.MainActivity
+import com.stomo.builder.R
+import com.stomo.builder.engine.StomoEngine
+import com.stomo.builder.model.BuildOptions
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class BuildForegroundService : Service() {
+    companion object {
+        const val ACTION_START = "com.stomo.builder.action.START_BUILD"
+        const val ACTION_CANCEL = "com.stomo.builder.action.CANCEL_BUILD"
+        const val EXTRA_STOCK_URI = "stock_uri"
+        const val EXTRA_BASE_URI = "base_uri"
+        const val EXTRA_DEVICES_URI = "devices_uri"
+        const val EXTRA_BASE_VERSION = "base_version"
+        const val EXTRA_DEVICE_VARIANT = "device_variant"
+        const val EXTRA_OPTIONS = "build_options"
+
+        private const val CHANNEL_ID = "stomo_build_channel"
+        private const val NOTIFICATION_ID = 1001
+    }
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var buildJob: Job? = null
+    private var engine: StomoEngine? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    @Volatile
+    private var cancellationRequested = false
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val channelId = "stomo_build_channel"
+        return when (intent?.action) {
+            ACTION_CANCEL -> {
+                cancellationRequested = true
+                BuildRuntime.requestCancellation()
+                engine?.cancelBuild()
+                START_NOT_STICKY
+            }
+            ACTION_START -> {
+                startBuild(intent)
+                START_REDELIVER_INTENT
+            }
+            else -> {
+                BuildRuntime.appendLog("[ERRO] Solicitação de build inválida.")
+                BuildRuntime.finish()
+                stopSelf()
+                START_NOT_STICKY
+            }
+        }
+    }
+
+    private fun startBuild(intent: Intent) {
+        if (buildJob?.isActive == true) return
+        cancellationRequested = false
+
+        createNotificationChannel()
+        startForeground(NOTIFICATION_ID, buildNotification(getString(R.string.notification_build_running), true))
+        acquireWakeLock()
+        if (!BuildRuntime.progress.value.isBuilding) BuildRuntime.start()
+
+        buildJob = serviceScope.launch {
+            val activeEngine = StomoEngine(applicationContext)
+            activeEngine.resetBuildCancellation()
+            engine = activeEngine
+            try {
+                if (cancellationRequested) throw CancellationException("Build cancelada pelo usuário.")
+                val stockUri = intent.getStringExtra(EXTRA_STOCK_URI)
+                    ?.let(android.net.Uri::parse)
+                    ?: throw IllegalArgumentException("Stock ROM não informada.")
+                val options = intent.getBuildOptions()
+                    ?: throw IllegalArgumentException("Opções da build não informadas.")
+                val output = activeEngine.runFullBuild(
+                    stockUri = stockUri,
+                    stomoBaseUri = intent.getStringExtra(EXTRA_BASE_URI)?.let(android.net.Uri::parse),
+                    stomoDevicesUri = intent.getStringExtra(EXTRA_DEVICES_URI)?.let(android.net.Uri::parse),
+                    stomoBaseVersion = intent.getStringExtra(EXTRA_BASE_VERSION),
+                    stomoDeviceVariant = intent.getStringExtra(EXTRA_DEVICE_VARIANT),
+                    options = options,
+                    onLog = ::onBuildLog
+                )
+                onBuildLog("[RESULTADO] Build concluída: ${output.name}")
+                showCompletionNotification(getString(R.string.notification_build_complete), true)
+            } catch (e: CancellationException) {
+                onBuildLog("[RESULTADO] Build cancelada.")
+                showCompletionNotification(getString(R.string.notification_build_cancelled), false)
+            } catch (e: Exception) {
+                onBuildLog("[ERRO FATAL] ${e.message}")
+                onBuildLog("[RESULTADO] Build não concluída.")
+                showCompletionNotification(getString(R.string.notification_build_failed), false)
+            } finally {
+                engine = null
+                releaseWakeLock()
+                BuildRuntime.finish()
+                stopForeground(STOP_FOREGROUND_DETACH)
+                stopSelf()
+            }
+        }
+    }
+
+    private fun onBuildLog(line: String) {
+        BuildRuntime.appendLog(line)
+        if (line.startsWith(">>>") || line.startsWith("[RESULTADO]")) {
+            getSystemService(NotificationManager::class.java)
+                .notify(NOTIFICATION_ID, buildNotification(line, true))
+        }
+    }
+
+    private fun buildNotification(message: String, ongoing: Boolean) =
+        NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(message)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setOngoing(ongoing)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    this,
+                    0,
+                    Intent(this, MainActivity::class.java),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            )
+            .apply {
+                if (ongoing) {
+                    addAction(
+                        android.R.drawable.ic_menu_close_clear_cancel,
+                        getString(R.string.notification_cancel),
+                        PendingIntent.getService(
+                            this@BuildForegroundService,
+                            1,
+                            Intent(this@BuildForegroundService, BuildForegroundService::class.java)
+                                .setAction(ACTION_CANCEL),
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                        )
+                    )
+                }
+            }
+            .build()
+
+    private fun showCompletionNotification(message: String, success: Boolean) {
+        val title = getString(
+            if (success) R.string.notification_title_complete else R.string.notification_title_stopped
+        )
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setOngoing(false)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    this,
+                    0,
+                    Intent(this, MainActivity::class.java),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            )
+            .build()
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
+    }
+
+    private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
-                channelId,
-                "Stomo ROM Build",
+                CHANNEL_ID,
+                getString(R.string.notification_channel_name),
                 NotificationManager.IMPORTANCE_LOW
             )
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
-        val notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("Stomo Builder")
-            .setContentText("Processando ROM em segundo plano...")
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setOngoing(true)
-            .build()
+    }
 
-        startForeground(1001, notification)
-        return START_NOT_STICKY
+    @Suppress("DEPRECATION")
+    private fun Intent.getBuildOptions(): BuildOptions? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            getSerializableExtra(EXTRA_OPTIONS, BuildOptions::class.java)
+        } else {
+            getSerializableExtra(EXTRA_OPTIONS) as? BuildOptions
+        }
+
+    private fun acquireWakeLock() {
+        wakeLock = (getSystemService(POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "StomoBuilder:RomBuild")
+            .apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        releaseWakeLock()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
 }

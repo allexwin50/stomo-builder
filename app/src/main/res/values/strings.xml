@@ -57,6 +57,18 @@
     <string name="btn_export_output">Export Output Folder</string>
     <string name="section_console">Live Build Terminal</string>
     <string name="console_idle">Ready. Select Stock ROM and configure patches to begin.</string>
+    <string name="btn_copy_log">Copy log</string>
+    <string name="console_copied">Full log copied to clipboard.</string>
     <string name="perm_storage_banner">Storage access is needed to read large ROM zips smoothly.</string>
     <string name="btn_grant">Grant</string>
+    <string name="notification_channel_name">ROM build</string>
+    <string name="notification_build_running">Building ROM in the background…</string>
+    <string name="notification_build_complete">ROM build completed successfully.</string>
+    <string name="notification_build_cancelled">ROM build was cancelled.</string>
+    <string name="notification_build_failed">ROM build failed. Open the app to view the log.</string>
+    <string name="notification_cancel">Cancel build</string>
+    <string name="notification_title_complete">Build complete</string>
+    <string name="notification_title_stopped">Build stopped</string>
+    <string name="startup_root_granted">Root permission granted.</string>
+    <string name="startup_root_denied">Root access was not granted; ROM compilation requires root.</string>
 </resources>

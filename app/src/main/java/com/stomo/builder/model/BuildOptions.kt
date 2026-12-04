@@ -1,5 +1,7 @@
 package com.stomo.builder.model
 
+import java.io.Serializable
+
 data class BuildOptions(
     val patchScreenCapture: Boolean = true,
     val patchGamesSpoof: Boolean = true,
@@ -18,7 +20,7 @@ data class BuildOptions(
     val fixWallpapers: Boolean = true,
     val patchVbmeta: Boolean = true,
     val preservePermissionsWithRoot: Boolean = false
-) {
+) : Serializable {
     fun toEnvironmentMap(): Map<String, String> = mapOf(
         "PATCH_CAPTURA_TELA" to if (patchScreenCapture) "1" else "0",
         "PATCH_GAMES_SPOOF" to if (patchGamesSpoof) "1" else "0",

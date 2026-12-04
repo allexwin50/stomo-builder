@@ -107,6 +107,10 @@ class StomoEngine(private val context: Context) {
         runningProcess.get()?.destroyForcibly()
     }
 
+    fun resetBuildCancellation() {
+        cancellationRequested.set(false)
+    }
+
     suspend fun runFullBuild(
         stockUri: Uri,
         stomoBaseUri: Uri?,
@@ -116,7 +120,6 @@ class StomoEngine(private val context: Context) {
         options: BuildOptions,
         onLog: (String) -> Unit
     ): File = withContext(Dispatchers.IO) {
-        cancellationRequested.set(false)
         if (!options.preservePermissionsWithRoot) {
             throw IllegalStateException(
                 "Ative “Preservar permissões usando root” para manter proprietário, modos e atributos Android ao compilar as imagens."

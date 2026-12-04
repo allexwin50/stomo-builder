@@ -13,9 +13,9 @@ import androidx.lifecycle.viewModelScope
 import com.stomo.builder.engine.AddonPackageCatalog
 import com.stomo.builder.engine.StomoEngine
 import com.stomo.builder.model.BuildOptions
+import com.stomo.builder.service.BuildRuntime
 import com.stomo.builder.service.BuildForegroundService
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -56,25 +56,42 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     private var preparedAddonUris: Pair<Uri?, Uri?>? = null
     private var addonSelectionConfirmed = false
     private var pendingBuildAfterSelection = false
-    private var buildJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            var observedLogVersion = -1
+            BuildRuntime.progress.collect { progress ->
+                isBuilding = progress.isBuilding
+                isCancellingBuild = progress.isCancelling
+                if (observedLogVersion != progress.logVersion) {
+                    logs.clear()
+                    logs.addAll(BuildRuntime.logsSnapshot())
+                    observedLogVersion = progress.logVersion
+                }
+            }
+        }
+    }
 
     fun onSelectStock(uri: Uri?) {
         if (uri == null) return
+        persistReadPermission(uri)
         stockUri = uri
-        stockName = uri?.let { resolveDisplayName(it) }
+        stockName = resolveDisplayName(uri)
     }
 
     fun onSelectStomoDevices(uri: Uri?) {
         if (uri == null) return
+        persistReadPermission(uri)
         stomoDevicesUri = uri
-        stomoDevicesName = uri?.let { resolveDisplayName(it) }
+        stomoDevicesName = resolveDisplayName(uri)
         onAddonPackageChanged()
     }
 
     fun onSelectStomoBase(uri: Uri?) {
         if (uri == null) return
+        persistReadPermission(uri)
         stomoBaseUri = uri
-        stomoBaseName = uri?.let { resolveDisplayName(it) }
+        stomoBaseName = resolveDisplayName(uri)
         onAddonPackageChanged()
     }
 
@@ -104,10 +121,12 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cancelBuild() {
         if (!isBuilding || isCancellingBuild) return
-        isCancellingBuild = true
-        logs.add("[INFO] Cancelamento da build solicitado...")
-        engine.cancelBuild()
-        buildJob?.cancel()
+        BuildRuntime.requestCancellation()
+        BuildRuntime.appendLog("[INFO] Cancelamento da build solicitado...")
+        getApplication<Application>().startService(
+            Intent(getApplication(), BuildForegroundService::class.java)
+                .setAction(BuildForegroundService.ACTION_CANCEL)
+        )
     }
 
     fun confirmAddonSelection() {
@@ -185,41 +204,38 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun runBuild(currentStock: Uri) {
         val ctx = getApplication<Application>()
-        val serviceIntent = Intent(ctx, BuildForegroundService::class.java)
-        ctx.startForegroundService(serviceIntent)
+        val serviceIntent = Intent(ctx, BuildForegroundService::class.java).apply {
+            action = BuildForegroundService.ACTION_START
+            putExtra(BuildForegroundService.EXTRA_STOCK_URI, currentStock.toString())
+            putExtra(BuildForegroundService.EXTRA_BASE_URI, stomoBaseUri?.toString())
+            putExtra(BuildForegroundService.EXTRA_DEVICES_URI, stomoDevicesUri?.toString())
+            putExtra(BuildForegroundService.EXTRA_BASE_VERSION, selectedBaseVersion)
+            putExtra(BuildForegroundService.EXTRA_DEVICE_VARIANT, selectedDeviceVariant)
+            putExtra(BuildForegroundService.EXTRA_OPTIONS, options)
+        }
+        BuildRuntime.start()
+        try {
+            ctx.startForegroundService(serviceIntent)
+        } catch (e: IllegalStateException) {
+            reportServiceStartFailure(e)
+        } catch (e: SecurityException) {
+            reportServiceStartFailure(e)
+        }
+    }
 
-        isBuilding = true
-        logs.clear()
-        logs.add("[INIT] Iniciando pipeline Stomo Builder...")
+    private fun reportServiceStartFailure(error: Exception) {
+        BuildRuntime.appendLog("[ERRO FATAL] Não foi possível iniciar o serviço: ${error.message}")
+        BuildRuntime.finish()
+    }
 
-        buildJob = viewModelScope.launch {
-            try {
-                val output = engine.runFullBuild(
-                    stockUri = currentStock,
-                    stomoBaseUri = stomoBaseUri,
-                    stomoDevicesUri = stomoDevicesUri,
-                    stomoBaseVersion = selectedBaseVersion,
-                    stomoDeviceVariant = selectedDeviceVariant,
-                    options = options,
-                    onLog = { line ->
-                        viewModelScope.launch {
-                            logs.add(line)
-                        }
-                    }
-                )
-                logs.add("[RESULTADO] Build concluída: ${output.name}")
-            } catch (e: CancellationException) {
-                logs.add("[RESULTADO] Build cancelada.")
-                throw e
-            } catch (e: Exception) {
-                logs.add("[ERRO FATAL] ${e.message}")
-                logs.add("[RESULTADO] Build não concluída.")
-            } finally {
-                isBuilding = false
-                isCancellingBuild = false
-                buildJob = null
-                ctx.stopService(serviceIntent)
-            }
+    private fun persistReadPermission(uri: Uri) {
+        try {
+            getApplication<Application>().contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (e: SecurityException) {
+            logs.add("[AVISO] O acesso persistente ao arquivo não foi concedido: ${e.message}")
         }
     }
 
