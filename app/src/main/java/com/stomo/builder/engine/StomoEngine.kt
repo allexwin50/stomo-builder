@@ -16,7 +16,6 @@ import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.Properties
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.Deflater
@@ -32,13 +31,6 @@ data class AddonPackageCatalog(
 private data class PartitionSourceInfo(
     val originalSize: Long,
     val fsType: FsType
-)
-
-private data class RomBuildIdentity(
-    val model: String,
-    val productName: String,
-    val release: String,
-    val buildId: String
 )
 
 class StomoEngine(private val context: Context) {
@@ -272,9 +264,6 @@ class StomoEngine(private val context: Context) {
                 onLog("[INFO] 03-fix_wallpapers.sh desativado pelas opções.")
             }
 
-            val buildIdentity = readRomBuildIdentity(File(extractedDir, "product/etc/build.prop"))
-            val filesystemTag = filesystemTag(partitionTypes)
-            onLog("[INFO] Filesystem(s) identificados para o nome da ROM: $filesystemTag")
             val flashXml = findStockFile("flashfile.xml")
             val serviceXml = findStockFile("servicefile.xml")
             if (flashXml.parentFile.canonicalPath != serviceXml.parentFile.canonicalPath) {
@@ -284,6 +273,13 @@ class StomoEngine(private val context: Context) {
 
             onLog(">>> [9/11] Recompilando as quatro imagens como sparse...")
             compilePartitionImages(partitionTypes, firmwareDir, fileContexts, onLog)
+            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val finalFilename = RomArchiveNaming.createFilename(
+                buildPropFile = File(extractedDir, "product/etc/build.prop"),
+                filesystemTypes = partitionTypes.values.map { it.fsType },
+                timestamp = timestamp
+            )
+            onLog("[INFO] Nome da ROM definido com o build.prop e filesystem(s) detectado(s): $finalFilename")
             deleteWorkspacePath(extractedDir, onLog)
             deleteWorkspacePath(imageWorkDir, onLog)
 
@@ -311,17 +307,7 @@ class StomoEngine(private val context: Context) {
             if (!downloadsDir.isDirectory && !downloadsDir.mkdirs()) {
                 throw IllegalStateException("Não foi possível criar o diretório de saída Downloads/STOMO_BUILD.")
             }
-            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val filename = listOf(
-                "Stomo",
-                buildIdentity.model,
-                buildIdentity.productName,
-                buildIdentity.release,
-                "build-tip-$filesystemTag",
-                buildIdentity.buildId,
-                timestamp
-            ).joinToString("-") + ".zip"
-            val finalZip = File(downloadsDir, filename)
+            val finalZip = File(downloadsDir, finalFilename)
             onLog("Empacotando a Stock sem super, as quatro imagens novas e os scripts em ${finalZip.absolutePath}...")
             try {
                 zipDirectory(romOutputDir, finalZip)
@@ -791,55 +777,6 @@ class StomoEngine(private val context: Context) {
             throw IllegalStateException("Não foi possível remover o cache ${directory.name}.")
         }
         onLog("[LIMPEZA] Cache removido: ${directory.name}")
-    }
-
-    private fun readRomBuildIdentity(buildPropFile: File): RomBuildIdentity {
-        if (!buildPropFile.isFile) {
-            throw IllegalStateException("build.prop não encontrado na partição product: ${buildPropFile.absolutePath}")
-        }
-        val properties = Properties()
-        buildPropFile.bufferedReader(Charsets.UTF_8).use { properties.load(it) }
-
-        fun requiredProperty(key: String): String {
-            val value = properties.getProperty(key)?.trim().orEmpty()
-            if (value.isEmpty()) {
-                throw IllegalStateException("Propriedade $key ausente ou vazia em product/etc/build.prop.")
-            }
-            val safeValue = value.map { character ->
-                if (character.code < 0x20 || character.code == 0x7f ||
-                    character in "/\\:*?\"<>|") {
-                    '_'
-                } else {
-                    character
-                }
-            }.joinToString("").replace(Regex("\\s+"), "_").trim('.', ' ')
-            if (safeValue.isEmpty() || safeValue == "." || safeValue == "..") {
-                throw IllegalStateException("Propriedade $key não contém um valor válido para nome de arquivo.")
-            }
-            return safeValue
-        }
-
-        return RomBuildIdentity(
-            model = requiredProperty("ro.product.product.model"),
-            productName = requiredProperty("ro.product.product.name"),
-            release = requiredProperty("ro.product.build.version.release"),
-            buildId = requiredProperty("ro.product.build.id")
-        )
-    }
-
-    private fun filesystemTag(partitionTypes: Map<String, PartitionSourceInfo>): String {
-        val supportedTypes = listOf(
-            FsType.EROFS to "EROFS",
-            FsType.EXT4 to "EXT4",
-            FsType.F2FS to "F2FS"
-        )
-        val detectedTypes = supportedTypes
-            .filter { (fsType, _) -> partitionTypes.values.any { it.fsType == fsType } }
-            .map { (_, label) -> label }
-        if (detectedTypes.isEmpty()) {
-            throw IllegalStateException("Nenhum filesystem suportado foi identificado para nomear a ROM.")
-        }
-        return detectedTypes.joinToString("-")
     }
 
     private fun prepareErofsFileContexts(onLog: (String) -> Unit): File {

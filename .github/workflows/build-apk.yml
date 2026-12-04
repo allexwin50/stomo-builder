@@ -365,7 +365,7 @@ jobs:
           cache-read-only: false
 
       - name: Build Debug APK
-        run: gradle assembleDebug --build-cache --parallel
+        run: gradle testDebugUnitTest assembleDebug --build-cache --parallel
 
       - name: Verify APK tool and test fixtures
         run: |
