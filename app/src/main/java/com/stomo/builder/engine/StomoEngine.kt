@@ -131,9 +131,12 @@ class StomoEngine(private val context: Context) {
                 "Ative “Preservar permissões usando root” para manter proprietário, modos e atributos Android ao compilar as imagens."
             )
         }
-        prepareEnvironment(onLog)
 
+        var buildFailure: Exception? = null
+        var completedZip: File? = null
         try {
+            prepareEnvironment(onLog)
+
             runRootProcess(listOf("rm", "-rf", workRoot.absolutePath), emptyMap(), onLog)
             superWorkDir.mkdirs()
             stockRawDir.mkdirs()
@@ -307,14 +310,25 @@ class StomoEngine(private val context: Context) {
                 throw e
             }
 
-            onLog("[LIMPEZA] Removendo arquivos temporários e caches extraídos...")
-            deleteWorkspacePath(workRoot, onLog)
-            deleteAppPrivateDirectory(addonRoot, onLog)
-            deleteAppPrivateDirectory(scriptsDir, onLog)
-
-            onLog("=== BUILD STOMO CONCLUÍDA! Salvo em Downloads/${finalZip.name} ===")
-            finalZip
+            completedZip = finalZip
+        } catch (error: Exception) {
+            buildFailure = error
+            throw error
+        } finally {
+            val cleanupFailure = cleanupTemporaryData(onLog)
+            if (cleanupFailure != null) {
+                if (buildFailure != null) {
+                    buildFailure.addSuppressed(cleanupFailure)
+                } else {
+                    throw cleanupFailure
+                }
+            }
         }
+
+        val finalZip = completedZip
+            ?: throw IllegalStateException("A build terminou sem gerar o ZIP final.")
+        onLog("=== BUILD STOMO CONCLUÍDA! Salvo em Downloads/${finalZip.name} ===")
+        finalZip
     }
 
     private fun runScript(
@@ -723,6 +737,27 @@ class StomoEngine(private val context: Context) {
             throw IllegalStateException("Não foi possível remover o temporário ${path.name}.")
         }
         onLog("[LIMPEZA] Temporário removido: ${path.name}")
+    }
+
+    private fun cleanupTemporaryData(onLog: (String) -> Unit): Exception? {
+        onLog("[LIMPEZA] Removendo arquivos temporários e caches extraídos...")
+        val failures = mutableListOf<Exception>()
+
+        fun cleanup(label: String, action: () -> Unit) {
+            try {
+                action()
+            } catch (error: Exception) {
+                onLog("[ERRO] Falha ao remover $label: ${error.message}")
+                failures += error
+            }
+        }
+
+        cleanup("workspace temporário") { deleteWorkspacePath(workRoot, onLog) }
+        cleanup("cache de add-ons") { deleteAppPrivateDirectory(addonRoot, onLog) }
+        cleanup("ambiente Apktool") { deleteAppPrivateDirectory(scriptsDir, onLog) }
+        return failures.firstOrNull()?.also { first ->
+            failures.drop(1).forEach { first.addSuppressed(it) }
+        }
     }
 
     private fun deleteAppPrivateDirectory(directory: File, onLog: (String) -> Unit) {
