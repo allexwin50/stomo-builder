@@ -4,7 +4,11 @@ App nativo em Kotlin + Jetpack Compose (Material You / Monet) para transformar M
 
 ## Compilação 100% Automática via GitHub Actions
 
-Você **não precisa baixar ou adicionar nenhum binário manualmente**. Ao subir este repositório no GitHub:
+Você **não precisa baixar ou adicionar nenhum binário manualmente**. Cada push e pull request compila automaticamente o APK no GitHub Actions:
 1. O workflow `.github/workflows/build-apk.yml` baixa automaticamente o **`apktool.jar`** e o pacote ARM64 oficial do **7-Zip**.
 2. Baixa, prepara e empacota na nuvem os binários ARM64 usados pelo app (`libsimg2img.so`, `liblpunpack.so`, `libextract_erofs.so`, `libzip.so` e `lib7z.so`).
-3. Gera o APK pronto (`StomoBuilder-debug`) na aba **Actions** do GitHub.
+3. Usa cache do Gradle e dos binários nativos e gera o APK pronto (`StomoBuilder-debug`) na aba **Actions** do GitHub.
+
+## Pacotes Stomo Base e Stomo Devices
+
+Depois de selecionar os dois ZIPs, o app os extrai e abre uma janela para escolher a pasta `android_XX` do Stomo Base e a pasta do dispositivo no Stomo Devices. O conteúdo comum do Stomo Base (por exemplo, `product/`, `system/` e `system_ext/`) é aplicado a todos os aparelhos. Somente as variantes escolhidas são mescladas na raiz da ROM; os arquivos do dispositivo são aplicados por último para prevalecer em caso de conflito.

@@ -8,11 +8,14 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -55,6 +58,112 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     LaunchedEffect(vm.logs.size) {
         if (vm.logs.isNotEmpty()) {
             listState.animateScrollToItem(vm.logs.size - 1)
+        }
+    }
+
+    if (vm.isPreparingAddons) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(stringResource(R.string.addon_loading_title)) },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(16.dp))
+                    Text(stringResource(R.string.addon_loading_message))
+                }
+            },
+            confirmButton = {}
+        )
+    } else if (vm.addonPreparationError != null) {
+        AlertDialog(
+            onDismissRequest = vm::dismissAddonPreparationError,
+            title = { Text(stringResource(R.string.addon_error_title)) },
+            text = { Text(vm.addonPreparationError.orEmpty()) },
+            confirmButton = {
+                TextButton(onClick = vm::dismissAddonPreparationError) {
+                    Text(stringResource(R.string.addon_confirm))
+                }
+            }
+        )
+    } else if (vm.showAddonSelectionDialog) {
+        vm.addonCatalog?.let { catalog ->
+            AlertDialog(
+                onDismissRequest = vm::cancelAddonSelection,
+                title = { Text(stringResource(R.string.addon_dialog_title)) },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 440.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text(stringResource(R.string.addon_dialog_description))
+                        Spacer(Modifier.height(16.dp))
+
+                        Text(
+                            text = stringResource(R.string.addon_android_version),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (catalog.androidVersions.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.addon_no_version_folders),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            AddonRadioOption(
+                                label = stringResource(R.string.addon_no_version),
+                                selected = vm.selectedBaseVersion == null,
+                                onClick = { vm.selectBaseVersion(null) }
+                            )
+                            catalog.androidVersions.forEach { version ->
+                                AddonRadioOption(
+                                    label = version,
+                                    selected = vm.selectedBaseVersion == version,
+                                    onClick = { vm.selectBaseVersion(version) }
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = stringResource(R.string.addon_device_variant),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (catalog.deviceVariants.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.addon_no_device_folders),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            AddonRadioOption(
+                                label = stringResource(R.string.addon_no_device),
+                                selected = vm.selectedDeviceVariant == null,
+                                onClick = { vm.selectDeviceVariant(null) }
+                            )
+                            catalog.deviceVariants.forEach { variant ->
+                                AddonRadioOption(
+                                    label = variant,
+                                    selected = vm.selectedDeviceVariant == variant,
+                                    onClick = { vm.selectDeviceVariant(variant) }
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = vm::confirmAddonSelection) {
+                        Text(stringResource(R.string.addon_confirm))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = vm::cancelAddonSelection) {
+                        Text(stringResource(R.string.addon_cancel))
+                    }
+                }
+            )
         }
     }
 
@@ -340,6 +449,24 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AddonRadioOption(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Text(label, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

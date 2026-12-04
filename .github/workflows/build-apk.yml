@@ -2,10 +2,12 @@ name: Build Stomo Builder APK (Ultra Fast)
 
 on:
   push:
-    branches: [ main, master ]
   pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -122,7 +124,7 @@ jobs:
           cache-read-only: false
 
       - name: Build Debug APK
-        run: gradle assembleDebug --build-cache
+        run: gradle assembleDebug --build-cache --parallel
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v5

@@ -15,12 +15,20 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
+data class AddonPackageCatalog(
+    val androidVersions: List<String>,
+    val deviceVariants: List<String>
+)
+
 class StomoEngine(private val context: Context) {
 
     private val appFilesDir = context.filesDir
     private val nativeLibDir = context.applicationInfo.nativeLibraryDir
     private val scriptsDir = File(appFilesDir, "scripts")
     private val workRoot = File(appFilesDir, "stomo_workspace")
+    private val addonRoot = File(appFilesDir, "stomo_addons")
+    private val baseAddonDir = File(addonRoot, "base")
+    private val devicesAddonDir = File(addonRoot, "devices")
     val extractedDir = File(workRoot, "extracted")
     private val stockRawDir = File(workRoot, "stock_raw")
     private val superWorkDir = File(workRoot, "super_work")
@@ -31,6 +39,34 @@ class StomoEngine(private val context: Context) {
     private val extractErofsBin = File(nativeLibDir, "libextract_erofs.so").absolutePath
     private val sevenZipBin = File(nativeLibDir, "lib7z.so").absolutePath
     private val apktoolJar = File(scriptsDir, "apktool.jar")
+
+    suspend fun prepareAddonPackages(
+        stomoBaseUri: Uri?,
+        stomoDevicesUri: Uri?
+    ): AddonPackageCatalog = withContext(Dispatchers.IO) {
+        addonRoot.deleteRecursively()
+        if (stomoBaseUri != null) {
+            baseAddonDir.mkdirs()
+            unzipFromUri(stomoBaseUri, baseAddonDir)
+        }
+        if (stomoDevicesUri != null) {
+            devicesAddonDir.mkdirs()
+            unzipFromUri(stomoDevicesUri, devicesAddonDir)
+        }
+
+        AddonPackageCatalog(
+            androidVersions = baseAddonDir.listFiles()
+                .orEmpty()
+                .filter { it.isDirectory && it.name.matches(Regex("android_\\d+")) }
+                .map { it.name }
+                .sorted(),
+            deviceVariants = devicesAddonDir.listFiles()
+                .orEmpty()
+                .filter { it.isDirectory }
+                .map { it.name }
+                .sorted()
+        )
+    }
 
     suspend fun prepareEnvironment(onLog: (String) -> Unit) = withContext(Dispatchers.IO) {
         scriptsDir.mkdirs()
@@ -55,6 +91,8 @@ class StomoEngine(private val context: Context) {
         stockUri: Uri,
         stomoBaseUri: Uri?,
         stomoDevicesUri: Uri?,
+        stomoBaseVersion: String?,
+        stomoDeviceVariant: String?,
         options: BuildOptions,
         onLog: (String) -> Unit
     ): File = withContext(Dispatchers.IO) {
@@ -129,14 +167,23 @@ class StomoEngine(private val context: Context) {
             }
         }
 
-        // 5. Mesclar Stomo Base e Stomo Devices
-        stomoBaseUri?.let {
-            onLog(">>> [5/7] Mesclando dados de Stomo Base...")
-            unzipFromUri(it, extractedDir)
+        // 5. Mesclar conteúdo comum e as variantes selecionadas
+        if (stomoBaseUri != null) {
+            onLog(">>> [5/7] Mesclando conteúdo comum de Stomo Base...")
+            baseAddonDir.listFiles().orEmpty()
+                .filterNot { it.isDirectory && it.name.matches(Regex("android_\\d+")) }
+                .forEach { mergeContents(it, extractedDir) }
+
+            stomoBaseVersion?.let { version ->
+                val versionDir = selectedAddonDir(baseAddonDir, version)
+                onLog("Mesclando arquivos de $version...")
+                mergeContents(versionDir, extractedDir)
+            }
         }
-        stomoDevicesUri?.let {
-            onLog(">>> [5/7] Mesclando dados de Stomo Devices...")
-            unzipFromUri(it, extractedDir)
+        if (stomoDevicesUri != null && stomoDeviceVariant != null) {
+            val deviceDir = selectedAddonDir(devicesAddonDir, stomoDeviceVariant)
+            onLog(">>> [5/7] Mesclando arquivos exclusivos de $stomoDeviceVariant...")
+            mergeContents(deviceDir, extractedDir)
         }
 
         // 6. Rodar scripts adaptados
@@ -210,12 +257,15 @@ class StomoEngine(private val context: Context) {
     }
 
     private fun unzipFromUri(uri: Uri, destDir: File) {
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            ZipInputStream(input.buffered()).use { zis ->
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Não foi possível abrir o arquivo ZIP selecionado.")
+        input.use {
+            ZipInputStream(it.buffered()).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
                     val outFile = File(destDir, entry.name)
-                    if (!outFile.canonicalPath.startsWith(destDir.canonicalPath)) {
+                    val destinationPath = destDir.canonicalPath + File.separator
+                    if (!outFile.canonicalPath.startsWith(destinationPath)) {
                         throw SecurityException("Zip Path Traversal bloqueado: ${entry.name}")
                     }
                     if (entry.isDirectory) {
@@ -227,6 +277,32 @@ class StomoEngine(private val context: Context) {
                     zis.closeEntry()
                     entry = zis.nextEntry
                 }
+            }
+        }
+    }
+
+    private fun selectedAddonDir(parentDir: File, name: String): File {
+        val selected = File(parentDir, name)
+        val parentPath = parentDir.canonicalPath + File.separator
+        if (!selected.canonicalPath.startsWith(parentPath) || !selected.isDirectory) {
+            throw IllegalArgumentException("Seleção de pacote inválida: $name")
+        }
+        return selected
+    }
+
+    private fun mergeContents(sourceDir: File, destDir: File) {
+        if (sourceDir.isFile) {
+            sourceDir.copyTo(File(destDir, sourceDir.name), overwrite = true)
+            return
+        }
+        sourceDir.walkTopDown().forEach { source ->
+            if (source == sourceDir) return@forEach
+            val target = File(destDir, source.relativeTo(sourceDir).path)
+            if (source.isDirectory) {
+                target.mkdirs()
+            } else {
+                target.parentFile?.mkdirs()
+                source.copyTo(target, overwrite = true)
             }
         }
     }

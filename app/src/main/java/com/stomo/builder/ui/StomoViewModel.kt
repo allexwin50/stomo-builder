@@ -10,10 +10,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.stomo.builder.engine.AddonPackageCatalog
 import com.stomo.builder.engine.StomoEngine
 import com.stomo.builder.model.BuildOptions
 import com.stomo.builder.service.BuildForegroundService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class StomoViewModel(application: Application) : AndroidViewModel(application) {
     private val engine = StomoEngine(application)
@@ -31,19 +35,43 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     var isBuilding by mutableStateOf(false)
     val logs = mutableStateListOf<String>()
 
+    var addonCatalog by mutableStateOf<AddonPackageCatalog?>(null)
+        private set
+    var isPreparingAddons by mutableStateOf(false)
+        private set
+    var showAddonSelectionDialog by mutableStateOf(false)
+        private set
+    var addonPreparationError by mutableStateOf<String?>(null)
+        private set
+    var selectedBaseVersion by mutableStateOf<String?>(null)
+        private set
+    var selectedDeviceVariant by mutableStateOf<String?>(null)
+        private set
+
+    private val addonPreparationMutex = Mutex()
+    private var addonPreparationRequest = 0
+    private var preparedAddonUris: Pair<Uri?, Uri?>? = null
+    private var addonSelectionConfirmed = false
+    private var pendingBuildAfterSelection = false
+
     fun onSelectStock(uri: Uri?) {
+        if (uri == null) return
         stockUri = uri
         stockName = uri?.let { resolveDisplayName(it) }
     }
 
     fun onSelectStomoDevices(uri: Uri?) {
+        if (uri == null) return
         stomoDevicesUri = uri
         stomoDevicesName = uri?.let { resolveDisplayName(it) }
+        onAddonPackageChanged()
     }
 
     fun onSelectStomoBase(uri: Uri?) {
+        if (uri == null) return
         stomoBaseUri = uri
         stomoBaseName = uri?.let { resolveDisplayName(it) }
+        onAddonPackageChanged()
     }
 
     fun updateOptions(newOptions: BuildOptions) {
@@ -54,6 +82,96 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         val currentStock = stockUri ?: return
         if (isBuilding) return
 
+        if (stomoBaseUri != null || stomoDevicesUri != null) {
+            val selectedUris = stomoBaseUri to stomoDevicesUri
+            if (preparedAddonUris != selectedUris || addonCatalog == null) {
+                prepareAddonPackages(afterConfirmationBuild = true)
+                return
+            }
+            if (!addonSelectionConfirmed) {
+                pendingBuildAfterSelection = true
+                showAddonSelectionDialog = true
+                return
+            }
+        }
+
+        runBuild(currentStock)
+    }
+
+    fun confirmAddonSelection() {
+        addonSelectionConfirmed = true
+        showAddonSelectionDialog = false
+        if (pendingBuildAfterSelection) {
+            pendingBuildAfterSelection = false
+            stockUri?.let(::runBuild)
+        }
+    }
+
+    fun cancelAddonSelection() {
+        showAddonSelectionDialog = false
+        pendingBuildAfterSelection = false
+    }
+
+    fun dismissAddonPreparationError() {
+        addonPreparationError = null
+    }
+
+    fun selectBaseVersion(version: String?) {
+        selectedBaseVersion = version
+    }
+
+    fun selectDeviceVariant(variant: String?) {
+        selectedDeviceVariant = variant
+    }
+
+    private fun onAddonPackageChanged() {
+        addonCatalog = null
+        preparedAddonUris = null
+        addonSelectionConfirmed = false
+        selectedBaseVersion = null
+        selectedDeviceVariant = null
+        showAddonSelectionDialog = false
+        pendingBuildAfterSelection = false
+        addonPreparationError = null
+        if (stomoBaseUri != null && stomoDevicesUri != null) {
+            prepareAddonPackages(afterConfirmationBuild = false)
+        }
+    }
+
+    private fun prepareAddonPackages(afterConfirmationBuild: Boolean) {
+        pendingBuildAfterSelection = afterConfirmationBuild
+        val baseUri = stomoBaseUri
+        val devicesUri = stomoDevicesUri
+        val request = ++addonPreparationRequest
+        viewModelScope.launch {
+            addonPreparationMutex.withLock {
+                if (request != addonPreparationRequest) return@withLock
+                isPreparingAddons = true
+                addonPreparationError = null
+                try {
+                    val catalog = engine.prepareAddonPackages(baseUri, devicesUri)
+                    if (request == addonPreparationRequest) {
+                        addonCatalog = catalog
+                        preparedAddonUris = baseUri to devicesUri
+                        showAddonSelectionDialog = true
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (request == addonPreparationRequest) {
+                        addonPreparationError = e.message ?: "Falha ao extrair os pacotes Stomo."
+                        logs.add("[ERRO] ${addonPreparationError}")
+                    }
+                } finally {
+                    if (request == addonPreparationRequest) {
+                        isPreparingAddons = false
+                    }
+                }
+            }
+        }
+    }
+
+    private fun runBuild(currentStock: Uri) {
         val ctx = getApplication<Application>()
         val serviceIntent = Intent(ctx, BuildForegroundService::class.java)
         ctx.startForegroundService(serviceIntent)
@@ -68,6 +186,8 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
                     stockUri = currentStock,
                     stomoBaseUri = stomoBaseUri,
                     stomoDevicesUri = stomoDevicesUri,
+                    stomoBaseVersion = selectedBaseVersion,
+                    stomoDeviceVariant = selectedDeviceVariant,
                     options = options,
                     onLog = { line ->
                         viewModelScope.launch {
