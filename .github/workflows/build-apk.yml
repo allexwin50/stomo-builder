@@ -235,11 +235,10 @@ jobs:
           copy_runtime_library "libc++_shared.so" "libc++_shared.so"
           copy_runtime_library "libandroid-support.so" "libandroid-support.so"
           copy_runtime_library "libbz2.so.1.0" "libbz2.so"
-          copy_runtime_library "libext2fs.so.2" "libext2fs.so.2"
-          copy_runtime_library "libe2p.so.2" "libe2p.so.2"
-          copy_runtime_library "libcom_err.so.2" "libcom_err.so.2"
           copy_runtime_library "libuuid.so.1" "libuuid.so.1"
           copy_runtime_library "libblkid.so.1" "libblkid.so.1"
+          find /tmp/debs/ext_e2fsprogs \( -type f -o -type l \) \
+            -name 'lib*.so*' -exec cp -L {} "$JNIDIR/" \;
 
           for tool in libsimg2img.so libimg2simg.so liblpunpack.so libmke2fs.so libzip.so; do
             TOOL_PATH="$JNIDIR/$tool"
@@ -274,7 +273,7 @@ jobs:
 
           for required_lib in \
             libz.so libc++_shared.so libandroid-support.so libbz2.so \
-            libext2fs.so.2 libe2p.so.2 libcom_err.so.2 libuuid.so.1 libblkid.so.1; do
+            libuuid.so.1 libblkid.so.1; do
             if [ ! -s "$JNIDIR/$required_lib" ]; then
               echo "[ERRO] Required runtime library missing from APK inputs: $required_lib" >&2
               exit 1
