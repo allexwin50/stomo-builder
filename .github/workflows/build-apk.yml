@@ -1,4 +1,4 @@
-name: Build Stomo Builder APK (Fast Cloud)
+name: Build Stomo Builder APK (Ultra Fast)
 
 on:
   push:
@@ -28,88 +28,57 @@ jobs:
           path: |
             app/src/main/assets/bin
             app/src/main/jniLibs/arm64-v8a
-          key: stomo-native-bins-v2
+          key: stomo-native-bins-v3
 
-      - name: Fetch & Build ARM64 Binaries
+      - name: Fetch Prebuilt ARM64 Binaries & Apktool
         if: steps.cache-bins.outputs.cache-hit != 'true'
         run: |
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null || true
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;26.3.11579264"
-          sudo apt-get update && sudo apt-get install -y autoconf automake libtool pkg-config clang git curl unzip xz-utils
+          sudo apt-get update && sudo apt-get install -y curl jq xz-utils binutils zstd
+          mkdir -p app/src/main/assets/bin app/src/main/jniLibs/arm64-v8a /tmp/debs
+          JNIDIR="$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
 
-          mkdir -p app/src/main/assets/bin app/src/main/jniLibs/arm64-v8a /tmp/native_build
-          APKTOOL_URL=$(curl -s https://api.github.com/repos/iBotPeaches/Apktool/releases/latest | grep "browser_download_url.*\\.jar" | cut -d '"' -f 4 | head -n 1)
+          # 1. Apktool (usando GITHUB_TOKEN para evitar rate limit e com URL fixa de fallback)
+          APKTOOL_URL=$(curl -s -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            https://api.github.com/repos/iBotPeaches/Apktool/releases/latest \
+            | jq -r '.assets[] | select(.name | endswith(".jar")) | .browser_download_url' | head -n 1)
+          [ -z "$APKTOOL_URL" ] || [ "$APKTOOL_URL" = "null" ] && \
+            APKTOOL_URL="https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar"
+          echo "Downloading Apktool: $APKTOOL_URL"
           curl -fL "$APKTOOL_URL" -o app/src/main/assets/bin/apktool.jar
 
-          export NDK="$ANDROID_HOME/ndk/26.3.11579264"
-          export TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
-          export TARGET="aarch64-linux-android"
-          export CC="$TOOLCHAIN/bin/${TARGET}28-clang"
-          export CXX="$TOOLCHAIN/bin/${TARGET}28-clang++"
-          export STRIP="$TOOLCHAIN/bin/llvm-strip"
-          JNIDIR="$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
-          cd /tmp/native_build
+          # 2. 7-Zip (7zzs) ARM64 estatico oficial
+          curl -fL "https://www.7-zip.org/a/7z2408-linux-arm64.tar.xz" -o /tmp/debs/7z.tar.xz
+          tar -xf /tmp/debs/7z.tar.xz -C /tmp/debs
+          cp /tmp/debs/7zzs "$JNIDIR/lib7z.so"
 
-          # 1. Info-ZIP (zip 3.0) - corrige prototipos legados e rindex para NDK 26
-          curl -fL https://downloads.sourceforge.net/infozip/zip30.tar.gz -o zip30.tar.gz
-          tar -xzf zip30.tar.gz && cd zip30
-          sed -i 's/rindex(/strrchr(/g' *.c *.h unix/*.c unix/*.h 2>/dev/null || true
-          make -f unix/Makefile generic \
-            CC="$CC" \
-            CPP="$CC -E" \
-            CFLAGS="-O2 -I. -DUNIX -DHAVE_DIRENT_H -DHAVE_TERMIOS_H -DHAVE_STRING_H -DMODERN -DNO_PROTO" \
-            LFLAGS2="-static -s" || true
-          [ -f zip ] && $STRIP zip && cp zip "$JNIDIR/libzip.so"
-          cd /tmp/native_build
+          # 3. Extrai simg2img, lpunpack, extract.erofs e zip ARM64 direto dos pacotes oficiais Termux (bionic-native!)
+          TERMUX_REPO="https://packages.termux.dev/apt/termux-main"
+          curl -fsSL "$TERMUX_REPO/dists/stable/main/binary-aarch64/Packages" -o /tmp/debs/Packages
 
-          # 2. erofs-utils (extract.erofs) - desativa libxml2 e multithreading para Bionic
-          git clone --depth=1 https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.git
-          cd erofs-utils && ./autogen.sh
-          ac_cv_lib_pthread_pthread_create=yes \
-          ./configure \
-            --build=x86_64-linux-gnu \
-            --host=$TARGET \
-            --disable-lz4 \
-            --disable-lzma \
-            --disable-fuse \
-            --disable-multithreading \
-            --without-libxml2 \
-            --without-xxhash \
-            --with-uuid=no \
-            CFLAGS="-O2" \
-            LDFLAGS="-static"
-          make -j$(nproc)
-          [ -f extract/extract.erofs ] && $STRIP extract/extract.erofs && cp extract/extract.erofs "$JNIDIR/libextract_erofs.so"
-          cd /tmp/native_build
-
-          # 3. lpunpack
-          git clone --depth=1 https://github.com/LonelyFool/lpunpack_and_lpmake.git
-          cd lpunpack_and_lpmake
-          $CXX -O2 -std=c++17 -static -D_FILE_OFFSET_BITS=64 -Iinclude src/lpunpack.cpp src/liblp/*.cpp src/sparse/*.cpp src/base/*.cpp -o lpunpack 2>/dev/null || true
-          [ -f lpunpack ] && $STRIP lpunpack && cp lpunpack "$JNIDIR/liblpunpack.so"
-          cd /tmp/native_build
-
-          # 4. simg2img
-          git clone --depth=1 https://github.com/anestisb/android-simg2img.git
-          cd android-simg2img
-          $CXX -O2 -static -Iinclude append2simg.cpp backed_block.cpp output_file.cpp sparse.cpp sparse_crc32.cpp sparse_err.cpp sparse_read.cpp simg2img.cpp -lz -o simg2img 2>/dev/null || true
-          [ -f simg2img ] && $STRIP simg2img && cp simg2img "$JNIDIR/libsimg2img.so"
-          cd /tmp/native_build
-
-          # 5. 7-Zip (7zz) ARM64
-          curl -fL https://www.7-zip.org/a/7z2408-linux-arm64.tar.xz -o 7z.tar.xz
-          tar -xf 7z.tar.xz
-          [ -f 7zzs ] && cp 7zzs "$JNIDIR/lib7z.so" || ([ -f 7zz ] && cp 7zz "$JNIDIR/lib7z.so")
-
-          # Fallback automatico pre-compilado ARM64 se algum acima falhar
-          for bin in lpunpack simg2img extract.erofs zip; do
-            so_name="lib${bin//./_}.so"
-            if [ ! -f "$JNIDIR/$so_name" ]; then
-              echo "[FALLBACK] Baixando $so_name pre-compilado..."
-              ASSET_URL=$(curl -s https://api.github.com/repos/affggh/Android_binary_tools/releases/latest | grep "browser_download_url" | grep -i "$bin" | grep -iE "arm64|aarch64" | cut -d '"' -f 4 | head -n 1)
-              [ -n "$ASSET_URL" ] && curl -fL "$ASSET_URL" -o "$JNIDIR/$so_name"
+          fetch_termux_pkg() {
+            PKG_NAME="$1"
+            FILENAME=$(awk -v pkg="$PKG_NAME" '$1=="Package:" && $2==pkg {found=1} found && $1=="Filename:" {print $2; exit}' /tmp/debs/Packages)
+            if [ -n "$FILENAME" ]; then
+              echo "Fetching Termux ARM64 package: $PKG_NAME ($FILENAME)"
+              curl -fL "$TERMUX_REPO/$FILENAME" -o "/tmp/debs/${PKG_NAME}.deb"
+              mkdir -p "/tmp/debs/ext_${PKG_NAME}"
+              dpkg-deb -x "/tmp/debs/${PKG_NAME}.deb" "/tmp/debs/ext_${PKG_NAME}"
             fi
-          done
+          }
+
+          fetch_termux_pkg "android-tools"
+          fetch_termux_pkg "erofs-utils"
+          fetch_termux_pkg "zip"
+
+          # Copia os executaveis ARM64 para jniLibs
+          find /tmp/debs -type f -name "simg2img" -exec cp {} "$JNIDIR/libsimg2img.so" \;
+          find /tmp/debs -type f -name "lpunpack" -exec cp {} "$JNIDIR/liblpunpack.so" \;
+          find /tmp/debs -type f -name "extract.erofs" -exec cp {} "$JNIDIR/libextract_erofs.so" \;
+          find /tmp/debs -type f -name "zip" -exec cp {} "$JNIDIR/libzip.so" \;
+
+          chmod +x "$JNIDIR"/*.so
+          ls -lh "$JNIDIR"
+          ls -lh app/src/main/assets/bin
 
       - name: Setup Gradle with Cache
         uses: gradle/actions/setup-gradle@v4
