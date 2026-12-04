@@ -17,11 +17,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21 for Apktool
         uses: actions/setup-java@v5
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
+
+      - name: Set up Android SDK 35 for Apktool DEX
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35,build-tools;35.0.0'
+          accept-android-sdk-licenses: true
 
       - name: Cache Native Binaries & Apktool
         id: cache-bins
@@ -39,19 +45,61 @@ jobs:
           packages: ndk;27.2.12479018
           accept-android-sdk-licenses: true
 
-      - name: Use project-provided Android Apktool when available
+      - name: Checkout latest upstream Apktool
+        uses: actions/checkout@v5
+        with:
+          repository: iBotPeaches/Apktool
+          ref: main
+          path: apktool-upstream
+
+      - name: Test and build latest upstream Apktool
         run: |
-          mkdir -p app/src/main/assets/bin
-          for candidate in \
-            app/src/main/assets/scritps/apktool.jar \
-            app/src/main/assets/scripts/apktool.jar; do
-            if [ -s "$candidate" ]; then
-              cp "$candidate" app/src/main/assets/bin/apktool.jar
-              echo "[OK] Using project Apktool from $candidate"
-              exit 0
-            fi
-          done
-          echo "[INFO] No project Apktool found; the cached or official build will be used."
+          ./gradlew test :brut.apktool:apktool-cli:shadowJar --no-daemon
+        working-directory: apktool-upstream
+
+      - name: Convert latest Apktool to Android DEX
+        run: |
+          set -euo pipefail
+          RAW_JAR=$(find apktool-upstream/brut.apktool/apktool-cli/build/libs/ \
+            -maxdepth 1 -type f -name "*.jar" \
+            ! -name "*-sources.jar" ! -name "*-javadoc.jar" | sort | head -n 1)
+          test -s "$RAW_JAR"
+
+          D8_BIN="$ANDROID_HOME/build-tools/35.0.0/d8"
+          ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          test -x "$D8_BIN"
+          test -s "$ANDROID_JAR"
+
+          mkdir -p /tmp/stomo-apktool/dex app/src/main/assets/bin
+          cp "$RAW_JAR" /tmp/stomo-apktool/apktool_android.jar
+          "$D8_BIN" --release --min-api 35 --lib "$ANDROID_JAR" \
+            --output /tmp/stomo-apktool/dex /tmp/stomo-apktool/apktool_android.jar
+
+          mapfile -t REMOVE_ENTRIES < <(
+            unzip -Z1 /tmp/stomo-apktool/apktool_android.jar \
+              | grep -E '(^|/)[^/]+\.class$|^META-INF/.*\.(SF|DSA|RSA)$|^prebuilt/(windows|macosx)/' || true
+          )
+          if [ "${#REMOVE_ENTRIES[@]}" -gt 0 ]; then
+            zip -q -d /tmp/stomo-apktool/apktool_android.jar "${REMOVE_ENTRIES[@]}"
+          fi
+          (cd /tmp/stomo-apktool/dex && zip -q -u ../apktool_android.jar classes*.dex)
+
+          unzip -tq /tmp/stomo-apktool/apktool_android.jar
+          if unzip -Z1 /tmp/stomo-apktool/apktool_android.jar \
+            | grep -Eq '(^|/)[^/]+\.class$|^META-INF/.*\.(SF|DSA|RSA)$|^prebuilt/(windows|macosx)/'; then
+            echo "[ERRO] JVM classes or host-only files remain in the Android Apktool." >&2
+            exit 1
+          fi
+          unzip -Z1 /tmp/stomo-apktool/apktool_android.jar | grep -Eq '^classes([0-9]+)?\.dex$'
+
+          cp /tmp/stomo-apktool/apktool_android.jar app/src/main/assets/bin/apktool.jar
+          echo "[OK] Built latest upstream Apktool for Android API 35+."
+
+      - name: Set up JDK 17 for app
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
 
       - name: Fetch Prebuilt ARM64 Binaries & Apktool
         if: steps.cache-bins.outputs.cache-hit != 'true'
@@ -62,21 +110,9 @@ jobs:
           mkdir -p app/src/main/assets/bin app/src/main/jniLibs/arm64-v8a /tmp/debs
           JNIDIR="$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
 
-          # 1. Apktool (com fallback direto garantido)
-          if [ ! -s app/src/main/assets/bin/apktool.jar ]; then
-            APKTOOL_URL=$(curl -s --max-time 15 -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
-              https://api.github.com/repos/iBotPeaches/Apktool/releases/latest \
-              | jq -r '.assets[] | select(.name | endswith(".jar")) | .browser_download_url' | head -n 1 || true)
-            if [ -z "$APKTOOL_URL" ] || [ "$APKTOOL_URL" = "null" ]; then
-              APKTOOL_URL="https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar"
-            fi
-            echo "Downloading Apktool: $APKTOOL_URL"
-            curl -fL --retry 3 --retry-delay 2 "$APKTOOL_URL" -o app/src/main/assets/bin/apktool.jar
-          else
-            echo "[OK] Keeping project-provided Apktool."
-          fi
+          test -s app/src/main/assets/bin/apktool.jar
 
-          # 2. 7-Zip (7zzs) ARM64 estatico oficial
+          # 1. 7-Zip (7zzs) ARM64 estatico oficial
           echo "Downloading 7-Zip ARM64..."
           SEVEN_ZIP_URL=$(curl -fsSL --retry 3 --retry-delay 2 --max-time 30 https://www.7-zip.org/download.html \
             | grep -Eo 'https://github\.com/ip7z/7zip/releases/download/[^"]*/7z[0-9]+-linux-arm64\.tar\.xz' \
@@ -330,6 +366,26 @@ jobs:
 
       - name: Build Debug APK
         run: gradle assembleDebug --build-cache --parallel
+
+      - name: Verify APK tool and test fixtures
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          unzip -tq "$APK"
+          unzip -p "$APK" assets/bin/apktool.jar > /tmp/packed-apktool.jar
+          if ! cmp -s app/src/main/assets/bin/apktool.jar /tmp/packed-apktool.jar; then
+            echo "[ERRO] The APK does not contain the Apktool built by this workflow." >&2
+            exit 1
+          fi
+          if unzip -Z1 "$APK" | grep -Eq '(^|/)(framework|services)\.jar$'; then
+            echo "[ERRO] Test fixture JARs must not be bundled in the APK." >&2
+            exit 1
+          fi
+          if unzip -Z1 "$APK" | grep -Fxq 'assets/scripts/apktool.jar'; then
+            echo "[ERRO] The stale Apktool asset must not be bundled in the APK." >&2
+            exit 1
+          fi
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v5

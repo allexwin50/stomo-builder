@@ -5,12 +5,12 @@ App nativo em Kotlin + Jetpack Compose (Material You / Monet) para transformar M
 ## Compilação 100% Automática via GitHub Actions
 
 Você **não precisa baixar ou adicionar nenhum binário manualmente**. Cada push e pull request compila automaticamente o APK no GitHub Actions:
-1. O workflow `.github/workflows/build-apk.yml` usa o Apktool customizado de `app/src/main/assets/scripts/apktool.jar`; caso contrário, baixa o Apktool oficial.
+1. O workflow `.github/workflows/build-apk.yml` testa e compila o Apktool atual do upstream, converte-o para DEX com `--min-api 35` e o inclui no APK para Android 15 ou superior.
 2. Baixa e empacota as ferramentas ARM64 de extração, compilação EROFS/EXT4 e conversão Android sparse.
 3. Usa cache do Gradle e dos binários nativos e gera o APK pronto (`StomoBuilder-debug`) na aba **Actions** do GitHub.
 
-O Apktool atualmente empacotado em `app/src/main/assets/scripts/apktool.jar` corresponde ao artefato `apktool-android-17` do fork [allexwin50/Apktool](https://github.com/allexwin50/Apktool), gerado do commit `ef7f4377d6a8` com D8 `--min-api 35` (Android 15 ou superior).
-A recompilação dos JARs preserva o padrão validado no MT Manager: usa `dalvikvm` do Android, heap `-Xmx512m` para `services.jar` e `-Xmx768m` para `framework.jar`, sem limitar os jobs do Apktool.
+O APK usa o Apktool DEX produzido pelo workflow em `assets/bin/apktool.jar`; não mantém uma cópia antiga junto dos scripts. `framework.jar` e `services.jar` são entradas de teste e não são empacotados no aplicativo.
+A recompilação dos JARs usa `dalvikvm` do Android, heap `-Xmx512m` para `services.jar` e `-Xmx768m` para `framework.jar`, sem limitar os jobs do Apktool.
 
 O ícone do app é adaptativo e inclui uma camada monocromática para ícones temáticos do Android 13 ou superior.
 
