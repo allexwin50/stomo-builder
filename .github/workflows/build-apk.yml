@@ -49,12 +49,23 @@ jobs:
 
           # 2. 7-Zip (7zzs) ARM64 estatico oficial
           echo "Downloading 7-Zip ARM64..."
-          curl -fL --retry 3 --retry-delay 2 "https://www.7-zip.org/a/7z2408-linux-arm64.tar.xz" -o /tmp/debs/7z.tar.xz
+          SEVEN_ZIP_URL=$(curl -fsSL --retry 3 --retry-delay 2 --max-time 30 https://www.7-zip.org/download.html \
+            | grep -Eo 'https://github\.com/ip7z/7zip/releases/download/[^"]*/7z[0-9]+-linux-arm64\.tar\.xz' \
+            | head -n 1)
+          if [ -z "$SEVEN_ZIP_URL" ]; then
+            echo "[ERRO] Could not find the official 7-Zip ARM64 download URL." >&2
+            exit 1
+          fi
+          echo "Downloading: $SEVEN_ZIP_URL"
+          curl -fL --retry 3 --retry-delay 2 "$SEVEN_ZIP_URL" -o /tmp/debs/7z.tar.xz
           tar -xf /tmp/debs/7z.tar.xz -C /tmp/debs
           if [ -f /tmp/debs/7zzs ]; then
             cp /tmp/debs/7zzs "$JNIDIR/lib7z.so"
           elif [ -f /tmp/debs/7zz ]; then
             cp /tmp/debs/7zz "$JNIDIR/lib7z.so"
+          else
+            echo "[ERRO] The 7-Zip ARM64 archive does not contain 7zzs or 7zz." >&2
+            exit 1
           fi
 
           # 3. Extrai binarios ARM64 dos pacotes Termux tentando mirrors oficiais com verificacao de 404
