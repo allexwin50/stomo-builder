@@ -6,9 +6,6 @@ if [ -z "$BASE_DIR" ] || [ ! -d "$BASE_DIR" ]; then
     exit 1
 fi
 
-HEAP_SERVICES="${HEAP_SERVICES:--Xmx512m}"
-HEAP_FRAMEWORK="${HEAP_FRAMEWORK:--Xmx768m}"
-
 PATCH_CAPTURA_TELA="${PATCH_CAPTURA_TELA:-1}"
 PATCH_GAMES_SPOOF="${PATCH_GAMES_SPOOF:-1}"
 PATCH_DOWNGRADE="${PATCH_DOWNGRADE:-1}"
@@ -56,10 +53,12 @@ fi
 run_apktool() {
     (
         unset LD_LIBRARY_PATH
-        if command -v dalvikvm >/dev/null 2>&1; then
-            dalvikvm $_heap -cp "$APKTOOL" brut.apktool.Main "$@"
-        elif command -v dalvikvm64 >/dev/null 2>&1; then
+        if command -v dalvikvm64 >/dev/null 2>&1; then
             dalvikvm64 $_heap -cp "$APKTOOL" brut.apktool.Main "$@"
+        elif command -v app_process64 >/dev/null 2>&1; then
+            app_process64 $_heap -cp "$APKTOOL" /system/bin brut.apktool.Main "$@"
+        elif command -v dalvikvm >/dev/null 2>&1; then
+            dalvikvm $_heap -cp "$APKTOOL" brut.apktool.Main "$@"
         elif command -v app_process >/dev/null 2>&1; then
             app_process $_heap -cp "$APKTOOL" /system/bin brut.apktool.Main "$@"
         else
@@ -67,6 +66,48 @@ run_apktool() {
             return 127
         fi
     )
+}
+
+resolve_apktool_heap() {
+    _heap_mb=$(awk '
+        $1 == "MemTotal:" { total = $2 }
+        $1 == "MemAvailable:" { available = $2 }
+        $1 == "MemFree:" { free = $2 }
+        $1 == "Buffers:" { buffers = $2 }
+        $1 == "Cached:" { cached = $2 }
+        $1 == "SReclaimable:" { reclaimable = $2 }
+        $1 == "Shmem:" { shmem = $2 }
+        END {
+            if (available == 0) {
+                available = free + buffers + cached + reclaimable - shmem
+            }
+            if (total <= 0 || available <= 0) exit 2
+
+            total_mb = int(total / 1024)
+            available_mb = int(available / 1024)
+            heap_mb = int(available_mb * 70 / 100)
+            total_limit_mb = int(total_mb * 70 / 100)
+            reserve_limit_mb = available_mb - 768
+
+            if (heap_mb > total_limit_mb) heap_mb = total_limit_mb
+            if (heap_mb > reserve_limit_mb) heap_mb = reserve_limit_mb
+            if (heap_mb < 512) exit 3
+            print heap_mb
+        }
+    ' /proc/meminfo 2>/dev/null)
+    _memory_status=$?
+    if [ "$_memory_status" -eq 2 ]; then
+        echo "[ERRO] Nao foi possivel determinar a memoria disponivel para o Apktool." >&2
+        return 1
+    elif [ "$_memory_status" -eq 3 ]; then
+        echo "[ERRO] RAM disponivel insuficiente para iniciar o Apktool com seguranca. Feche outros apps e tente novamente." >&2
+        return 1
+    elif [ "$_memory_status" -ne 0 ]; then
+        echo "[ERRO] Falha ao calcular o heap maximo do Apktool." >&2
+        return 1
+    fi
+
+    printf '%s\n' "-Xmx${_heap_mb}m"
 }
 
 AWK_PROG='
@@ -795,14 +836,14 @@ aplicar_games_spoof() {
 
 process_jar() {
     jar_path="$1"; label="$2"; patch_type="$3"
-    _heap="$HEAP_SERVICES"
-    [ "$patch_type" = "framework" ] && _heap="$HEAP_FRAMEWORK"
 
     echo "[ENCONTRADO] $label em $jar_path"
     if ! unzip -l "$jar_path" 2>/dev/null | grep -q "classes[0-9]*\.dex"; then
         echo "[PULADO] Sem classes.dex."
         return 0
     fi
+    _heap=$(resolve_apktool_heap) || return 1
+    echo "[MEMORIA] Heap maximo do Apktool para $label: $_heap; runtime ART 64-bit priorizado."
 
     rm -rf "$WORK"
     mkdir -p "$WORK"

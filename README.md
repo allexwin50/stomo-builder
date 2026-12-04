@@ -10,7 +10,7 @@ Você **não precisa baixar ou adicionar nenhum binário manualmente**. Cada pus
 3. Usa cache do Gradle e dos binários nativos e gera o APK pronto (`StomoBuilder-debug`) na aba **Actions** do GitHub.
 
 O Apktool atualmente empacotado em `app/src/main/assets/scripts/apktool.jar` corresponde ao artefato `apktool-android-17` do fork [allexwin50/Apktool](https://github.com/allexwin50/Apktool), gerado do commit `ef7f4377d6a8` com D8 `--min-api 35` (Android 15 ou superior).
-Os scripts usam um job do Apktool ao descompilar e recompilar JARs, reduzindo o pico de memória em aparelhos.
+Os scripts priorizam o runtime ART de 64 bits, usam um job do Apktool e calculam o heap máximo pela RAM disponível (reservando memória para o sistema e o runtime) ao descompilar e recompilar JARs.
 
 O ícone do app é adaptativo e inclui uma camada monocromática para ícones temáticos do Android 13 ou superior.
 
