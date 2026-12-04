@@ -384,8 +384,12 @@ class StomoEngine(private val context: Context) {
             "PATH" to listOf(
                 "/system/bin",
                 "/system/xbin",
+                "/system_ext/bin",
+                "/product/bin",
                 "/vendor/bin",
                 "/vendor/xbin",
+                "/apex/com.android.art/bin",
+                "/apex/com.android.runtime/bin",
                 nativeLibDir
             ).joinToString(File.pathSeparator)
         )

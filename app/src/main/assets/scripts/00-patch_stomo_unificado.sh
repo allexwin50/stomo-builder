@@ -56,11 +56,28 @@ fi
 run_apktool() {
     (
         unset LD_LIBRARY_PATH
-        if ! command -v dalvikvm >/dev/null 2>&1; then
-            echo "[ERRO] dalvikvm nao encontrado; este script requer o runtime Android usado pelo MT Manager." >&2
+        if [ -n "$STOMO_DALVIKVM" ] && [ -x "$STOMO_DALVIKVM" ]; then
+            DALVIKVM="$STOMO_DALVIKVM"
+        elif command -v dalvikvm >/dev/null 2>&1; then
+            DALVIKVM=$(command -v dalvikvm)
+        else
+            DALVIKVM=""
+            for candidate in \
+                /system/bin/dalvikvm \
+                /apex/com.android.art/bin/dalvikvm \
+                /apex/com.android.runtime/bin/dalvikvm \
+                /apex/*/bin/dalvikvm; do
+                if [ -x "$candidate" ]; then
+                    DALVIKVM="$candidate"
+                    break
+                fi
+            done
+        fi
+        if [ -z "$DALVIKVM" ]; then
+            echo "[ERRO] dalvikvm nao encontrado; procure o Android Runtime em /system/bin ou /apex/*/bin." >&2
             return 127
         fi
-        dalvikvm $_heap -cp "$APKTOOL" brut.apktool.Main "$@"
+        "$DALVIKVM" $_heap -cp "$APKTOOL" brut.apktool.Main "$@"
     )
 }
 
