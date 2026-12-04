@@ -51,23 +51,25 @@ object MotorolaFlashScripts {
     private fun parse(xmlFile: File): MotorolaFlashPlan {
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
-        xmlFile.inputStream().use { parser.setInput(it, null) }
 
         var model: String? = null
         val steps = mutableListOf<MotorolaFlashStep>()
-        while (parser.eventType != XmlPullParser.END_DOCUMENT) {
-            if (parser.eventType == XmlPullParser.START_TAG) {
-                when (parser.name) {
-                    "phone_model" -> model = parser.getAttributeValue(null, "model")
-                    "step" -> steps += MotorolaFlashStep(
-                        operation = parser.getAttributeValue(null, "operation")?.lowercase().orEmpty(),
-                        partition = parser.getAttributeValue(null, "partition"),
-                        filename = parser.getAttributeValue(null, "filename"),
-                        variable = parser.getAttributeValue(null, "var")
-                    )
+        xmlFile.inputStream().use { input ->
+            parser.setInput(input, null)
+            while (parser.eventType != XmlPullParser.END_DOCUMENT) {
+                if (parser.eventType == XmlPullParser.START_TAG) {
+                    when (parser.name) {
+                        "phone_model" -> model = parser.getAttributeValue(null, "model")
+                        "step" -> steps += MotorolaFlashStep(
+                            operation = parser.getAttributeValue(null, "operation")?.lowercase().orEmpty(),
+                            partition = parser.getAttributeValue(null, "partition"),
+                            filename = parser.getAttributeValue(null, "filename"),
+                            variable = parser.getAttributeValue(null, "var")
+                        )
+                    }
                 }
+                parser.next()
             }
-            parser.next()
         }
         if (steps.isEmpty()) throw IllegalArgumentException("Nenhum comando <step> encontrado em ${xmlFile.name}.")
         return MotorolaFlashPlan(model, steps)
