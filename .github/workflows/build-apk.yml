@@ -372,7 +372,7 @@ jobs:
           set -euo pipefail
           for APK in \
             app/build/outputs/apk/debug/app-debug.apk \
-            app/build/outputs/apk/release/app-release-unsigned.apk; do
+            app/build/outputs/apk/release/app-release.apk; do
             test -s "$APK"
             unzip -tq "$APK"
             unzip -p "$APK" assets/bin/apktool.jar > /tmp/packed-apktool.jar
@@ -389,6 +389,8 @@ jobs:
               exit 1
             fi
           done
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose \
+            app/build/outputs/apk/release/app-release.apk
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v5
@@ -399,5 +401,5 @@ jobs:
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v5
         with:
-          name: StomoBuilder-release-unsigned
-          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          name: StomoBuilder-release
+          path: app/build/outputs/apk/release/app-release.apk
