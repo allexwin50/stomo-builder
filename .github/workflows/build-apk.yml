@@ -30,7 +30,14 @@ jobs:
           path: |
             app/src/main/assets/bin
             app/src/main/jniLibs/arm64-v8a
-          key: stomo-native-bins-v5
+          key: stomo-native-bins-v6
+
+      - name: Set up Android NDK for EROFS tools
+        if: steps.cache-bins.outputs.cache-hit != 'true'
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ndk;27.2.12479018
+          accept-android-sdk-licenses: true
 
       - name: Use project-provided Android Apktool when available
         run: |
@@ -49,7 +56,9 @@ jobs:
       - name: Fetch Prebuilt ARM64 Binaries & Apktool
         if: steps.cache-bins.outputs.cache-hit != 'true'
         run: |
-          sudo apt-get update && sudo apt-get install -y curl jq xz-utils binutils zstd patchelf
+          sudo apt-get update && sudo apt-get install -y \
+            autoconf automake binutils cmake curl git jq libtool ninja-build \
+            patchelf pkg-config xz-utils zstd
           mkdir -p app/src/main/assets/bin app/src/main/jniLibs/arm64-v8a /tmp/debs
           JNIDIR="$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
 
@@ -112,22 +121,97 @@ jobs:
           }
 
           fetch_from_mirrors "android-tools"
-          fetch_from_mirrors "erofs-utils"
+          fetch_from_mirrors "e2fsprogs"
           fetch_from_mirrors "zip"
           fetch_from_mirrors "zlib"
           fetch_from_mirrors "libc++"
           fetch_from_mirrors "libandroid-support"
           fetch_from_mirrors "libbz2"
+          fetch_from_mirrors "libuuid"
+          fetch_from_mirrors "libblkid"
+          fetch_from_mirrors "libcom_err"
+          fetch_from_mirrors "libext2fs"
+          fetch_from_mirrors "libe2p"
 
-          # Copia os binarios encontrados para jniLibs
-          for bin_name in simg2img lpunpack extract.erofs zip; do
-            so_name="lib${bin_name//./_}.so"
-            FOUND_BIN=$(find /tmp/debs -type f -name "$bin_name" | head -n 1 || true)
-            if [ -n "$FOUND_BIN" ] && [ -s "$FOUND_BIN" ]; then
-              cp "$FOUND_BIN" "$JNIDIR/$so_name"
-              echo "[OK] Installed $so_name"
+          copy_termux_tool() {
+            BIN_NAME="$1"
+            DEST_NAME="$2"
+            FOUND_BIN=$(find /tmp/debs -type f -name "$BIN_NAME" -print -quit)
+            if [ -z "$FOUND_BIN" ] || [ ! -s "$FOUND_BIN" ]; then
+              echo "[ERRO] Required Termux tool not found: $BIN_NAME" >&2
+              exit 1
             fi
-          done
+            cp "$FOUND_BIN" "$JNIDIR/$DEST_NAME"
+            echo "[OK] Installed $DEST_NAME"
+          }
+
+          copy_termux_tool "simg2img" "libsimg2img.so"
+          copy_termux_tool "img2simg" "libimg2simg.so"
+          copy_termux_tool "lpunpack" "liblpunpack.so"
+          copy_termux_tool "mke2fs" "libmke2fs.so"
+          copy_termux_tool "zip" "libzip.so"
+
+          # Build mkfs.erofs and fsck.erofs for Android ARM64, with LZ4 support.
+          NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          ANDROID_CC="$TOOLCHAIN/bin/aarch64-linux-android26-clang"
+          PREFIX="/tmp/erofs-android"
+          mkdir -p "$PREFIX/lib/pkgconfig"
+          curl -fL --retry 3 \
+            https://github.com/lz4/lz4/archive/refs/tags/v1.10.0.tar.gz \
+            -o /tmp/debs/lz4.tar.gz
+          tar -xzf /tmp/debs/lz4.tar.gz -C /tmp/debs
+          cmake -S /tmp/debs/lz4-1.10.0/build/cmake -B /tmp/lz4-build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-26 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DLZ4_BUILD_CLI=OFF \
+            -DLZ4_BUILD_LEGACY_LZ4C=OFF
+          cmake --build /tmp/lz4-build --target install --parallel 2
+          cat > "$PREFIX/lib/pkgconfig/liblz4.pc" <<EOF
+          prefix=$PREFIX
+          libdir=\${prefix}/lib
+          includedir=\${prefix}/include
+          Name: lz4
+          Description: LZ4 compression library
+          Version: 1.10.0
+          Libs: -L\${libdir} -llz4
+          Cflags: -I\${includedir}
+          EOF
+
+          git clone --depth 1 --branch v1.8.10 \
+            https://github.com/erofs/erofs-utils.git /tmp/erofs-utils
+          cd /tmp/erofs-utils
+          ./autogen.sh
+          export CC="$ANDROID_CC"
+          export AR="$TOOLCHAIN/bin/llvm-ar"
+          export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
+          export STRIP="$TOOLCHAIN/bin/llvm-strip"
+          export CFLAGS="-O2 -D_FILE_OFFSET_BITS=64"
+          export LDFLAGS="-L$PREFIX/lib"
+          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+          export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
+          MAX_BLOCK_SIZE=4096 ./configure \
+            --host=aarch64-linux-android \
+            --prefix="$PREFIX" \
+            --enable-lz4 \
+            --disable-lzma \
+            --without-zlib \
+            --without-uuid
+          make -j2
+          cp mkfs/mkfs.erofs "$JNIDIR/libmkfserofs.so"
+          cp fsck/fsck.erofs "$JNIDIR/libfsckerofs.so"
+          cd "$GITHUB_WORKSPACE"
+
+          MKE2FS_CONFIG=$(find /tmp/debs -type f -name mke2fs.conf -print -quit)
+          if [ -z "$MKE2FS_CONFIG" ]; then
+            echo "[ERRO] e2fsprogs mke2fs.conf was not found." >&2
+            exit 1
+          fi
+          cp "$MKE2FS_CONFIG" app/src/main/assets/bin/mke2fs.conf
 
           # Se libzip.so nao veio do repo, usa o 7zz como fallback para compactar/descompactar
           if [ ! -f "$JNIDIR/libzip.so" ] && [ -f "$JNIDIR/lib7z.so" ]; then
@@ -151,8 +235,13 @@ jobs:
           copy_runtime_library "libc++_shared.so" "libc++_shared.so"
           copy_runtime_library "libandroid-support.so" "libandroid-support.so"
           copy_runtime_library "libbz2.so.1.0" "libbz2.so"
+          copy_runtime_library "libext2fs.so.2" "libext2fs.so.2"
+          copy_runtime_library "libe2p.so.2" "libe2p.so.2"
+          copy_runtime_library "libcom_err.so.2" "libcom_err.so.2"
+          copy_runtime_library "libuuid.so.1" "libuuid.so.1"
+          copy_runtime_library "libblkid.so.1" "libblkid.so.1"
 
-          for tool in libsimg2img.so liblpunpack.so libzip.so; do
+          for tool in libsimg2img.so libimg2simg.so liblpunpack.so libmke2fs.so libzip.so; do
             TOOL_PATH="$JNIDIR/$tool"
             if [ ! -s "$TOOL_PATH" ]; then
               echo "[ERRO] Required executable missing: $tool" >&2
@@ -170,7 +259,22 @@ jobs:
             fi
           done
 
-          for required_lib in libz.so libc++_shared.so libandroid-support.so libbz2.so; do
+          for TOOL_PATH in "$JNIDIR"/*.so*; do
+            [ -f "$TOOL_PATH" ] || continue
+            if readelf -d "$TOOL_PATH" | grep -Fq '[libz.so.1]'; then
+              patchelf --replace-needed libz.so.1 libz.so "$TOOL_PATH"
+            fi
+            if readelf -d "$TOOL_PATH" | grep -Fq '[libbz2.so.1.0]'; then
+              patchelf --replace-needed libbz2.so.1.0 libbz2.so "$TOOL_PATH"
+            fi
+            if readelf -d "$TOOL_PATH" | grep -q '(NEEDED)'; then
+              patchelf --set-rpath '$ORIGIN' "$TOOL_PATH"
+            fi
+          done
+
+          for required_lib in \
+            libz.so libc++_shared.so libandroid-support.so libbz2.so \
+            libext2fs.so.2 libe2p.so.2 libcom_err.so.2 libuuid.so.1 libblkid.so.1; do
             if [ ! -s "$JNIDIR/$required_lib" ]; then
               echo "[ERRO] Required runtime library missing from APK inputs: $required_lib" >&2
               exit 1
@@ -178,7 +282,9 @@ jobs:
           done
 
           chmod +x "$JNIDIR"/*.so 2>/dev/null || true
-          for tool in libsimg2img.so liblpunpack.so libzip.so; do
+          for tool in \
+            libsimg2img.so libimg2simg.so liblpunpack.so libmke2fs.so \
+            libmkfserofs.so libfsckerofs.so libzip.so; do
             echo "--- Dependencies: $tool ---"
             readelf -d "$JNIDIR/$tool" | grep -E 'NEEDED|RUNPATH|RPATH' || true
           done

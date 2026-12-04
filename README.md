@@ -1,12 +1,12 @@
 # Stomo Builder (Android App)
 
-App nativo em Kotlin + Jetpack Compose (Material You / Monet) para transformar Motorola Stock ROM em **Stomo ROM** diretamente no celular, sem precisar de PC ou root.
+App nativo em Kotlin + Jetpack Compose (Material You / Monet) para transformar Motorola Stock ROM em **Stomo ROM** diretamente no celular. A compilação das imagens precisa de acesso root para preservar proprietários, permissões e atributos Android.
 
 ## Compilação 100% Automática via GitHub Actions
 
 Você **não precisa baixar ou adicionar nenhum binário manualmente**. Cada push e pull request compila automaticamente o APK no GitHub Actions:
-1. O workflow `.github/workflows/build-apk.yml` usa o Apktool customizado se estiver em `app/src/main/assets/scritps/apktool.jar` (ou `app/src/main/assets/scripts/apktool.jar`); caso contrário, baixa o Apktool oficial. Também baixa o pacote ARM64 oficial do **7-Zip**.
-2. Baixa, prepara e empacota na nuvem os binários ARM64 usados pelo app (`libsimg2img.so`, `liblpunpack.so`, `libextract_erofs.so`, `libzip.so` e `lib7z.so`).
+1. O workflow `.github/workflows/build-apk.yml` usa o Apktool customizado se estiver em `app/src/main/assets/scritps/apktool.jar` (ou `app/src/main/assets/scripts/apktool.jar`); caso contrário, baixa o Apktool oficial.
+2. Baixa e empacota as ferramentas ARM64 de extração, compilação EROFS/EXT4 e conversão Android sparse.
 3. Usa cache do Gradle e dos binários nativos e gera o APK pronto (`StomoBuilder-debug`) na aba **Actions** do GitHub.
 
 ## Pacotes Stomo Base e Stomo Devices
@@ -15,4 +15,8 @@ Depois de selecionar os dois ZIPs, o app os extrai e abre uma janela para escolh
 
 ## Formato da saída
 
-O ZIP gerado atualmente contém as partições extraídas e o diretório `vbmeta_patched`; ele ainda não reconstrói imagens sparse prontas para flash.
+O app processa a ROM nesta ordem: extrai a Stock e mescla `super`, desempacota somente `system_a`, `system_ext_a`, `product_a` e `vendor_a`, extrai os arquivos preservando metadados, executa os scripts exceto `03-fix_wallpapers.sh`, aplica os conteúdos Stomo selecionados, executa o script de wallpapers e recompila as quatro imagens em formato Android sparse. Por último, aplica o patch opcional nos vbmetas e recria o ZIP.
+
+O arquivo final fica em `Download/STOMO_BUILD`. Ele contém os arquivos da Stock exceto `super.img`/sparsechunks, as quatro novas imagens `_a.img` e scripts Fastboot `.sh`/`.bat` gerados pelos XML Motorola. Se os XMLs tiverem comandos para apagar `userdata` ou `metadata`, eles ficam apenas em `wipe-data.sh`/`.bat`, com confirmação explícita.
+
+Ative **Preservar permissões usando root** antes de iniciar. Partições F2FS não são recompiladas; o app interrompe o build com uma mensagem explícita se encontrar uma delas.
