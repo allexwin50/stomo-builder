@@ -63,7 +63,14 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             var observedLogVersion = -1
+            var wasBuilding = BuildRuntime.progress.value.isBuilding
             BuildRuntime.progress.collect { progress ->
+                if (wasBuilding && !progress.isBuilding) {
+                    addonCatalog = null
+                    preparedAddonUris = null
+                    addonSelectionConfirmed = false
+                }
+                wasBuilding = progress.isBuilding
                 isBuilding = progress.isBuilding
                 isCancellingBuild = progress.isCancelling
                 if (observedLogVersion != progress.logVersion) {

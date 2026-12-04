@@ -28,6 +28,11 @@ data class AddonPackageCatalog(
     val deviceVariants: List<String>
 )
 
+private data class PartitionSourceInfo(
+    val originalSize: Long,
+    val fsType: FsType
+)
+
 class StomoEngine(private val context: Context) {
 
     private val appFilesDir = context.filesDir
@@ -157,6 +162,7 @@ class StomoEngine(private val context: Context) {
                     ?: throw IllegalStateException("Nenhum super.img ou sparsechunk encontrado na Stock.")
                 rawSuper.copyTo(superImg, overwrite = true)
             }
+            deleteWorkspacePath(stockRawDir, onLog)
 
             onLog(">>> [3/11] Extraindo de super somente as partições _a...")
             runProcess(
@@ -164,16 +170,18 @@ class StomoEngine(private val context: Context) {
                 emptyMap(),
                 onLog
             )
+            deleteWorkspacePath(superImg, onLog)
 
             onLog(">>> [4/11] Extraindo o conteúdo das quatro imagens e preservando metadados...")
             val targetPartitions = listOf("product_a", "system_a", "system_ext_a", "vendor_a")
-            val partitionTypes = linkedMapOf<String, Pair<File, FsType>>()
+            val partitionTypes = linkedMapOf<String, PartitionSourceInfo>()
             for (partition in targetPartitions) {
                 checkBuildCancellation()
                 val imageFile = File(superWorkDir, "$partition.img")
                 if (!imageFile.isFile) {
                     throw IllegalStateException("$partition.img não encontrada no slot _a de super.")
                 }
+                val originalSize = imageFile.length()
                 val fsType = FilesystemDetector.detect(imageFile)
                 val partitionDir = File(extractedDir, partition.removeSuffix("_a")).apply { mkdirs() }
                 onLog("[FS] $partition.img -> $fsType")
@@ -196,9 +204,11 @@ class StomoEngine(private val context: Context) {
                     )
                     FsType.UNKNOWN -> throw IllegalStateException("Tipo de filesystem desconhecido em $partition.img.")
                 }
-                partitionTypes[partition] = imageFile to fsType
+                partitionTypes[partition] = PartitionSourceInfo(originalSize, fsType)
+                deleteWorkspacePath(imageFile, onLog)
             }
-            val fileContexts = if (partitionTypes.values.any { it.second == FsType.EROFS }) {
+            deleteWorkspacePath(superWorkDir, onLog)
+            val fileContexts = if (partitionTypes.values.any { it.fsType == FsType.EROFS }) {
                 prepareErofsFileContexts(onLog)
             } else {
                 null
@@ -260,6 +270,8 @@ class StomoEngine(private val context: Context) {
 
             onLog(">>> [9/11] Recompilando as quatro imagens como sparse...")
             compilePartitionImages(partitionTypes, firmwareDir, fileContexts, onLog)
+            deleteWorkspacePath(extractedDir, onLog)
+            deleteWorkspacePath(imageWorkDir, onLog)
 
             onLog(">>> [10/11] Patcheando os vbmetas...")
             if (options.patchVbmeta) {
@@ -295,27 +307,13 @@ class StomoEngine(private val context: Context) {
                 throw e
             }
 
+            onLog("[LIMPEZA] Removendo arquivos temporários e caches extraídos...")
+            deleteWorkspacePath(workRoot, onLog)
+            deleteAppPrivateDirectory(addonRoot, onLog)
+            deleteAppPrivateDirectory(scriptsDir, onLog)
+
             onLog("=== BUILD STOMO CONCLUÍDA! Salvo em Downloads/${finalZip.name} ===")
             finalZip
-        } finally {
-            val builtImageNames = setOf(
-                "product_a.img",
-                "system_a.img",
-                "system_ext_a.img",
-                "vendor_a.img"
-            )
-            val generatedImages = romOutputDir.walkTopDown()
-                .filter { it.isFile && it.name in builtImageNames }
-                .toList()
-            if (generatedImages.isNotEmpty()) {
-                runRootProcess(
-                    listOf("chown", "0:0") +
-                        generatedImages.map { it.absolutePath },
-                    emptyMap(),
-                    onLog,
-                    allowDuringCancellation = true
-                )
-            }
         }
     }
 
@@ -432,6 +430,7 @@ class StomoEngine(private val context: Context) {
             exit ${'$'}umount_status
         """.trimIndent()
         runRootProcess(listOf("/system/bin/sh", "-c", script), emptyMap(), onLog)
+        deleteWorkspacePath(tmpMnt, onLog)
     }
 
     private fun unzipStockToBuildDirs(
@@ -608,14 +607,14 @@ class StomoEngine(private val context: Context) {
     }
 
     private fun compilePartitionImages(
-        partitionTypes: Map<String, Pair<File, FsType>>,
+        partitionTypes: Map<String, PartitionSourceInfo>,
         firmwareDir: File,
         fileContexts: File?,
         onLog: (String) -> Unit
     ) {
         for ((partition, source) in partitionTypes) {
             checkBuildCancellation()
-            val (originalImage, fsType) = source
+            val (originalSize, fsType) = source
             val partitionDir = File(extractedDir, partition.removeSuffix("_a"))
             val rawImage = File(imageWorkDir, "$partition.raw.img")
             val sparseImage = File(firmwareDir, "$partition.img")
@@ -638,9 +637,9 @@ class StomoEngine(private val context: Context) {
                         emptyMap(),
                         onLog
                     )
-                    if (rawImage.length() < originalImage.length()) {
+                    if (rawImage.length() < originalSize) {
                         runRootProcess(
-                            listOf("truncate", "-s", originalImage.length().toString(), rawImage.absolutePath),
+                            listOf("truncate", "-s", originalSize.toString(), rawImage.absolutePath),
                             emptyMap(),
                             onLog
                         )
@@ -648,8 +647,8 @@ class StomoEngine(private val context: Context) {
                 }
                 FsType.EXT4 -> {
                     val blockSize = 4096L
-                    val originalBlockCount = originalImage.length() / blockSize
-                    if (originalBlockCount == 0L || originalImage.length() % blockSize != 0L) {
+                    val originalBlockCount = originalSize / blockSize
+                    if (originalBlockCount == 0L || originalSize % blockSize != 0L) {
                         throw IllegalStateException("Tamanho inválido para recriar a partição EXT4 $partition.")
                     }
                     var entryCount = 0L
@@ -701,7 +700,42 @@ class StomoEngine(private val context: Context) {
                 throw IllegalStateException("${sparseImage.name} não contém um cabeçalho Android sparse válido.")
             }
             onLog("[OK] ${sparseImage.name} gerada (${sparseImage.length()} bytes sparse).")
+            deleteWorkspacePath(rawImage, onLog)
+            deleteWorkspacePath(partitionDir, onLog)
         }
+    }
+
+    private fun deleteWorkspacePath(path: File, onLog: (String) -> Unit) {
+        val workspacePath = workRoot.canonicalPath
+        val targetPath = path.canonicalPath
+        if (targetPath != workspacePath && !targetPath.startsWith(workspacePath + File.separator)) {
+            throw SecurityException("Tentativa de limpar um caminho fora do workspace: $targetPath")
+        }
+        if (!path.exists()) return
+
+        runRootProcess(
+            listOf("rm", "-rf", path.absolutePath),
+            emptyMap(),
+            onLog,
+            allowDuringCancellation = true
+        )
+        if (path.exists()) {
+            throw IllegalStateException("Não foi possível remover o temporário ${path.name}.")
+        }
+        onLog("[LIMPEZA] Temporário removido: ${path.name}")
+    }
+
+    private fun deleteAppPrivateDirectory(directory: File, onLog: (String) -> Unit) {
+        val appPath = appFilesDir.canonicalPath
+        val targetPath = directory.canonicalPath
+        if (!targetPath.startsWith(appPath + File.separator)) {
+            throw SecurityException("Tentativa de limpar um caminho fora dos arquivos do app: $targetPath")
+        }
+        if (!directory.exists()) return
+        if (!directory.deleteRecursively() || directory.exists()) {
+            throw IllegalStateException("Não foi possível remover o cache ${directory.name}.")
+        }
+        onLog("[LIMPEZA] Cache removido: ${directory.name}")
     }
 
     private fun prepareErofsFileContexts(onLog: (String) -> Unit): File {

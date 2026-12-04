@@ -29,3 +29,5 @@ O app processa a ROM nesta ordem: extrai a Stock e mescla `super`, desempacota s
 O arquivo final fica em `Download/STOMO_BUILD`. Ele contém os arquivos da Stock exceto `super.img`/sparsechunks, as quatro novas imagens `_a.img` e scripts Fastboot `.sh`/`.bat` gerados pelos XML Motorola. Se os XMLs tiverem comandos para apagar `userdata` ou `metadata`, eles ficam apenas em `wipe-data.sh`/`.bat`, com confirmação explícita.
 
 Ative **Preservar permissões usando root** antes de iniciar. Partições F2FS não são recompiladas; o app interrompe o build com uma mensagem explícita se encontrar uma delas.
+
+Para reduzir o uso de armazenamento, o app remove os sparsechunks e imagens intermediárias assim que deixam de ser necessários. Após criar o ZIP final, apaga o workspace e os caches extraídos de Stomo/Apktool; preserva o ZIP gerado e não apaga os arquivos de origem escolhidos pelo usuário.

@@ -30,10 +30,16 @@ DIR=$(cd "$DIR" 2>/dev/null && pwd)
 APKTOOL="${STOMO_APKTOOL_JAR:-$DIR/apktool.jar}"
 WORK="$BASE_DIR/TMP_PATCH"
 BACKUP_DIR="$BASE_DIR/.BACKUP_ORIGINAL"
+JAR_LIST="$BASE_DIR/.lista_jars.tmp"
+STAGED_JAR=""
 CLS_LIST="$WORK/.lista_classes.tmp"
 IDX_ALL="$WORK/.indice_smali_todos.tmp"
 
-limpar() { rm -rf "$WORK" 2>/dev/null; }
+limpar() {
+    rm -rf "$WORK" 2>/dev/null
+    [ -z "$JAR_LIST" ] || rm -f "$JAR_LIST"
+    [ -z "$STAGED_JAR" ] || rm -f "$STAGED_JAR"
+}
 trap limpar EXIT
 trap 'exit 1' INT TERM
 
@@ -807,6 +813,7 @@ aplicar_games_spoof() {
 
 process_jar() {
     jar_path="$1"; label="$2"; patch_type="$3"
+    STAGED_JAR=""
     _heap="$HEAP_SERVICES"
     [ "$patch_type" = "framework" ] && _heap="$HEAP_FRAMEWORK"
 
@@ -885,30 +892,45 @@ process_jar() {
         return 1
     fi
 
+    DEX_DIR="$WORK/rebuilt_dex"
+    if [ ! -s "$WORK/jar/build/apk/classes.dex" ]; then
+        echo "[ERRO] DEX recompilado não encontrado para $label."
+        rm -rf "$WORK"
+        return 1
+    fi
+    if ! mkdir -p "$DEX_DIR" || ! cp -f "$WORK/jar/build/apk/"*.dex "$DEX_DIR/"; then
+        echo "[ERRO] Falha ao preparar os DEX recompilados de $label."
+        rm -rf "$WORK"
+        return 1
+    fi
+    rm -f "$WORK/rebuilt.jar"
+    rm -rf "$WORK/jar"
+
     NEWJAR="$WORK/novo.jar"
     if ! cp -f "$jar_path" "$NEWJAR"; then
         echo "[ERRO] Falha ao copiar $label antes de inserir os DEX."
         rm -rf "$WORK"
         return 1
     fi
-    if ! ( cd "$WORK/jar/build/apk" && "$ZIP_CMD" -0 -q "$NEWJAR" *.dex ) >/dev/null 2>&1 </dev/null; then
+    if ! ( cd "$DEX_DIR" && "$ZIP_CMD" -0 -q "$NEWJAR" *.dex ) >/dev/null 2>&1 </dev/null; then
         echo "[ERRO] Falha ao inserir os DEX recompilados em $label."
         rm -rf "$WORK"
         return 1
     fi
-    _staged_jar="$jar_path.stomo.tmp"
-    if ! cp -f "$NEWJAR" "$_staged_jar" || ! mv -f "$_staged_jar" "$jar_path"; then
+    STAGED_JAR="$jar_path.stomo.tmp"
+    if ! cp -f "$NEWJAR" "$STAGED_JAR" || ! mv -f "$STAGED_JAR" "$jar_path"; then
         echo "[ERRO] Falha ao substituir $label pelo JAR recompilado."
-        rm -f "$_staged_jar"
+        rm -f "$STAGED_JAR"
+        STAGED_JAR=""
         rm -rf "$WORK"
         return 1
     fi
+    STAGED_JAR=""
     echo "[SUCESSO] $J_PATCHED patches aplicados em $label."
     rm -rf "$WORK"
     return 0
 }
 
-JAR_LIST="$BASE_DIR/.lista_jars.tmp"
 find "$BASE_DIR" -path "$WORK" -prune -o -type f \( -name "services.jar" -o -name "framework.jar" \) -print > "$JAR_LIST" 2>/dev/null
 
 services_patches_enabled() {
