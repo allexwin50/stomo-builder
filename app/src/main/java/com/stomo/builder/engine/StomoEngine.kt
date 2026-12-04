@@ -241,6 +241,10 @@ class StomoEngine(private val context: Context) {
     private fun runProcess(command: List<String>, env: Map<String, String>, onLog: (String) -> Unit) {
         val pb = ProcessBuilder(command).redirectErrorStream(true)
         pb.environment().putAll(env)
+        val existingLibraryPath = pb.environment()["LD_LIBRARY_PATH"]
+        pb.environment()["LD_LIBRARY_PATH"] = listOfNotNull(nativeLibDir, existingLibraryPath)
+            .filter { it.isNotBlank() }
+            .joinToString(File.pathSeparator)
         val process = pb.start()
         process.inputStream.bufferedReader().forEachLine { line -> onLog(line) }
         val exitCode = process.waitFor()

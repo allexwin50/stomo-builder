@@ -30,12 +30,12 @@ jobs:
           path: |
             app/src/main/assets/bin
             app/src/main/jniLibs/arm64-v8a
-          key: stomo-native-bins-v4
+          key: stomo-native-bins-v5
 
       - name: Fetch Prebuilt ARM64 Binaries & Apktool
         if: steps.cache-bins.outputs.cache-hit != 'true'
         run: |
-          sudo apt-get update && sudo apt-get install -y curl jq xz-utils binutils zstd
+          sudo apt-get update && sudo apt-get install -y curl jq xz-utils binutils zstd patchelf
           mkdir -p app/src/main/assets/bin app/src/main/jniLibs/arm64-v8a /tmp/debs
           JNIDIR="$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
 
@@ -96,6 +96,10 @@ jobs:
           fetch_from_mirrors "android-tools"
           fetch_from_mirrors "erofs-utils"
           fetch_from_mirrors "zip"
+          fetch_from_mirrors "zlib"
+          fetch_from_mirrors "libc++"
+          fetch_from_mirrors "libandroid-support"
+          fetch_from_mirrors "libbz2"
 
           # Copia os binarios encontrados para jniLibs
           for bin_name in simg2img lpunpack extract.erofs zip; do
@@ -113,7 +117,53 @@ jobs:
             echo "[OK] Using lib7z.so fallback as libzip.so"
           fi
 
+          copy_runtime_library() {
+            SOURCE_NAME="$1"
+            BUNDLE_NAME="$2"
+            FOUND_LIB=$(find /tmp/debs/ext_* \( -type f -o -type l \) -name "$SOURCE_NAME" -print -quit)
+            if [ -z "$FOUND_LIB" ]; then
+              echo "[ERRO] Required runtime library not found: $SOURCE_NAME" >&2
+              exit 1
+            fi
+            cp -L "$FOUND_LIB" "$JNIDIR/$BUNDLE_NAME"
+            echo "[OK] Bundled $SOURCE_NAME as $BUNDLE_NAME"
+          }
+
+          copy_runtime_library "libz.so.1" "libz.so"
+          copy_runtime_library "libc++_shared.so" "libc++_shared.so"
+          copy_runtime_library "libandroid-support.so" "libandroid-support.so"
+          copy_runtime_library "libbz2.so.1.0" "libbz2.so"
+
+          for tool in libsimg2img.so liblpunpack.so libzip.so; do
+            TOOL_PATH="$JNIDIR/$tool"
+            if [ ! -s "$TOOL_PATH" ]; then
+              echo "[ERRO] Required executable missing: $tool" >&2
+              exit 1
+            fi
+
+            if readelf -d "$TOOL_PATH" | grep -Fq '[libz.so.1]'; then
+              patchelf --replace-needed libz.so.1 libz.so "$TOOL_PATH"
+            fi
+            if readelf -d "$TOOL_PATH" | grep -Fq '[libbz2.so.1.0]'; then
+              patchelf --replace-needed libbz2.so.1.0 libbz2.so "$TOOL_PATH"
+            fi
+            if readelf -d "$TOOL_PATH" | grep -q '(NEEDED)'; then
+              patchelf --set-rpath '$ORIGIN' "$TOOL_PATH"
+            fi
+          done
+
+          for required_lib in libz.so libc++_shared.so libandroid-support.so libbz2.so; do
+            if [ ! -s "$JNIDIR/$required_lib" ]; then
+              echo "[ERRO] Required runtime library missing from APK inputs: $required_lib" >&2
+              exit 1
+            fi
+          done
+
           chmod +x "$JNIDIR"/*.so 2>/dev/null || true
+          for tool in libsimg2img.so liblpunpack.so libzip.so; do
+            echo "--- Dependencies: $tool ---"
+            readelf -d "$JNIDIR/$tool" | grep -E 'NEEDED|RUNPATH|RPATH' || true
+          done
           ls -lh "$JNIDIR"
           ls -lh app/src/main/assets/bin
 
