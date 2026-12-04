@@ -12,3 +12,7 @@ Você **não precisa baixar ou adicionar nenhum binário manualmente**. Cada pus
 ## Pacotes Stomo Base e Stomo Devices
 
 Depois de selecionar os dois ZIPs, o app os extrai e abre uma janela para escolher a pasta `android_XX` do Stomo Base e a pasta do dispositivo no Stomo Devices. O conteúdo comum do Stomo Base (por exemplo, `product/`, `system/` e `system_ext/`) é aplicado a todos os aparelhos. Somente as variantes escolhidas são mescladas na raiz da ROM; os arquivos do dispositivo são aplicados por último para prevalecer em caso de conflito.
+
+## Formato da saída
+
+O ZIP gerado atualmente contém as partições extraídas e o diretório `vbmeta_patched`; ele ainda não reconstrói imagens sparse prontas para flash.

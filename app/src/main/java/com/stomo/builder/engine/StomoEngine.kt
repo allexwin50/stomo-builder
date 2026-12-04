@@ -105,7 +105,15 @@ class StomoEngine(private val context: Context) {
 
         // 1. Extrair Stock ROM
         onLog(">>> [1/7] Extraindo Stock ROM selecionada...")
-        unzipFromUri(stockUri, stockRawDir)
+        onLog("Extraindo apenas super.img/sparsechunks e imagens vbmeta necessárias...")
+        unzipFromUri(stockUri, stockRawDir) { entry ->
+            val fileName = entry.name.substringAfterLast('/')
+            !entry.isDirectory && (
+                fileName == "super.img" ||
+                    fileName.startsWith("super.img_sparsechunk") ||
+                    (fileName.startsWith("vbmeta") && fileName.endsWith(".img"))
+                )
+        }
 
         // 2. Mesclar super_sparsechunks
         onLog(">>> [2/7] Localizando e mesclando super_sparsechunks...")
@@ -260,13 +268,22 @@ class StomoEngine(private val context: Context) {
         runProcess(listOf("su", "-c", cmd), emptyMap(), onLog)
     }
 
-    private fun unzipFromUri(uri: Uri, destDir: File) {
+    private fun unzipFromUri(
+        uri: Uri,
+        destDir: File,
+        shouldExtract: (ZipEntry) -> Boolean = { true }
+    ) {
         val input = context.contentResolver.openInputStream(uri)
             ?: throw IllegalStateException("Não foi possível abrir o arquivo ZIP selecionado.")
         input.use {
             ZipInputStream(it.buffered()).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
+                    if (!shouldExtract(entry)) {
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                        continue
+                    }
                     val outFile = File(destDir, entry.name)
                     val destinationPath = destDir.canonicalPath + File.separator
                     if (!outFile.canonicalPath.startsWith(destinationPath)) {
@@ -276,7 +293,9 @@ class StomoEngine(private val context: Context) {
                         outFile.mkdirs()
                     } else {
                         outFile.parentFile?.mkdirs()
-                        FileOutputStream(outFile).use { fos -> zis.copyTo(fos) }
+                        FileOutputStream(outFile).use { fos ->
+                            zis.copyTo(fos, bufferSize = 256 * 1024)
+                        }
                     }
                     zis.closeEntry()
                     entry = zis.nextEntry
