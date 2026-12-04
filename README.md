@@ -4,10 +4,12 @@ App nativo em Kotlin + Jetpack Compose (Material You / Monet) para transformar M
 
 ## Compilação 100% Automática via GitHub Actions
 
-Você **não precisa baixar ou adicionar nenhum binário manualmente**. Cada push e pull request compila automaticamente o APK no GitHub Actions:
+Você **não precisa baixar ou adicionar nenhum binário manualmente**. Cada push e pull request executa os testes unitários e compila as variantes Debug e Release no GitHub Actions:
 1. O workflow `.github/workflows/build-apk.yml` testa e compila o Apktool atual do upstream, converte-o para DEX com `--min-api 35` e o inclui no APK para Android 15 ou superior.
 2. Baixa e empacota as ferramentas ARM64 de extração, compilação EROFS/EXT4 e conversão Android sparse.
-3. Usa cache do Gradle e dos binários nativos e gera o APK pronto (`StomoBuilder-debug`) na aba **Actions** do GitHub.
+3. Usa cache do Gradle e dos binários nativos e publica os artefatos `StomoBuilder-debug` e `StomoBuilder-release-unsigned` na aba **Actions** do GitHub.
+
+O APK Debug pode ser instalado para testes. A variante Release é gerada sem assinatura porque o repositório não tem uma chave de assinatura de distribuição configurada; ela precisa ser assinada com a chave permanente do responsável antes de instalar ou publicar como release oficial. Nunca armazene a chave ou suas senhas no repositório.
 
 O APK usa o Apktool DEX produzido pelo workflow em `assets/bin/apktool.jar`; não mantém uma cópia antiga junto dos scripts. `framework.jar` e `services.jar` são entradas de teste e não são empacotados no aplicativo.
 A recompilação dos JARs usa `dalvikvm` do Android, heap `-Xmx512m` para `services.jar` e `-Xmx768m` para `framework.jar`, sem limitar os jobs do Apktool.
