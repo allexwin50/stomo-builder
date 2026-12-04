@@ -25,7 +25,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -34,6 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -49,6 +54,20 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val consoleListState = rememberLazyListState()
+    val consoleScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset = Offset(x = 0f, y = available.y)
+
+            override suspend fun onPostFling(
+                consumed: Velocity,
+                available: Velocity
+            ): Velocity = Velocity(x = 0f, y = available.y)
+        }
+    }
     val clipboardManager = LocalClipboardManager.current
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -370,45 +389,48 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(230.dp)
+                            .nestedScroll(consoleScrollConnection)
                             .clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                             .padding(12.dp)
                     ) {
-                        if (vm.logs.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.console_idle),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            LazyColumn(
-                                state = consoleListState,
-                                modifier = Modifier.pointerInput(consoleListState) {
-                                    awaitEachGesture {
-                                        awaitFirstDown(
-                                            requireUnconsumed = false,
-                                            pass = PointerEventPass.Initial
-                                        )
-                                        val firstVisibleIndex = consoleListState.firstVisibleItemIndex
-                                        val firstVisibleOffset = consoleListState.firstVisibleItemScrollOffset
-                                        consolePointerPressed = true
-                                        try {
-                                            do {
-                                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                            } while (event.changes.any { it.pressed })
-                                        } finally {
-                                            val listMoved =
-                                                firstVisibleIndex != consoleListState.firstVisibleItemIndex ||
-                                                    firstVisibleOffset != consoleListState.firstVisibleItemScrollOffset
-                                            if (listMoved) {
-                                                consoleFollowTail = !consoleListState.canScrollForward
-                                            }
-                                            consolePointerPressed = false
+                        LazyColumn(
+                            state = consoleListState,
+                            modifier = Modifier.pointerInput(consoleListState) {
+                                awaitEachGesture {
+                                    awaitFirstDown(
+                                        requireUnconsumed = false,
+                                        pass = PointerEventPass.Initial
+                                    )
+                                    val firstVisibleIndex = consoleListState.firstVisibleItemIndex
+                                    val firstVisibleOffset = consoleListState.firstVisibleItemScrollOffset
+                                    consolePointerPressed = true
+                                    try {
+                                        do {
+                                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        } while (event.changes.any { it.pressed })
+                                    } finally {
+                                        val listMoved =
+                                            firstVisibleIndex != consoleListState.firstVisibleItemIndex ||
+                                                firstVisibleOffset != consoleListState.firstVisibleItemScrollOffset
+                                        if (listMoved) {
+                                            consoleFollowTail = !consoleListState.canScrollForward
                                         }
+                                        consolePointerPressed = false
                                     }
                                 }
-                            ) {
+                            }
+                        ) {
+                            if (vm.logs.isEmpty()) {
+                                item {
+                                    Text(
+                                        text = stringResource(R.string.console_idle),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            } else {
                                 itemsIndexed(vm.logs) { _, logLine ->
                                     Text(
                                         text = logLine,
