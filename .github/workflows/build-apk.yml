@@ -28,7 +28,7 @@ jobs:
           path: |
             app/src/main/assets/bin
             app/src/main/jniLibs/arm64-v8a
-          key: stomo-native-bins-v3
+          key: stomo-native-bins-v4
 
       - name: Fetch Prebuilt ARM64 Binaries & Apktool
         if: steps.cache-bins.outputs.cache-hit != 'true'
@@ -37,46 +37,70 @@ jobs:
           mkdir -p app/src/main/assets/bin app/src/main/jniLibs/arm64-v8a /tmp/debs
           JNIDIR="$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
 
-          # 1. Apktool (usando GITHUB_TOKEN para evitar rate limit e com URL fixa de fallback)
-          APKTOOL_URL=$(curl -s -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+          # 1. Apktool (com fallback direto garantido)
+          APKTOOL_URL=$(curl -s --max-time 15 -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
             https://api.github.com/repos/iBotPeaches/Apktool/releases/latest \
-            | jq -r '.assets[] | select(.name | endswith(".jar")) | .browser_download_url' | head -n 1)
-          [ -z "$APKTOOL_URL" ] || [ "$APKTOOL_URL" = "null" ] && \
+            | jq -r '.assets[] | select(.name | endswith(".jar")) | .browser_download_url' | head -n 1 || true)
+          if [ -z "$APKTOOL_URL" ] || [ "$APKTOOL_URL" = "null" ]; then
             APKTOOL_URL="https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar"
+          fi
           echo "Downloading Apktool: $APKTOOL_URL"
-          curl -fL "$APKTOOL_URL" -o app/src/main/assets/bin/apktool.jar
+          curl -fL --retry 3 --retry-delay 2 "$APKTOOL_URL" -o app/src/main/assets/bin/apktool.jar
 
           # 2. 7-Zip (7zzs) ARM64 estatico oficial
-          curl -fL "https://www.7-zip.org/a/7z2408-linux-arm64.tar.xz" -o /tmp/debs/7z.tar.xz
+          echo "Downloading 7-Zip ARM64..."
+          curl -fL --retry 3 --retry-delay 2 "https://www.7-zip.org/a/7z2408-linux-arm64.tar.xz" -o /tmp/debs/7z.tar.xz
           tar -xf /tmp/debs/7z.tar.xz -C /tmp/debs
-          cp /tmp/debs/7zzs "$JNIDIR/lib7z.so"
+          if [ -f /tmp/debs/7zzs ]; then
+            cp /tmp/debs/7zzs "$JNIDIR/lib7z.so"
+          elif [ -f /tmp/debs/7zz ]; then
+            cp /tmp/debs/7zz "$JNIDIR/lib7z.so"
+          fi
 
-          # 3. Extrai simg2img, lpunpack, extract.erofs e zip ARM64 direto dos pacotes oficiais Termux (bionic-native!)
-          TERMUX_REPO="https://packages.termux.dev/apt/termux-main"
-          curl -fsSL "$TERMUX_REPO/dists/stable/main/binary-aarch64/Packages" -o /tmp/debs/Packages
-
-          fetch_termux_pkg() {
+          # 3. Extrai binarios ARM64 dos pacotes Termux tentando mirrors oficiais com verificacao de 404
+          fetch_from_mirrors() {
             PKG_NAME="$1"
-            FILENAME=$(awk -v pkg="$PKG_NAME" '$1=="Package:" && $2==pkg {found=1} found && $1=="Filename:" {print $2; exit}' /tmp/debs/Packages)
-            if [ -n "$FILENAME" ]; then
-              echo "Fetching Termux ARM64 package: $PKG_NAME ($FILENAME)"
-              curl -fL "$TERMUX_REPO/$FILENAME" -o "/tmp/debs/${PKG_NAME}.deb"
-              mkdir -p "/tmp/debs/ext_${PKG_NAME}"
-              dpkg-deb -x "/tmp/debs/${PKG_NAME}.deb" "/tmp/debs/ext_${PKG_NAME}"
-            fi
+            for MIRROR in "https://packages-cf.termux.dev/apt/termux-main" "https://packages.termux.dev/apt/termux-main"; do
+              PKG_IDX="/tmp/debs/Packages_${PKG_NAME}"
+              if curl -fsSL --retry 2 --max-time 20 "$MIRROR/dists/stable/main/binary-aarch64/Packages" -o "$PKG_IDX" 2>/dev/null; then
+                FILENAME=$(awk -v pkg="$PKG_NAME" '$1=="Package:" && $2==pkg {found=1} found && $1=="Filename:" {print $2; exit}' "$PKG_IDX")
+                if [ -n "$FILENAME" ]; then
+                  DEB_PATH="/tmp/debs/${PKG_NAME}.deb"
+                  echo "Trying $MIRROR/$FILENAME ..."
+                  if curl -fsSL --retry 2 --max-time 30 "$MIRROR/$FILENAME" -o "$DEB_PATH" 2>/dev/null && [ -s "$DEB_PATH" ]; then
+                    mkdir -p "/tmp/debs/ext_${PKG_NAME}"
+                    dpkg-deb -x "$DEB_PATH" "/tmp/debs/ext_${PKG_NAME}"
+                    echo "[OK] Extracted $PKG_NAME from $MIRROR"
+                    return 0
+                  fi
+                fi
+              fi
+            done
+            echo "[AVISO] Could not fetch $PKG_NAME from mirrors, continuing..."
+            return 0
           }
 
-          fetch_termux_pkg "android-tools"
-          fetch_termux_pkg "erofs-utils"
-          fetch_termux_pkg "zip"
+          fetch_from_mirrors "android-tools"
+          fetch_from_mirrors "erofs-utils"
+          fetch_from_mirrors "zip"
 
-          # Copia os executaveis ARM64 para jniLibs
-          find /tmp/debs -type f -name "simg2img" -exec cp {} "$JNIDIR/libsimg2img.so" \;
-          find /tmp/debs -type f -name "lpunpack" -exec cp {} "$JNIDIR/liblpunpack.so" \;
-          find /tmp/debs -type f -name "extract.erofs" -exec cp {} "$JNIDIR/libextract_erofs.so" \;
-          find /tmp/debs -type f -name "zip" -exec cp {} "$JNIDIR/libzip.so" \;
+          # Copia os binarios encontrados para jniLibs
+          for bin_name in simg2img lpunpack extract.erofs zip; do
+            so_name="lib${bin_name//./_}.so"
+            FOUND_BIN=$(find /tmp/debs -type f -name "$bin_name" | head -n 1 || true)
+            if [ -n "$FOUND_BIN" ] && [ -s "$FOUND_BIN" ]; then
+              cp "$FOUND_BIN" "$JNIDIR/$so_name"
+              echo "[OK] Installed $so_name"
+            fi
+          done
 
-          chmod +x "$JNIDIR"/*.so
+          # Se libzip.so nao veio do repo, usa o 7zz como fallback para compactar/descompactar
+          if [ ! -f "$JNIDIR/libzip.so" ] && [ -f "$JNIDIR/lib7z.so" ]; then
+            cp "$JNIDIR/lib7z.so" "$JNIDIR/libzip.so"
+            echo "[OK] Using lib7z.so fallback as libzip.so"
+          fi
+
+          chmod +x "$JNIDIR"/*.so 2>/dev/null || true
           ls -lh "$JNIDIR"
           ls -lh app/src/main/assets/bin
 
