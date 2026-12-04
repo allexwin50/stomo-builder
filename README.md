@@ -15,6 +15,8 @@ Depois de selecionar os dois ZIPs, o app os extrai e abre uma janela para escolh
 
 ## Formato da saída
 
+As imagens recompiladas podem ser maiores que as partições originais.
+
 Na opção **Stock ROM**, selecione um ZIP ou uma pasta da Stock já extraída. Ao usar uma pasta, o app copia sua estrutura e encaminha `super.img`/sparsechunks para a etapa de mesclagem.
 
 O app processa a ROM nesta ordem: extrai a Stock e mescla `super`, desempacota somente `system_a`, `system_ext_a`, `product_a` e `vendor_a`, extrai os arquivos preservando metadados, executa os scripts exceto `03-fix_wallpapers.sh`, aplica os conteúdos Stomo selecionados, executa o script de wallpapers e recompila as quatro imagens em formato Android sparse. Por último, aplica o patch opcional nos vbmetas e recria o ZIP.

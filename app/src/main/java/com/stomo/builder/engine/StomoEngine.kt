@@ -608,29 +608,35 @@ class StomoEngine(private val context: Context) {
                         emptyMap(),
                         onLog
                     )
-                    if (rawImage.length() > originalImage.length()) {
-                        throw IllegalStateException(
-                            "$partition recompilada ficou maior que o espaço disponível na imagem Stock."
+                    if (rawImage.length() < originalImage.length()) {
+                        runRootProcess(
+                            listOf("truncate", "-s", originalImage.length().toString(), rawImage.absolutePath),
+                            emptyMap(),
+                            onLog
                         )
                     }
-                    runRootProcess(
-                        listOf("truncate", "-s", originalImage.length().toString(), rawImage.absolutePath),
-                        emptyMap(),
-                        onLog
-                    )
                 }
                 FsType.EXT4 -> {
                     val blockSize = 4096L
-                    val blockCount = originalImage.length() / blockSize
-                    if (blockCount == 0L || originalImage.length() % blockSize != 0L) {
+                    val originalBlockCount = originalImage.length() / blockSize
+                    if (originalBlockCount == 0L || originalImage.length() % blockSize != 0L) {
                         throw IllegalStateException("Tamanho inválido para recriar a partição EXT4 $partition.")
                     }
+                    var entryCount = 0L
+                    val minimumSizeBytes = partitionDir.walkTopDown().fold(16L * 1024 * 1024) { total, entry ->
+                        entryCount++
+                        total + (if (entry.isFile) entry.length() else 0L) + blockSize
+                    }
+                    val requiredBlockCount = (minimumSizeBytes + blockSize - 1) / blockSize
+                    val blockCount = maxOf(originalBlockCount, requiredBlockCount)
+                    val inodeCount = maxOf(16L, entryCount + maxOf(1024L, entryCount / 10))
                     runRootProcess(
                         listOf(
                             mke2fsBin,
                             "-F",
                             "-t", "ext4",
                             "-b", blockSize.toString(),
+                            "-N", inodeCount.toString(),
                             "-m", "0",
                             "-d", partitionDir.absolutePath,
                             "-E", "root_owner=0:0",
@@ -647,7 +653,7 @@ class StomoEngine(private val context: Context) {
                 FsType.UNKNOWN -> throw IllegalStateException("Filesystem desconhecido ao compilar $partition.")
             }
 
-            if (!rawImage.isFile || rawImage.length() != originalImage.length()) {
+            if (!rawImage.isFile || rawImage.length() == 0L || rawImage.length() % 4096L != 0L) {
                 throw IllegalStateException("A imagem raw recompilada de $partition tem tamanho inválido.")
             }
             if (FilesystemDetector.detect(rawImage) != fsType) {

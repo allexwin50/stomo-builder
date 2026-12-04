@@ -785,14 +785,16 @@ process_jar() {
     echo "[ENCONTRADO] $label em $jar_path"
     if ! unzip -l "$jar_path" 2>/dev/null | grep -q "classes[0-9]*\.dex"; then
         echo "[PULADO] Sem classes.dex."
-        return 1
+        return 0
     fi
 
     rm -rf "$WORK"
     mkdir -p "$WORK"
     dalvikvm $_heap -cp "$APKTOOL" brut.apktool.Main d -f "$jar_path" -o "$WORK/jar" >"$WORK/decompile.log" 2>&1 </dev/null
-    if [ ! -d "$WORK/jar" ] || [ "$?" != "0" ]; then
+    _decompile_status=$?
+    if [ "$_decompile_status" -ne 0 ] || [ ! -d "$WORK/jar" ]; then
         echo "[ERRO] Falha ao descompilar $label."
+        [ ! -s "$WORK/decompile.log" ] || tail -n 40 "$WORK/decompile.log"
         rm -rf "$WORK"
         return 1
     fi
@@ -848,14 +850,29 @@ process_jar() {
     dalvikvm $_heap -cp "$APKTOOL" brut.apktool.Main b -f "$WORK/jar" -o "$WORK/rebuilt.jar" >"$WORK/build.log" 2>&1 </dev/null
     if [ "$?" != "0" ]; then
         echo "[ERRO] Falha ao recompilar $label."
+        [ ! -s "$WORK/build.log" ] || tail -n 40 "$WORK/build.log"
         rm -rf "$WORK"
         return 1
     fi
 
     NEWJAR="$WORK/novo.jar"
-    cp -f "$jar_path" "$NEWJAR"
-    ( cd "$WORK/jar/build/apk" && "$ZIP_CMD" -0 -q "$NEWJAR" *.dex ) >/dev/null 2>&1 </dev/null
-    cat "$NEWJAR" > "$jar_path"
+    if ! cp -f "$jar_path" "$NEWJAR"; then
+        echo "[ERRO] Falha ao copiar $label antes de inserir os DEX."
+        rm -rf "$WORK"
+        return 1
+    fi
+    if ! ( cd "$WORK/jar/build/apk" && "$ZIP_CMD" -0 -q "$NEWJAR" *.dex ) >/dev/null 2>&1 </dev/null; then
+        echo "[ERRO] Falha ao inserir os DEX recompilados em $label."
+        rm -rf "$WORK"
+        return 1
+    fi
+    _staged_jar="$jar_path.stomo.tmp"
+    if ! cp -f "$NEWJAR" "$_staged_jar" || ! mv -f "$_staged_jar" "$jar_path"; then
+        echo "[ERRO] Falha ao substituir $label pelo JAR recompilado."
+        rm -f "$_staged_jar"
+        rm -rf "$WORK"
+        return 1
+    fi
     echo "[SUCESSO] $J_PATCHED patches aplicados em $label."
     rm -rf "$WORK"
     return 0
@@ -864,11 +881,16 @@ process_jar() {
 JAR_LIST="$BASE_DIR/.lista_jars.tmp"
 find "$BASE_DIR" -path "$WORK" -prune -o -type f \( -name "services.jar" -o -name "framework.jar" \) -print > "$JAR_LIST" 2>/dev/null
 
+PATCH_FAILURE=0
 while read -r found_jar <&3; do
     [ -n "$found_jar" ] || continue
     case "$(basename "$found_jar")" in
-        services.jar)  process_jar "$found_jar" "services.jar" "services" ;;
-        framework.jar) process_jar "$found_jar" "framework.jar" "framework" ;;
+        services.jar)  process_jar "$found_jar" "services.jar" "services" || PATCH_FAILURE=1 ;;
+        framework.jar) process_jar "$found_jar" "framework.jar" "framework" || PATCH_FAILURE=1 ;;
     esac
 done 3< "$JAR_LIST"
 rm -f "$JAR_LIST"
+if [ "$PATCH_FAILURE" -ne 0 ]; then
+    echo "[ERRO] Falha ao processar um ou mais JARs do framework."
+    exit 1
+fi
