@@ -3,6 +3,7 @@ package com.stomo.builder.engine
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
+import android.provider.DocumentsContract
 import com.stomo.builder.model.BuildOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -136,7 +137,7 @@ class StomoEngine(private val context: Context) {
             imageWorkDir.mkdirs()
 
             onLog(">>> [1/11] Extraindo a Stock: arquivos originais e sparsechunks de super...")
-            unzipStockToBuildDirs(stockUri, romOutputDir, stockRawDir)
+            unzipStockToBuildDirs(stockUri, romOutputDir, stockRawDir, onLog)
 
             onLog(">>> [2/11] Mesclando os sparsechunks de super...")
             val sparseChunks = stockRawDir.walkTopDown()
@@ -398,7 +399,16 @@ class StomoEngine(private val context: Context) {
         runRootProcess(listOf("/system/bin/sh", "-c", script), emptyMap(), onLog)
     }
 
-    private fun unzipStockToBuildDirs(stockUri: Uri, outputDir: File, superDir: File) {
+    private fun unzipStockToBuildDirs(
+        stockUri: Uri,
+        outputDir: File,
+        superDir: File,
+        onLog: (String) -> Unit
+    ) {
+        if (DocumentsContract.isTreeUri(stockUri)) {
+            copyStockFolderToBuildDirs(stockUri, outputDir, superDir, onLog)
+            return
+        }
         val input = context.contentResolver.openInputStream(stockUri)
             ?: throw IllegalStateException("Não foi possível abrir o arquivo ZIP da Stock ROM.")
         input.use {
@@ -423,6 +433,82 @@ class StomoEngine(private val context: Context) {
                     }
                     zis.closeEntry()
                     entry = zis.nextEntry
+                }
+            }
+        }
+    }
+
+    private fun copyStockFolderToBuildDirs(
+        treeUri: Uri,
+        outputDir: File,
+        superDir: File,
+        onLog: (String) -> Unit
+    ) {
+        onLog("[INFO] Copiando os arquivos da pasta Stock selecionada...")
+        val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
+        copyStockFolderContents(treeUri, rootDocumentId, "", outputDir, superDir)
+    }
+
+    private fun copyStockFolderContents(
+        treeUri: Uri,
+        parentDocumentId: String,
+        relativeParent: String,
+        outputDir: File,
+        superDir: File
+    ) {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocumentId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        val cursor = context.contentResolver.query(childrenUri, projection, null, null, null)
+            ?: throw IllegalStateException("Não foi possível listar a pasta Stock selecionada.")
+        cursor.use {
+            while (it.moveToNext()) {
+                checkBuildCancellation()
+                val documentId = it.getString(0)
+                    ?: throw IllegalStateException("A pasta Stock contém um item sem identificador.")
+                val name = it.getString(1)
+                    ?: throw IllegalStateException("A pasta Stock contém um item sem nome.")
+                val mimeType = it.getString(2)
+                    ?: throw IllegalStateException("Não foi possível identificar o tipo de $name.")
+                val relativePath = if (relativeParent.isEmpty()) name else "$relativeParent/$name"
+                val isDirectory = mimeType == DocumentsContract.Document.MIME_TYPE_DIR
+                val isSuperInput = name.startsWith("super")
+                val destinationRoot = if (isSuperInput) superDir else outputDir
+                val destination = File(destinationRoot, relativePath)
+                val destinationPath = destinationRoot.canonicalPath + File.separator
+                if (!destination.canonicalPath.startsWith(destinationPath)) {
+                    throw SecurityException("Caminho inválido na pasta Stock: $relativePath")
+                }
+
+                if (isDirectory) {
+                    if (!isSuperInput && !destination.isDirectory && !destination.mkdirs()) {
+                        throw IllegalStateException("Não foi possível criar ${destination.absolutePath}.")
+                    }
+                    copyStockFolderContents(
+                        treeUri,
+                        documentId,
+                        relativePath,
+                        outputDir,
+                        superDir
+                    )
+                } else {
+                    destination.parentFile?.let { parent ->
+                        if (!parent.isDirectory && !parent.mkdirs()) {
+                            throw IllegalStateException("Não foi possível criar ${parent.absolutePath}.")
+                        }
+                    }
+                    val documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
+                    val input = context.contentResolver.openInputStream(documentUri)
+                        ?: throw IllegalStateException("Não foi possível abrir $relativePath.")
+                    input.use { source ->
+                        FileOutputStream(destination).use { target ->
+                            copyWithCancellation(source, target)
+                        }
+                    }
+                    setWorkspacePermissions(destination, isDirectory = false)
                 }
             }
         }

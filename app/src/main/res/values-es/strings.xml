@@ -4,6 +4,10 @@
     <string name="app_subtitle">Kitchen &amp; Patcher Nativo</string>
     <string name="section_inputs">Paquetes de ROM</string>
     <string name="btn_stock_rom">Stock ROM</string>
+    <string name="stock_select_source_title">Seleccionar origen de Stock ROM</string>
+    <string name="stock_select_zip">Elegir ZIP</string>
+    <string name="stock_select_folder">Elegir carpeta extraída</string>
+    <string name="stock_folder_selected">Carpeta: %1$s</string>
     <string name="btn_stomo_devices">Stomo Devices</string>
     <string name="btn_stomo_base">Stomo Base</string>
     <string name="addon_loading_title">Extrayendo paquetes Stomo</string>

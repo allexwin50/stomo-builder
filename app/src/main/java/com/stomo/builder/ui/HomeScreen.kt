@@ -49,6 +49,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val copiedMessage = stringResource(R.string.console_copied)
+    var showStockSourceDialog by remember { mutableStateOf(false) }
     var hasAllFilesPermission by remember {
         mutableStateOf(
             Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
@@ -66,7 +67,10 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val stockPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val stockZipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        vm.onSelectStock(uri)
+    }
+    val stockFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         vm.onSelectStock(uri)
     }
     val devicesPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -80,6 +84,29 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         if (vm.logs.isNotEmpty()) {
             consoleListState.animateScrollToItem(vm.logs.lastIndex)
         }
+    }
+
+    if (showStockSourceDialog) {
+        AlertDialog(
+            onDismissRequest = { showStockSourceDialog = false },
+            title = { Text(stringResource(R.string.stock_select_source_title)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showStockSourceDialog = false
+                    stockZipPicker.launch(arrayOf("application/zip", "application/octet-stream"))
+                }) {
+                    Text(stringResource(R.string.stock_select_zip))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showStockSourceDialog = false
+                    stockFolderPicker.launch(null)
+                }) {
+                    Text(stringResource(R.string.stock_select_folder))
+                }
+            }
+        )
     }
 
     if (vm.isPreparingAddons) {
@@ -361,10 +388,16 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
             item {
                 ZipSelectorCard(
                     title = stringResource(R.string.btn_stock_rom),
-                    subtitle = vm.stockName ?: stringResource(R.string.not_selected),
+                    subtitle = vm.stockName?.let { name ->
+                        if (vm.stockIsFolder) {
+                            stringResource(R.string.stock_folder_selected, name)
+                        } else {
+                            name
+                        }
+                    } ?: stringResource(R.string.not_selected),
                     icon = Icons.Rounded.SystemUpdate,
                     isSelected = vm.stockUri != null,
-                    onClick = { stockPicker.launch(arrayOf("application/zip", "application/octet-stream")) }
+                    onClick = { showStockSourceDialog = true }
                 )
             }
 

@@ -4,6 +4,10 @@
     <string name="app_subtitle">ROM Kitchen &amp; Patcher</string>
     <string name="section_inputs">ROM Packages</string>
     <string name="btn_stock_rom">Stock ROM</string>
+    <string name="stock_select_source_title">Select Stock ROM source</string>
+    <string name="stock_select_zip">Choose ZIP</string>
+    <string name="stock_select_folder">Choose extracted folder</string>
+    <string name="stock_folder_selected">Folder: %1$s</string>
     <string name="btn_stomo_devices">Stomo Devices</string>
     <string name="btn_stomo_base">Stomo Base</string>
     <string name="addon_loading_title">Extracting Stomo packages</string>

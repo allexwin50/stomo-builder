@@ -3,6 +3,7 @@ package com.stomo.builder.ui
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -25,6 +26,8 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
 
     var stockUri by mutableStateOf<Uri?>(null)
     var stockName by mutableStateOf<String?>(null)
+    var stockIsFolder by mutableStateOf(false)
+        private set
 
     var stomoDevicesUri by mutableStateOf<Uri?>(null)
     var stomoDevicesName by mutableStateOf<String?>(null)
@@ -76,6 +79,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         if (uri == null) return
         persistReadPermission(uri)
         stockUri = uri
+        stockIsFolder = DocumentsContract.isTreeUri(uri)
         stockName = resolveDisplayName(uri)
     }
 
@@ -240,7 +244,12 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun resolveDisplayName(uri: Uri): String {
-        val cursor = getApplication<Application>().contentResolver.query(uri, null, null, null, null)
+        val queryUri = if (DocumentsContract.isTreeUri(uri)) {
+            DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
+        } else {
+            uri
+        }
+        val cursor = getApplication<Application>().contentResolver.query(queryUri, null, null, null, null)
         cursor?.use {
             if (it.moveToFirst()) {
                 val idx = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
