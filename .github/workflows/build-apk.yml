@@ -26,14 +26,14 @@ jobs:
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null || true
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;26.3.11579264" "platforms;android-34" "build-tools;34.0.0"
           sudo apt-get update
-          sudo apt-get install -y autoconf automake libtool pkg-config cmake ninja-build clang git curl unzip p7zip-full
+          sudo apt-get install -y autoconf automake libtool pkg-config cmake ninja-build clang git curl unzip xz-utils
 
       - name: Fetch apktool.jar (Latest Official)
         run: |
           mkdir -p app/src/main/assets/bin
           APKTOOL_URL=$(curl -s https://api.github.com/repos/iBotPeaches/Apktool/releases/latest | grep "browser_download_url.*\\.jar" | cut -d '"' -f 4 | head -n 1)
           echo "Downloading Apktool from: $APKTOOL_URL"
-          curl -L "$APKTOOL_URL" -o app/src/main/assets/bin/apktool.jar
+          curl -fL "$APKTOOL_URL" -o app/src/main/assets/bin/apktool.jar
 
       - name: Fetch & Build ARM64 Native Binaries (simg2img, lpunpack, extract.erofs, zip, 7z)
         run: |
@@ -52,21 +52,35 @@ jobs:
           mkdir -p "$JNIDIR" /tmp/native_build
           cd /tmp/native_build
 
-          # 1a. Info-ZIP (zip 3.0)
-          curl -L https://downloads.sourceforge.net/infozip/zip30.tar.gz -o zip30.tar.gz
+          # 1a. Info-ZIP (zip 3.0) - flags modernas evitam conflito de memset/memcpy com Bionic string.h
+          curl -fL https://downloads.sourceforge.net/infozip/zip30.tar.gz -o zip30.tar.gz
           tar -xzf zip30.tar.gz && cd zip30
-          make -f unix/Makefile generic CC="$CC -O2 -static" CPP="$CC -E" LOCAL_ZIP="-DNO_DIR -DNO_PROTO" || true
+          make -f unix/Makefile generic \
+            CC="$CC" \
+            CPP="$CC -E" \
+            CFLAGS="-O2 -I. -DUNIX -DHAVE_DIRENT_H -DHAVE_TERMIOS_H -DHAVE_STRING_H -DNO_PROTO" \
+            LFLAGS2="-static -s" || true
           if [ -f zip ]; then
             $STRIP zip
             cp zip "$JNIDIR/libzip.so"
           fi
           cd /tmp/native_build
 
-          # 1b. erofs-utils (extract.erofs)
+          # 1b. erofs-utils (extract.erofs) - Bionic ja inclui pthread na libc
           git clone --depth=1 https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.git
           cd erofs-utils
           ./autogen.sh
-          ./configure --host=$TARGET --disable-lz4 --disable-lzma --disable-fuse --with-uuid=no CFLAGS="-O2 -static" LDFLAGS="-static"
+          ac_cv_lib_pthread_pthread_create=yes \
+          ./configure \
+            --build=x86_64-linux-gnu \
+            --host=$TARGET \
+            --disable-lz4 \
+            --disable-lzma \
+            --disable-fuse \
+            --disable-multithreading \
+            --with-uuid=no \
+            CFLAGS="-O2" \
+            LDFLAGS="-static"
           make -j$(nproc)
           if [ -f extract/extract.erofs ]; then
             $STRIP extract/extract.erofs
@@ -94,7 +108,7 @@ jobs:
           cd /tmp/native_build
 
           # 1e. 7-Zip (7zz) ARM64
-          curl -L https://www.7-zip.org/a/7z2408-linux-arm64.tar.xz -o 7z.tar.xz
+          curl -fL https://www.7-zip.org/a/7z2408-linux-arm64.tar.xz -o 7z.tar.xz
           tar -xf 7z.tar.xz
           if [ -f 7zzs ]; then
             cp 7zzs "$JNIDIR/lib7z.so"
@@ -108,7 +122,7 @@ jobs:
             if [ ! -f "$JNIDIR/$so_name" ]; then
               echo "[AVISO] Buscando fallback pre-compilado para $so_name..."
               ASSET_URL=$(curl -s https://api.github.com/repos/affggh/Android_binary_tools/releases/latest | grep "browser_download_url" | grep -i "$bin" | grep -iE "arm64|aarch64" | cut -d '"' -f 4 | head -n 1)
-              [ -n "$ASSET_URL" ] && curl -L "$ASSET_URL" -o "$JNIDIR/$so_name"
+              [ -n "$ASSET_URL" ] && curl -fL "$ASSET_URL" -o "$JNIDIR/$so_name"
             fi
           done
 
