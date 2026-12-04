@@ -50,6 +50,8 @@
     <string name="opt_vbmeta_desc">Desactiva dm-verity y verification (0x03)</string>
     <string name="btn_start_build">Iniciar Build Stomo</string>
     <string name="btn_building">Compilando Stomo ROM...</string>
+    <string name="btn_cancel_build">Cancelar compilación</string>
+    <string name="btn_cancelling_build">Cancelando compilación...</string>
     <string name="btn_export_output">Exportar Resultado</string>
     <string name="section_console">Terminal en Tiempo Real</string>
     <string name="console_idle">Listo. Selecciona Stock ROM y configura los parches.</string>

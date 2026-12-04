@@ -194,8 +194,8 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Button(
-                    onClick = { vm.startBuild() },
-                    enabled = vm.stockUri != null && !vm.isBuilding,
+                    onClick = { if (vm.isBuilding) vm.cancelBuild() else vm.startBuild() },
+                    enabled = vm.stockUri != null && !vm.isCancellingBuild && !vm.isPreparingAddons,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -209,7 +209,13 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             color = MaterialTheme.colorScheme.onPrimary
                         )
                         Spacer(Modifier.width(12.dp))
-                        Text(stringResource(R.string.btn_building), fontWeight = FontWeight.SemiBold)
+                        Text(
+                            stringResource(
+                                if (vm.isCancellingBuild) R.string.btn_cancelling_build
+                                else R.string.btn_cancel_build
+                            ),
+                            fontWeight = FontWeight.SemiBold
+                        )
                     } else {
                         Icon(Icons.Rounded.Build, contentDescription = null)
                         Spacer(Modifier.width(8.dp))

@@ -15,6 +15,7 @@ import com.stomo.builder.engine.StomoEngine
 import com.stomo.builder.model.BuildOptions
 import com.stomo.builder.service.BuildForegroundService
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -33,6 +34,8 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
 
     var options by mutableStateOf(BuildOptions())
     var isBuilding by mutableStateOf(false)
+    var isCancellingBuild by mutableStateOf(false)
+        private set
     val logs = mutableStateListOf<String>()
 
     var addonCatalog by mutableStateOf<AddonPackageCatalog?>(null)
@@ -53,6 +56,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     private var preparedAddonUris: Pair<Uri?, Uri?>? = null
     private var addonSelectionConfirmed = false
     private var pendingBuildAfterSelection = false
+    private var buildJob: Job? = null
 
     fun onSelectStock(uri: Uri?) {
         if (uri == null) return
@@ -96,6 +100,14 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         runBuild(currentStock)
+    }
+
+    fun cancelBuild() {
+        if (!isBuilding || isCancellingBuild) return
+        isCancellingBuild = true
+        logs.add("[INFO] Cancelamento da build solicitado...")
+        engine.cancelBuild()
+        buildJob?.cancel()
     }
 
     fun confirmAddonSelection() {
@@ -180,9 +192,9 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         logs.clear()
         logs.add("[INIT] Iniciando pipeline Stomo Builder...")
 
-        viewModelScope.launch {
+        buildJob = viewModelScope.launch {
             try {
-                engine.runFullBuild(
+                val output = engine.runFullBuild(
                     stockUri = currentStock,
                     stomoBaseUri = stomoBaseUri,
                     stomoDevicesUri = stomoDevicesUri,
@@ -195,10 +207,17 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 )
+                logs.add("[RESULTADO] Build concluída: ${output.name}")
+            } catch (e: CancellationException) {
+                logs.add("[RESULTADO] Build cancelada.")
+                throw e
             } catch (e: Exception) {
                 logs.add("[ERRO FATAL] ${e.message}")
+                logs.add("[RESULTADO] Build não concluída.")
             } finally {
                 isBuilding = false
+                isCancellingBuild = false
+                buildJob = null
                 ctx.stopService(serviceIntent)
             }
         }

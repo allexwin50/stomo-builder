@@ -4,13 +4,18 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import com.stomo.builder.model.BuildOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -32,6 +37,8 @@ class StomoEngine(private val context: Context) {
     val extractedDir = File(workRoot, "extracted")
     private val stockRawDir = File(workRoot, "stock_raw")
     private val superWorkDir = File(workRoot, "super_work")
+    private val cancellationRequested = AtomicBoolean(false)
+    private val runningProcess = AtomicReference<Process?>(null)
 
     private val zipBin = File(nativeLibDir, "libzip.so").absolutePath
     private val simg2imgBin = File(nativeLibDir, "libsimg2img.so").absolutePath
@@ -44,6 +51,7 @@ class StomoEngine(private val context: Context) {
         stomoBaseUri: Uri?,
         stomoDevicesUri: Uri?
     ): AddonPackageCatalog = withContext(Dispatchers.IO) {
+        cancellationRequested.set(false)
         addonRoot.deleteRecursively()
         if (stomoBaseUri != null) {
             baseAddonDir.mkdirs()
@@ -87,6 +95,11 @@ class StomoEngine(private val context: Context) {
         onLog("[OK] Ambiente interno pronto em ${workRoot.absolutePath}")
     }
 
+    fun cancelBuild() {
+        cancellationRequested.set(true)
+        runningProcess.get()?.destroyForcibly()
+    }
+
     suspend fun runFullBuild(
         stockUri: Uri,
         stomoBaseUri: Uri?,
@@ -96,6 +109,7 @@ class StomoEngine(private val context: Context) {
         options: BuildOptions,
         onLog: (String) -> Unit
     ): File = withContext(Dispatchers.IO) {
+        cancellationRequested.set(false)
         prepareEnvironment(onLog)
 
         workRoot.deleteRecursively()
@@ -103,17 +117,17 @@ class StomoEngine(private val context: Context) {
         superWorkDir.mkdirs()
         extractedDir.mkdirs()
 
-        // 1. Extrair Stock ROM
-        onLog(">>> [1/7] Extraindo Stock ROM selecionada...")
-        onLog("Extraindo apenas super.img/sparsechunks e imagens vbmeta necessárias...")
-        unzipFromUri(stockUri, stockRawDir) { entry ->
-            val fileName = entry.name.substringAfterLast('/')
-            !entry.isDirectory && (
-                fileName == "super.img" ||
-                    fileName.startsWith("super.img_sparsechunk") ||
-                    (fileName.startsWith("vbmeta") && fileName.endsWith(".img"))
-                )
-        }
+            // 1. Extrair Stock ROM
+            onLog(">>> [1/7] Extraindo Stock ROM selecionada...")
+            onLog("Extraindo apenas super.img/sparsechunks e imagens vbmeta necessárias...")
+            unzipFromUri(stockUri, stockRawDir) { entry ->
+                val fileName = entry.name.substringAfterLast('/')
+                !entry.isDirectory && (
+                    fileName == "super.img" ||
+                        fileName.startsWith("super.img_sparsechunk") ||
+                        (fileName.startsWith("vbmeta") && fileName.endsWith(".img"))
+                    )
+            }
 
         // 2. Mesclar super_sparsechunks
         onLog(">>> [2/7] Localizando e mesclando super_sparsechunks...")
@@ -145,8 +159,7 @@ class StomoEngine(private val context: Context) {
         for (part in targetPartitions) {
             val imgFile = File(superWorkDir, "$part.img")
             if (!imgFile.exists()) {
-                onLog("[AVISO] $part.img não encontrada na super.img, pulando.")
-                continue
+                throw IllegalStateException("$part.img não encontrada na super.img.")
             }
             val cleanName = part.removeSuffix("_a")
             val partOutDir = File(extractedDir, cleanName).apply { mkdirs() }
@@ -171,7 +184,7 @@ class StomoEngine(private val context: Context) {
                 FsType.F2FS -> {
                     extractWithRootMount(imgFile, partOutDir, onLog)
                 }
-                FsType.UNKNOWN -> onLog("[ERRO] Tipo de imagem desconhecido em $part.img")
+                FsType.UNKNOWN -> throw IllegalStateException("Tipo de imagem desconhecido em $part.img.")
             }
         }
 
@@ -235,7 +248,12 @@ class StomoEngine(private val context: Context) {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
         val finalZip = File(downloadsDir, "StomoROM_Build_$stamp.zip")
         onLog(">>> Empacotando resultado final em ${finalZip.absolutePath}...")
-        zipDirectory(extractedDir, finalZip)
+        try {
+            zipDirectory(extractedDir, finalZip)
+        } catch (e: CancellationException) {
+            finalZip.delete()
+            throw e
+        }
 
         onLog("=== BUILD STOMO CONCLUÍDA! Salvo em Downloads/${finalZip.name} ===")
         finalZip
@@ -247,6 +265,7 @@ class StomoEngine(private val context: Context) {
     }
 
     private fun runProcess(command: List<String>, env: Map<String, String>, onLog: (String) -> Unit) {
+        checkBuildCancellation()
         val pb = ProcessBuilder(command).redirectErrorStream(true)
         pb.environment().putAll(env)
         val existingLibraryPath = pb.environment()["LD_LIBRARY_PATH"]
@@ -254,10 +273,32 @@ class StomoEngine(private val context: Context) {
             .filter { it.isNotBlank() }
             .joinToString(File.pathSeparator)
         val process = pb.start()
-        process.inputStream.bufferedReader().forEachLine { line -> onLog(line) }
-        val exitCode = process.waitFor()
-        if (exitCode != 0) {
-            onLog("[AVISO] Processo retornou código $exitCode: ${File(command.first()).name}")
+        runningProcess.set(process)
+        try {
+            if (cancellationRequested.get()) process.destroyForcibly()
+            process.inputStream.bufferedReader().useLines { lines ->
+                lines.forEach { line ->
+                    checkBuildCancellation()
+                    onLog(line)
+                }
+            }
+            val exitCode = process.waitFor()
+            checkBuildCancellation()
+            if (exitCode != 0) {
+                val processName = File(command.first()).name
+                onLog("[ERRO] Processo retornou código $exitCode: $processName")
+                throw IllegalStateException("$processName falhou com código $exitCode.")
+            }
+        } catch (e: CancellationException) {
+            process.destroyForcibly()
+            throw e
+        } catch (e: Exception) {
+            if (cancellationRequested.get()) {
+                throw CancellationException("Build cancelada pelo usuário.").also { it.initCause(e) }
+            }
+            throw e
+        } finally {
+            runningProcess.compareAndSet(process, null)
         }
     }
 
@@ -279,6 +320,7 @@ class StomoEngine(private val context: Context) {
             ZipInputStream(it.buffered()).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
+                    checkBuildCancellation()
                     if (!shouldExtract(entry)) {
                         zis.closeEntry()
                         entry = zis.nextEntry
@@ -294,7 +336,7 @@ class StomoEngine(private val context: Context) {
                     } else {
                         outFile.parentFile?.mkdirs()
                         FileOutputStream(outFile).use { fos ->
-                            zis.copyTo(fos, bufferSize = 256 * 1024)
+                            copyWithCancellation(zis, fos)
                         }
                     }
                     zis.closeEntry()
@@ -314,18 +356,28 @@ class StomoEngine(private val context: Context) {
     }
 
     private fun mergeContents(sourceDir: File, destDir: File) {
+        checkBuildCancellation()
         if (sourceDir.isFile) {
-            sourceDir.copyTo(File(destDir, sourceDir.name), overwrite = true)
+            sourceDir.inputStream().use { input ->
+                File(destDir, sourceDir.name).outputStream().use { output ->
+                    copyWithCancellation(input, output)
+                }
+            }
             return
         }
         sourceDir.walkTopDown().forEach { source ->
+            checkBuildCancellation()
             if (source == sourceDir) return@forEach
             val target = File(destDir, source.relativeTo(sourceDir).path)
             if (source.isDirectory) {
                 target.mkdirs()
             } else {
                 target.parentFile?.mkdirs()
-                source.copyTo(target, overwrite = true)
+                source.inputStream().use { input ->
+                    target.outputStream().use { output ->
+                        copyWithCancellation(input, output)
+                    }
+                }
             }
         }
     }
@@ -333,11 +385,28 @@ class StomoEngine(private val context: Context) {
     private fun zipDirectory(sourceDir: File, zipFile: File) {
         ZipOutputStream(FileOutputStream(zipFile).buffered()).use { zos ->
             sourceDir.walkTopDown().filter { it.isFile }.forEach { file ->
+                checkBuildCancellation()
                 val relPath = file.relativeTo(sourceDir).path
                 zos.putNextEntry(ZipEntry(relPath))
-                file.inputStream().use { it.copyTo(zos) }
+                file.inputStream().use { copyWithCancellation(it, zos) }
                 zos.closeEntry()
             }
+        }
+    }
+
+    private fun copyWithCancellation(input: InputStream, output: OutputStream) {
+        val buffer = ByteArray(256 * 1024)
+        while (true) {
+            checkBuildCancellation()
+            val count = input.read(buffer)
+            if (count < 0) return
+            output.write(buffer, 0, count)
+        }
+    }
+
+    private fun checkBuildCancellation() {
+        if (cancellationRequested.get()) {
+            throw CancellationException("Build cancelada pelo usuário.")
         }
     }
 }

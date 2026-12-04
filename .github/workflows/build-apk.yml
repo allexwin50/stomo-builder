@@ -32,6 +32,20 @@ jobs:
             app/src/main/jniLibs/arm64-v8a
           key: stomo-native-bins-v5
 
+      - name: Use project-provided Android Apktool when available
+        run: |
+          mkdir -p app/src/main/assets/bin
+          for candidate in \
+            app/src/main/assets/scritps/apktool.jar \
+            app/src/main/assets/scripts/apktool.jar; do
+            if [ -s "$candidate" ]; then
+              cp "$candidate" app/src/main/assets/bin/apktool.jar
+              echo "[OK] Using project Apktool from $candidate"
+              exit 0
+            fi
+          done
+          echo "[INFO] No project Apktool found; the cached or official build will be used."
+
       - name: Fetch Prebuilt ARM64 Binaries & Apktool
         if: steps.cache-bins.outputs.cache-hit != 'true'
         run: |
@@ -40,14 +54,18 @@ jobs:
           JNIDIR="$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
 
           # 1. Apktool (com fallback direto garantido)
-          APKTOOL_URL=$(curl -s --max-time 15 -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
-            https://api.github.com/repos/iBotPeaches/Apktool/releases/latest \
-            | jq -r '.assets[] | select(.name | endswith(".jar")) | .browser_download_url' | head -n 1 || true)
-          if [ -z "$APKTOOL_URL" ] || [ "$APKTOOL_URL" = "null" ]; then
-            APKTOOL_URL="https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar"
+          if [ ! -s app/src/main/assets/bin/apktool.jar ]; then
+            APKTOOL_URL=$(curl -s --max-time 15 -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+              https://api.github.com/repos/iBotPeaches/Apktool/releases/latest \
+              | jq -r '.assets[] | select(.name | endswith(".jar")) | .browser_download_url' | head -n 1 || true)
+            if [ -z "$APKTOOL_URL" ] || [ "$APKTOOL_URL" = "null" ]; then
+              APKTOOL_URL="https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar"
+            fi
+            echo "Downloading Apktool: $APKTOOL_URL"
+            curl -fL --retry 3 --retry-delay 2 "$APKTOOL_URL" -o app/src/main/assets/bin/apktool.jar
+          else
+            echo "[OK] Keeping project-provided Apktool."
           fi
-          echo "Downloading Apktool: $APKTOOL_URL"
-          curl -fL --retry 3 --retry-delay 2 "$APKTOOL_URL" -o app/src/main/assets/bin/apktool.jar
 
           # 2. 7-Zip (7zzs) ARM64 estatico oficial
           echo "Downloading 7-Zip ARM64..."

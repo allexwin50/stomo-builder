@@ -50,6 +50,8 @@
     <string name="opt_vbmeta_desc">Disables dm-verity and verification flags (0x03)</string>
     <string name="btn_start_build">Start Stomo Build</string>
     <string name="btn_building">Building Stomo ROM...</string>
+    <string name="btn_cancel_build">Cancel build</string>
+    <string name="btn_cancelling_build">Cancelling build...</string>
     <string name="btn_export_output">Export Output Folder</string>
     <string name="section_console">Live Build Terminal</string>
     <string name="console_idle">Ready. Select Stock ROM and configure patches to begin.</string>
