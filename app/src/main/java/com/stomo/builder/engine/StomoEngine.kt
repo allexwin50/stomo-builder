@@ -721,7 +721,10 @@ class StomoEngine(private val context: Context) {
             }
             onLog("[OK] ${sparseImage.name} gerada (${sparseImage.length()} bytes sparse).")
             deleteWorkspacePath(rawImage, onLog)
-            deleteWorkspacePath(partitionDir, onLog)
+            // product/etc/build.prop is read after all images are rebuilt to name the final ZIP.
+            if (partition != "product_a") {
+                deleteWorkspacePath(partitionDir, onLog)
+            }
         }
     }
 
