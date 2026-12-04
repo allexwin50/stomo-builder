@@ -519,7 +519,7 @@ gerar_smali_games_spoof() {
     :try_start_0
     invoke-static {v0}, Lcom/android/internal/util/GamesPropsConfig;->apply(Ljava/lang/String;)Z
     :try_end_0
-    .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end} :catch_0
+    .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end_0} :catch_0
     :cond_end
     :goto_end
     return-void
@@ -692,7 +692,7 @@ EOF
     const/16 v5, 0x3d
     invoke-virtual {v3, v5}, Ljava/lang/String;->indexOf(I)I
     move-result v5
-    if-lez v5, :cond_read
+    if-lez v5, :goto_read
     const/4 v6, 0x0
     invoke-virtual {v3, v6, v5}, Ljava/lang/String;->substring(II)Ljava/lang/String;
     move-result-object v6
@@ -715,7 +715,7 @@ EOF
     :cond_done
     invoke-virtual {v1}, Ljava/io/BufferedReader;->close()V
     :try_end_0
-    .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end} :catch_0
+    .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end_0} :catch_0
     return-object v2
     :catch_0
     move-exception v3
@@ -732,7 +732,7 @@ EOF
     const/4 v1, 0x0
     invoke-virtual {v0, v1, p2}, Ljava/lang/reflect/Field;->set(Ljava/lang/Object;Ljava/lang/Object;)V
     :try_end_0
-    .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end} :catch_0
+    .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end_0} :catch_0
     :goto_0
     return-void
     :catch_0
@@ -753,7 +753,7 @@ EOF
     const/4 v2, 0x0
     invoke-virtual {v1, v2, v0}, Ljava/lang/reflect/Field;->set(Ljava/lang/Object;Ljava/lang/Object;)V
     :try_end_0
-    .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end} :catch_0
+    .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end_0} :catch_0
     :goto_0
     return-void
     :catch_0
