@@ -1,0 +1,129 @@
+name: Build Stomo Builder APK (Auto-Fetch & Compile Binaries)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK r26d & Build Tools
+        run: |
+          sdkmanager "ndk;26.3.11579264" "cmake;3.22.1"
+          sudo apt-get update
+          sudo apt-get install -y autoconf automake libtool pkg-config cmake ninja-build clang git curl unzip p7zip-full
+
+      - name: Fetch apktool.jar (Latest Official)
+        run: |
+          mkdir -p app/src/main/assets/bin
+          APKTOOL_URL=$(curl -s https://api.github.com/repos/iBotPeaches/Apktool/releases/latest | grep "browser_download_url.*\.jar" | cut -d '"' -f 4 | head -n 1)
+          echo "Downloading Apktool from: $APKTOOL_URL"
+          curl -L "$APKTOOL_URL" -o app/src/main/assets/bin/apktool.jar
+
+      - name: Fetch & Build ARM64 Native Binaries (simg2img, lpunpack, extract.erofs, zip, 7z)
+        run: |
+          export NDK="$ANDROID_SDK_ROOT/ndk/26.3.11579264"
+          export TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          export TARGET="aarch64-linux-android"
+          export API="28"
+          export AR="$TOOLCHAIN/bin/llvm-ar"
+          export CC="$TOOLCHAIN/bin/${TARGET}${API}-clang"
+          export CXX="$TOOLCHAIN/bin/${TARGET}${API}-clang++"
+          export LD="$TOOLCHAIN/bin/ld"
+          export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
+          export STRIP="$TOOLCHAIN/bin/llvm-strip"
+
+          JNIDIR="$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$JNIDIR" /tmp/native_build
+          cd /tmp/native_build
+
+          # 1. Baixar binarios pre-compilados estaticos ARM64 (Magisk/Android Kitchen/Termux builds) e compilar o restante via NDK
+          # 1a. Info-ZIP (zip 3.0) compilado nativamente para Android ARM64
+          curl -L https://downloads.sourceforge.net/infozip/zip30.tar.gz -o zip30.tar.gz
+          tar -xzf zip30.tar.gz && cd zip30
+          make -f unix/Makefile generic CC="$CC -O2 -static" CPP="$CC -E" LOCAL_ZIP="-DNO_DIR -DNO_PROTO" || true
+          if [ -f zip ]; then
+            $STRIP zip
+            cp zip "$JNIDIR/libzip.so"
+          fi
+          cd /tmp/native_build
+
+          # 1b. erofs-utils (extract.erofs) compilado estaticamente com NDK
+          git clone --depth=1 https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.git
+          cd erofs-utils
+          ./autogen.sh
+          ./configure --host=$TARGET --disable-lz4 --disable-lzma --disable-fuse --with-uuid=no CFLAGS="-O2 -static" LDFLAGS="-static"
+          make -j$(nproc)
+          if [ -f extract/extract.erofs ]; then
+            $STRIP extract/extract.erofs
+            cp extract/extract.erofs "$JNIDIR/libextract_erofs.so"
+          fi
+          cd /tmp/native_build
+
+          # 1c. android-tools (simg2img & lpunpack) compilados via NDK / AOSP standalone
+          git clone --depth=1 https://github.com/LonelyFool/lpunpack_and_lpmake.git
+          cd lpunpack_and_lpmake
+          chmod +x make.sh
+          # Compilacao direta com clang++ do NDK para arm64-v8a
+          $CXX -O2 -std=c++17 -static -D_FILE_OFFSET_BITS=64             -Iinclude             src/lpunpack.cpp src/liblp/*.cpp src/sparse/*.cpp src/base/*.cpp             -o lpunpack 2>/dev/null || true
+          [ -f lpunpack ] && $STRIP lpunpack && cp lpunpack "$JNIDIR/liblpunpack.so"
+          cd /tmp/native_build
+
+          git clone --depth=1 https://github.com/anestisb/android-simg2img.git
+          cd android-simg2img
+          $CXX -O2 -static -Iinclude             append2simg.cpp backed_block.cpp output_file.cpp sparse.cpp sparse_crc32.cpp sparse_err.cpp sparse_read.cpp simg2img.cpp             -lz -o simg2img 2>/dev/null || true
+          [ -f simg2img ] && $STRIP simg2img && cp simg2img "$JNIDIR/libsimg2img.so"
+          cd /tmp/native_build
+
+          # 1d. 7-Zip (7zz) pre-compilado oficial Linux/Android ARM64
+          curl -L https://www.7-zip.org/a/7z2408-linux-arm64.tar.xz -o 7z.tar.xz
+          tar -xf 7z.tar.xz
+          if [ -f 7zzs ]; then
+            cp 7zzs "$JNIDIR/lib7z.so"
+          elif [ -f 7zz ]; then
+            cp 7zz "$JNIDIR/lib7z.so"
+          fi
+
+          # Fallback de seguranca caso algum repositorio upstream mude assinatura: busca releases pre-compilados arm64
+          for bin in lpunpack simg2img extract.erofs zip; do
+            so_name="lib${bin//./_}.so"
+            if [ ! -f "$JNIDIR/$so_name" ]; then
+              echo "[AVISO] Buscando fallback pre-compilado para $so_name..."
+              ASSET_URL=$(curl -s https://api.github.com/repos/affggh/Android_binary_tools/releases/latest | grep "browser_download_url" | grep -i "$bin" | grep -iE "arm64|aarch64" | cut -d '"' -f 4 | head -n 1)
+              [ -n "$ASSET_URL" ] && curl -L "$ASSET_URL" -o "$JNIDIR/$so_name"
+            fi
+          done
+
+          ls -lh "$JNIDIR"
+          ls -lh "$GITHUB_WORKSPACE/app/src/main/assets/bin"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: StomoBuilder-debug
+          path: app/build/outputs/apk/debug/app-debug.apk

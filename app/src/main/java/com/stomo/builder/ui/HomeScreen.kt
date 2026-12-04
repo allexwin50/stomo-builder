@@ -1,0 +1,431 @@
+package com.stomo.builder.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.stomo.builder.R
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(vm: StomoViewModel = viewModel()) {
+    val context = LocalContext.current
+    val listState = rememberLazyListState()
+
+    val stockPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        vm.onSelectStock(uri)
+    }
+    val devicesPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        vm.onSelectStomoDevices(uri)
+    }
+    val basePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        vm.onSelectStomoBase(uri)
+    }
+
+    val hasAllFilesPermission = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else true
+    }
+
+    LaunchedEffect(vm.logs.size) {
+        if (vm.logs.isNotEmpty()) {
+            listState.animateScrollToItem(vm.logs.size - 1)
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            LargeTopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = stringResource(R.string.app_subtitle),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.largeTopAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
+            )
+        },
+        bottomBar = {
+            Surface(
+                tonalElevation = 3.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Button(
+                    onClick = { vm.startBuild() },
+                    enabled = vm.stockUri != null && !vm.isBuilding,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp)
+                        .height(56.dp)
+                ) {
+                    if (vm.isBuilding) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.5.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(stringResource(R.string.btn_building), fontWeight = FontWeight.SemiBold)
+                    } else {
+                        Icon(Icons.Rounded.Build, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.btn_start_build), fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    ) { padding ->
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(
+                top = padding.calculateTopPadding() + 8.dp,
+                bottom = padding.calculateBottomPadding() + 24.dp,
+                start = 16.dp,
+                end = 16.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (!hasAllFilesPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer
+                        ),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.perm_storage_banner),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            FilledTonalButton(onClick = {
+                                val intent = Intent(
+                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                context.startActivity(intent)
+                            }) {
+                                Text(stringResource(R.string.btn_grant))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Secao 1: Botoes Stock ROM, Stomo Devices e Stomo Base
+            item {
+                Text(
+                    text = stringResource(R.string.section_inputs),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            item {
+                ZipSelectorCard(
+                    title = stringResource(R.string.btn_stock_rom),
+                    subtitle = vm.stockName ?: stringResource(R.string.not_selected),
+                    icon = Icons.Rounded.SystemUpdate,
+                    isSelected = vm.stockUri != null,
+                    onClick = { stockPicker.launch(arrayOf("application/zip", "application/octet-stream")) }
+                )
+            }
+
+            item {
+                ZipSelectorCard(
+                    title = stringResource(R.string.btn_stomo_devices),
+                    subtitle = vm.stomoDevicesName ?: stringResource(R.string.optional_not_selected),
+                    icon = Icons.Rounded.Smartphone,
+                    isSelected = vm.stomoDevicesUri != null,
+                    onClick = { devicesPicker.launch(arrayOf("application/zip", "application/octet-stream")) }
+                )
+            }
+
+            item {
+                ZipSelectorCard(
+                    title = stringResource(R.string.btn_stomo_base),
+                    subtitle = vm.stomoBaseName ?: stringResource(R.string.optional_not_selected),
+                    icon = Icons.Rounded.Layers,
+                    isSelected = vm.stomoBaseUri != null,
+                    onClick = { basePicker.launch(arrayOf("application/zip", "application/octet-stream")) }
+                )
+            }
+
+            // Secao 2: Menu de Patches e Customizacoes
+            item {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.section_patches),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            item {
+                val opts = vm.options
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_screen_capture),
+                            desc = stringResource(R.string.opt_screen_capture_desc),
+                            checked = opts.patchScreenCapture,
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchScreenCapture = it)) }
+                        )
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_games_spoof),
+                            desc = stringResource(R.string.opt_games_spoof_desc),
+                            checked = opts.patchGamesSpoof,
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchGamesSpoof = it)) }
+                        )
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_downgrade),
+                            desc = stringResource(R.string.opt_downgrade_desc),
+                            checked = opts.patchDowngrade,
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchDowngrade = it)) }
+                        )
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_sig_install),
+                            desc = stringResource(R.string.opt_sig_install_desc),
+                            checked = opts.patchSignatureInstall,
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchSignatureInstall = it)) }
+                        )
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_runtime_trust),
+                            desc = stringResource(R.string.opt_runtime_trust_desc),
+                            checked = opts.patchRuntimeTrust,
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchRuntimeTrust = it, patchReinstallAuto = it)) }
+                        )
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_fw_sig),
+                            desc = stringResource(R.string.opt_fw_sig_desc),
+                            checked = opts.patchFrameworkSignature,
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchFrameworkSignature = it)) }
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_debloater),
+                            desc = stringResource(R.string.opt_debloater_desc),
+                            checked = opts.enableDebloater,
+                            onCheckedChange = { vm.updateOptions(opts.copy(enableDebloater = it)) }
+                        )
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_build_prop),
+                            desc = stringResource(R.string.opt_build_prop_desc),
+                            checked = opts.optBuildProp,
+                            onCheckedChange = { vm.updateOptions(opts.copy(optBuildProp = it)) }
+                        )
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_sysconfig),
+                            desc = stringResource(R.string.opt_sysconfig_desc),
+                            checked = opts.optSysconfig,
+                            onCheckedChange = { vm.updateOptions(opts.copy(optSysconfig = it)) }
+                        )
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_xml_games),
+                            desc = stringResource(R.string.opt_xml_games_desc),
+                            checked = opts.optXmlGames,
+                            onCheckedChange = { vm.updateOptions(opts.copy(optXmlGames = it)) }
+                        )
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_drm_fix),
+                            desc = stringResource(R.string.opt_drm_fix_desc),
+                            checked = opts.optRemoveOemCrypto,
+                            onCheckedChange = { vm.updateOptions(opts.copy(optRemoveOemCrypto = it)) }
+                        )
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_wallpapers),
+                            desc = stringResource(R.string.opt_wallpapers_desc),
+                            checked = opts.fixWallpapers,
+                            onCheckedChange = { vm.updateOptions(opts.copy(fixWallpapers = it)) }
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_vbmeta),
+                            desc = stringResource(R.string.opt_vbmeta_desc),
+                            checked = opts.patchVbmeta,
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchVbmeta = it)) }
+                        )
+                    }
+                }
+            }
+
+            // Secao 3: Terminal ao Vivo
+            item {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.section_console),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 160.dp, max = 320.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .padding(12.dp)
+                ) {
+                    if (vm.logs.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.console_idle),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            vm.logs.takeLast(60).forEach { logLine ->
+                                Text(
+                                    text = logLine,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZipSelectorCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    ElevatedCard(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = if (isSelected)
+                MaterialTheme.colorScheme.secondaryContainer
+            else
+                MaterialTheme.colorScheme.surfaceContainer
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isSelected)
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                else
+                    MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp)
+            )
+            Spacer(Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            Icon(
+                imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.FolderOpen,
+                contentDescription = null,
+                tint = if (isSelected)
+                    MaterialTheme.colorScheme.primary
+                else
+                    MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun PatchSwitchRow(
+    title: String,
+    desc: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = desc,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
