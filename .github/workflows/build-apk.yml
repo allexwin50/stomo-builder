@@ -90,6 +90,10 @@ jobs:
           test -s "$WORK_DIR/system/framework/services.jar"
           grep -Eq '^\[SUCESSO\] [1-9][0-9]* patches aplicados em framework\.jar\.$' "$TEST_ROOT/patch.log"
           grep -Eq '^\[SUCESSO\] [1-9][0-9]* patches aplicados em services\.jar\.$' "$TEST_ROOT/patch.log"
+          grep -Fq '[DECOMPILACAO] framework.jar concluida.' "$TEST_ROOT/patch.log"
+          grep -Fq '[DECOMPILACAO] services.jar concluida.' "$TEST_ROOT/patch.log"
+          grep -Fq '[RECOMPILACAO] framework.jar concluida.' "$TEST_ROOT/patch.log"
+          grep -Fq '[RECOMPILACAO] services.jar concluida.' "$TEST_ROOT/patch.log"
 
       - name: Convert latest Apktool to Android DEX
         run: |

@@ -827,8 +827,30 @@ process_jar() {
         rm -rf "$WORK"
         return 1
     fi
+    echo "[DECOMPILACAO] $label concluida."
+    [ ! -s "$WORK/decompile.log" ] || sed "s/^/[DECOMPILACAO][$label] /" "$WORK/decompile.log"
+
+    _n_dex=$(unzip -l "$jar_path" 2>/dev/null | grep -c "classes[0-9]*\.dex")
+    _n_smalidirs=0
+    for _d in "$WORK/jar"/smali*; do
+        [ -d "$_d" ] && _n_smalidirs=$((_n_smalidirs + 1))
+    done
+    _n_smali=$(find "$WORK/jar" -type f -name "*.smali" 2>/dev/null | wc -l | tr -d ' ')
+    _jar_kb=$(( $(wc -c < "$jar_path" | tr -d ' ') / 1024 ))
+    _min_smali=$(( _jar_kb / 20 ))
+    [ "$_min_smali" -lt 50 ] && _min_smali=50
+    if [ "$_n_smalidirs" -lt "$_n_dex" ] || [ "$_n_smali" -lt "$_min_smali" ]; then
+        echo "[ERRO] Descompilacao incompleta/suspeita para $label:"
+        echo "       dex no jar original: $_n_dex   pastas smali* geradas: $_n_smalidirs"
+        echo "       arquivos .smali encontrados: $_n_smali (esperado pelo menos ~$_min_smali)"
+        echo "       Jar original mantido intacto."
+        rm -rf "$WORK"
+        return 1
+    fi
+    echo "[DECOMPILACAO] $label: $_n_dex dex -> $_n_smalidirs pastas smali*, $_n_smali arquivos .smali."
 
     J_PATCHED=0; J_ALREADY=0
+    GS_INSTR_DIR=""; GS_CLS_DIR=""; GS_HOOK_FALTAVA=0
     find "$WORK/jar" -type f -name "*.smali" -print0 2>/dev/null         | xargs -0 grep -H "^\.method" 2>/dev/null         | awk -F: -v OFS="	" '{
             path = $1; sig = $0; sub(/^[^:]*:/, "", sig)
             n = split(sig, w, " "); last = w[n]; p = index(last, "(")
@@ -864,10 +886,22 @@ process_jar() {
             apply_patch_any "checkCapability" "Z" "true"
             apply_patch_any "hasAncestorOrSelf" "Z" "true"
         fi
-        [ "$PATCH_GAMES_SPOOF" = "1" ] && aplicar_games_spoof
+        if [ "$PATCH_GAMES_SPOOF" = "1" ] && ! aplicar_games_spoof; then
+            rm -rf "$WORK"
+            return 1
+        fi
     fi
 
-    [ "$J_PATCHED" -eq 0 ] && { rm -rf "$WORK"; return 0; }
+    if [ "$J_PATCHED" -eq 0 ]; then
+        if [ "$J_ALREADY" -gt 0 ]; then
+            echo "[OK] $label ja estava totalmente patchado. Nada a fazer."
+            limpar_cache_compilada "$jar_path"
+        else
+            echo "[PULADO] Nenhum metodo compativel encontrado em $label. Jar mantido intacto."
+        fi
+        rm -rf "$WORK"
+        return 0
+    fi
 
     if [ "$patch_type" = "framework" ]; then
         for _smali_dir in "$WORK/jar"/smali*; do
@@ -876,28 +910,60 @@ process_jar() {
         rm -f "$WORK/jar"/smali*/patched 2>/dev/null
     fi
 
+    echo " [*] Recompilando..."
     run_apktool b -f "$WORK/jar" -o "$WORK/rebuilt.jar" >"$WORK/build.log" 2>&1 </dev/null
     _build_status=$?
-    if [ "$_build_status" != "0" ]; then
+    if [ "$_build_status" = "0" ]; then
+        echo "[RECOMPILACAO] $label concluida."
+        [ ! -s "$WORK/build.log" ] || sed "s/^/[RECOMPILACAO][$label] /" "$WORK/build.log"
+    else
         echo "[ERRO] Falha ao recompilar $label (Apktool exit code $_build_status)."
         [ ! -s "$WORK/build.log" ] || tail -n 40 "$WORK/build.log"
         rm -rf "$WORK"
         return 1
     fi
 
-    DEX_DIR="$WORK/rebuilt_dex"
-    if [ ! -s "$WORK/jar/build/apk/classes.dex" ]; then
-        echo "[ERRO] DEX recompilado não encontrado para $label."
+    _esperados=""
+    for _d in "$WORK/jar"/smali*; do
+        [ -d "$_d" ] || continue
+        _bn=$(basename "$_d")
+        if [ "$_bn" = "smali" ]; then
+            _esperados="$_esperados classes.dex"
+        else
+            _esperados="$_esperados classes${_bn#smali_classes}.dex"
+        fi
+    done
+    _esperados=$(printf '%s\n' $_esperados | sort)
+    _produzidos=$(ls "$WORK/jar/build/apk" 2>/dev/null | grep -E '^classes[0-9]*\.dex$' | sort)
+    if [ -z "$_produzidos" ] || [ "$_esperados" != "$_produzidos" ]; then
+        echo "[ERRO] DEX recompilados incompletos para $label. Jar original mantido."
+        echo "       esperado:  $(printf '%s ' $_esperados)"
+        echo "       produzido: $(printf '%s ' $_produzidos)"
         rm -rf "$WORK"
         return 1
     fi
+    echo "[RECOMPILACAO] DEX produzidos: $(printf '%s ' $_produzidos)"
+
+    for dex in "$WORK/jar/build/apk"/*.dex; do
+        dn=$(basename "$dex")
+        magic=$(head -c 3 "$dex" 2>/dev/null)
+        osz=$(unzip -l "$jar_path" 2>/dev/null | awk -v n="$dn" '$NF == n { print $1; exit }')
+        nsz=$(wc -c < "$dex" | tr -d ' ')
+        if [ "$magic" != "dex" ] || [ -z "$osz" ] || [ "$osz" -le 0 ] \
+            || [ $((nsz / 1024)) -lt $((osz / 1024 * 80 / 100)) ]; then
+            echo "[ERRO] $dn reprovado (original: ${osz:-?} bytes, novo: $nsz bytes). Jar original mantido."
+            rm -rf "$WORK"
+            return 1
+        fi
+        echo "[RECOMPILACAO] $label $dn validado: $osz -> $nsz bytes."
+    done
+
+    DEX_DIR="$WORK/rebuilt_dex"
     if ! mkdir -p "$DEX_DIR" || ! cp -f "$WORK/jar/build/apk/"*.dex "$DEX_DIR/"; then
         echo "[ERRO] Falha ao preparar os DEX recompilados de $label."
         rm -rf "$WORK"
         return 1
     fi
-    rm -f "$WORK/rebuilt.jar"
-    rm -rf "$WORK/jar"
 
     NEWJAR="$WORK/novo.jar"
     if ! cp -f "$jar_path" "$NEWJAR"; then
@@ -910,6 +976,56 @@ process_jar() {
         rm -rf "$WORK"
         return 1
     fi
+    mkdir -p "$WORK/verifica"
+    for dex in "$DEX_DIR"/*.dex; do
+        dn=$(basename "$dex")
+        unzip -qo "$NEWJAR" "$dn" -d "$WORK/verifica" >/dev/null 2>&1 </dev/null
+        if [ "$(hash "$WORK/verifica/$dn")" != "$(hash "$dex")" ]; then
+            echo "[ERRO] $dn nao confere dentro do jar novo. Original mantido."
+            rm -rf "$WORK"
+            return 1
+        fi
+    done
+    n_old=$(unzip -l "$jar_path" 2>/dev/null | wc -l)
+    n_new=$(unzip -l "$NEWJAR" 2>/dev/null | wc -l)
+    if [ "$n_old" != "$n_new" ]; then
+        echo "[ERRO] Quantidade de entradas do jar mudou ($n_old -> $n_new). Original mantido."
+        rm -rf "$WORK"
+        return 1
+    fi
+
+    if [ "$patch_type" = "framework" ] && [ -n "$GS_CLS_DIR" ]; then
+        if [ "$GS_CLS_DIR" = "smali" ]; then
+            _cdex="classes.dex"
+        else
+            _cdex="classes${GS_CLS_DIR#smali_classes}.dex"
+        fi
+        _gs_ok=1
+        grep -q "GamesPropsConfig" "$WORK/verifica/$_cdex" 2>/dev/null || _gs_ok=0
+        if [ "$GS_HOOK_FALTAVA" = "1" ] && [ -n "$GS_INSTR_DIR" ]; then
+            if [ "$GS_INSTR_DIR" = "smali" ]; then
+                _idex="classes.dex"
+            else
+                _idex="classes${GS_INSTR_DIR#smali_classes}.dex"
+            fi
+            grep -q "GamesPropsUtils" "$WORK/verifica/$_idex" 2>/dev/null || _gs_ok=0
+        fi
+        if [ "$_gs_ok" = 0 ]; then
+            echo "[ERRO] Games Spoof - classes/hook nao encontrados nos dex do jar novo. Original mantido."
+            rm -rf "$WORK"
+            return 1
+        fi
+    fi
+
+    mkdir -p "$BACKUP_DIR"
+    bk="$BACKUP_DIR/$(echo "${jar_path#$BASE_DIR/}" | tr '/' '_').$(date +%Y%m%d_%H%M%S).bak"
+    if ! cp -f "$jar_path" "$bk" || [ ! -s "$bk" ]; then
+        echo "[ERRO] Nao foi possivel criar o backup. Original mantido."
+        rm -rf "$WORK"
+        return 1
+    fi
+    echo " [*] Backup do original: $bk"
+
     STAGED_JAR="$jar_path.stomo.tmp"
     if ! cp -f "$NEWJAR" "$STAGED_JAR" || ! mv -f "$STAGED_JAR" "$jar_path"; then
         echo "[ERRO] Falha ao substituir $label pelo JAR recompilado."
@@ -919,7 +1035,14 @@ process_jar() {
         return 1
     fi
     STAGED_JAR=""
+    if [ "$(hash "$jar_path")" != "$(hash "$NEWJAR")" ]; then
+        echo "[ERRO] JAR gravado nao confere. Restaurando original..."
+        cp -f "$bk" "$jar_path"
+        rm -rf "$WORK"
+        return 1
+    fi
     echo "[SUCESSO] $J_PATCHED patches aplicados em $label."
+    limpar_cache_compilada "$jar_path"
     rm -rf "$WORK"
     return 0
 }

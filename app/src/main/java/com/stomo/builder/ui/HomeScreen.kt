@@ -287,7 +287,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            LargeTopAppBar(
+            TopAppBar(
                 title = {
                     Column {
                         Text(
@@ -323,7 +323,8 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .padding(bottom = 20.dp)
                         .height(56.dp)
                 ) {
                     if (vm.isBuilding) {

@@ -21,11 +21,12 @@ class MotorolaFlashScriptsTest {
         assertEquals(
             listOf(
                 "fastboot flash boot boot.img",
+                "fastboot oem fb_mode_clear",
+                "fastboot reboot fastboot",
                 "fastboot flash product_a product_a.img",
                 "fastboot flash system_a system_a.img",
                 "fastboot flash system_ext_a system_ext_a.img",
-                "fastboot flash vendor_a vendor_a.img",
-                "fastboot oem fb_mode_clear"
+                "fastboot flash vendor_a vendor_a.img"
             ),
             commands
         )

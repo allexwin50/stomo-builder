@@ -67,30 +67,14 @@ object MotorolaFlashScripts {
         steps: List<MotorolaFlashStep>,
         onLog: (String) -> Unit
     ): String = buildString {
-        stepsWithRebuiltPartitions(steps).forEach { appendCommand(this, it, onLog) }
-    }
-
-    private fun stepsWithRebuiltPartitions(steps: List<MotorolaFlashStep>): List<MotorolaFlashStep> {
-        val partitionFlashes = rebuiltPartitions.map { partition ->
-            MotorolaFlashStep("flash", partition, "$partition.img", null)
-        }
-        val firstSuperFlash = steps.indexOfFirst(::isSuperFlash)
-        if (firstSuperFlash >= 0) {
-            return buildList {
-                addAll(steps.take(firstSuperFlash))
-                addAll(partitionFlashes)
-                addAll(steps.drop(firstSuperFlash).filterNot(::isSuperFlash))
-            }
-        }
-
-        val modeClear = steps.indexOfFirst {
-            it.operation == "oem" && it.variable.orEmpty().startsWith("fb_mode_clear")
-        }
-        val insertion = if (modeClear >= 0) modeClear else steps.size
-        return buildList {
-            addAll(steps.take(insertion))
-            addAll(partitionFlashes)
-            addAll(steps.drop(insertion))
+        steps.filterNot(::isSuperFlash).forEach { appendCommand(this, it, onLog) }
+        appendLine("fastboot reboot fastboot")
+        rebuiltPartitions.forEach { partition ->
+            appendCommand(
+                this,
+                MotorolaFlashStep("flash", partition, "$partition.img", null),
+                onLog
+            )
         }
     }
 
