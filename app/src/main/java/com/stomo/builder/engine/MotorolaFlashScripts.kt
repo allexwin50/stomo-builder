@@ -4,7 +4,7 @@ import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
 
-private data class MotorolaFlashStep(
+internal data class MotorolaFlashStep(
     val operation: String,
     val partition: String?,
     val filename: String?,
@@ -16,6 +16,8 @@ private data class MotorolaFlashPlan(
 )
 
 object MotorolaFlashScripts {
+    private val rebuiltPartitions = listOf("product_a", "system_a", "system_ext_a", "vendor_a")
+
     fun generate(xmlFiles: List<File>, outputDir: File, onLog: (String) -> Unit) {
         require(xmlFiles.isNotEmpty()) { "Nenhum XML Motorola foi informado." }
         val plans = xmlFiles.map { it to parse(it) }
@@ -54,16 +56,48 @@ object MotorolaFlashScripts {
     private fun renderShell(
         plan: MotorolaFlashPlan,
         onLog: (String) -> Unit
-    ): String = buildString {
-        plan.steps.forEach { appendCommand(this, it, onLog) }
-    }
+    ): String = renderCommands(plan.steps, onLog)
 
     private fun renderBatch(
         plan: MotorolaFlashPlan,
         onLog: (String) -> Unit
+    ): String = renderCommands(plan.steps, onLog)
+
+    internal fun renderCommands(
+        steps: List<MotorolaFlashStep>,
+        onLog: (String) -> Unit
     ): String = buildString {
-        plan.steps.forEach { appendCommand(this, it, onLog) }
+        stepsWithRebuiltPartitions(steps).forEach { appendCommand(this, it, onLog) }
     }
+
+    private fun stepsWithRebuiltPartitions(steps: List<MotorolaFlashStep>): List<MotorolaFlashStep> {
+        val partitionFlashes = rebuiltPartitions.map { partition ->
+            MotorolaFlashStep("flash", partition, "$partition.img", null)
+        }
+        val firstSuperFlash = steps.indexOfFirst(::isSuperFlash)
+        if (firstSuperFlash >= 0) {
+            return buildList {
+                addAll(steps.take(firstSuperFlash))
+                addAll(partitionFlashes)
+                addAll(steps.drop(firstSuperFlash).filterNot(::isSuperFlash))
+            }
+        }
+
+        val modeClear = steps.indexOfFirst {
+            it.operation == "oem" && it.variable.orEmpty().startsWith("fb_mode_clear")
+        }
+        val insertion = if (modeClear >= 0) modeClear else steps.size
+        return buildList {
+            addAll(steps.take(insertion))
+            addAll(partitionFlashes)
+            addAll(steps.drop(insertion))
+        }
+    }
+
+    private fun isSuperFlash(step: MotorolaFlashStep): Boolean =
+        step.operation == "flash" &&
+            (step.partition.equals("super", ignoreCase = true) ||
+                step.filename.orEmpty().substringAfterLast('/').startsWith("super.img"))
 
     private fun appendCommand(
         output: StringBuilder,
