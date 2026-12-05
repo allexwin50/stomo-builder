@@ -358,15 +358,20 @@ class StomoEngine(private val context: Context) {
         command: List<String>,
         env: Map<String, String>,
         onLog: (String) -> Unit,
-        allowDuringCancellation: Boolean = false
+        allowDuringCancellation: Boolean = false,
+        includeNativeLibraryPath: Boolean = true
     ) {
         if (!allowDuringCancellation) checkBuildCancellation()
         val pb = ProcessBuilder(command).redirectErrorStream(true)
         pb.environment().putAll(env)
-        val existingLibraryPath = pb.environment()["LD_LIBRARY_PATH"]
-        pb.environment()["LD_LIBRARY_PATH"] = listOfNotNull(nativeLibDir, existingLibraryPath)
-            .filter { it.isNotBlank() }
-            .joinToString(File.pathSeparator)
+        if (includeNativeLibraryPath) {
+            val existingLibraryPath = pb.environment()["LD_LIBRARY_PATH"]
+            pb.environment()["LD_LIBRARY_PATH"] = listOfNotNull(nativeLibDir, existingLibraryPath)
+                .filter { it.isNotBlank() }
+                .joinToString(File.pathSeparator)
+        } else {
+            pb.environment().remove("LD_LIBRARY_PATH")
+        }
         val process = pb.start()
         runningProcess.set(process)
         try {
@@ -432,7 +437,8 @@ class StomoEngine(private val context: Context) {
             listOf("su", "-c", shellCommand),
             emptyMap(),
             onLog,
-            allowDuringCancellation
+            allowDuringCancellation,
+            includeNativeLibraryPath = false
         )
     }
 
