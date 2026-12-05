@@ -8,7 +8,7 @@ Você **não precisa baixar ou adicionar nenhum binário manualmente**. Cada pus
 1. O workflow `.github/workflows/build-apk.yml` testa e compila o Apktool atual do upstream, converte-o para DEX com `--min-api 35` e o inclui no APK para Android 15 ou superior.
 2. Baixa e empacota as ferramentas ARM64 de extração, compilação EROFS/EXT4 e conversão Android sparse.
 3. Executa os patches de `framework.jar` e `services.jar` usando os fixtures do diretório `extras/`.
-4. Usa cache do Gradle e dos binários nativos e publica os artefatos `StomoBuilder-debug` e `StomoBuilder-release` na aba **Actions** do GitHub.
+4. Usa cache do Gradle e dos binários nativos e publica os artefatos `StomoBuilder-debug` e `StomoBuilder-release` na aba **Actions** do GitHub. Ao enviar uma tag `vX.Y.Z` correspondente à versão do app, também publica os APKs e seus hashes no GitHub Release.
 
 As variantes Debug e Release são assinadas com a chave debug padrão do Android, então podem ser instaladas para testes. O Actions gera essa chave no runner; como ela não é uma chave permanente de distribuição, APKs de execuções diferentes podem não atualizar uma instalação existente. Para distribuição oficial com atualizações, configure uma keystore de release permanente como GitHub Actions Secrets; nunca armazene a chave ou suas senhas no repositório.
 

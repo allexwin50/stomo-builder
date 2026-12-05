@@ -191,7 +191,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
                 isPreparingAddons = true
                 addonPreparationError = null
                 try {
-                    val catalog = engine.prepareAddonPackages(baseUri, devicesUri)
+                    val catalog = engine.prepareAddonPackages(baseUri, devicesUri, BuildRuntime::appendLog)
                     if (request == addonPreparationRequest) {
                         addonCatalog = catalog
                         preparedAddonUris = baseUri to devicesUri

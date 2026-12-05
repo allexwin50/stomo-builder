@@ -62,20 +62,26 @@ class StomoEngine(private val context: Context) {
 
     suspend fun prepareAddonPackages(
         stomoBaseUri: Uri?,
-        stomoDevicesUri: Uri?
+        stomoDevicesUri: Uri?,
+        onLog: (String) -> Unit
     ): AddonPackageCatalog = withContext(Dispatchers.IO) {
         cancellationRequested.set(false)
-        requireRoot {}
-        prepareStomoStorage {}
-        runRootProcess(listOf("rm", "-rf", addonRoot.absolutePath), emptyMap(), {}, allowDuringCancellation = true)
+        requireRoot(onLog)
+        prepareStomoStorage(onLog)
+        runRootProcess(
+            listOf("rm", "-rf", addonRoot.absolutePath),
+            emptyMap(),
+            onLog,
+            allowDuringCancellation = true
+        )
         if (!addonRoot.mkdirs() && !addonRoot.isDirectory) {
             throw IllegalStateException("Não foi possível criar ${addonRoot.absolutePath}.")
         }
         if (stomoBaseUri != null) {
-            extractZipFromUri(stomoBaseUri, baseAddonDir, "Stomo Base", {})
+            extractZipFromUri(stomoBaseUri, baseAddonDir, "Stomo Base", onLog)
         }
         if (stomoDevicesUri != null) {
-            extractZipFromUri(stomoDevicesUri, devicesAddonDir, "Stomo Devices", {})
+            extractZipFromUri(stomoDevicesUri, devicesAddonDir, "Stomo Devices", onLog)
         }
 
         AddonPackageCatalog(
@@ -889,7 +895,10 @@ class StomoEngine(private val context: Context) {
                     "mkdir -p $path && " +
                     "chown $uid:$uid $path && " +
                     "chmod 0700 $path && " +
-                    "chcon --reference=${shellQuote(appFilesDir.absolutePath)} $path"
+                    "context=\$(/system/bin/ls -Zd ${shellQuote(appFilesDir.absolutePath)}) && " +
+                    "context=\${context%% *} && " +
+                    "[ -n \"\$context\" ] && " +
+                    "chcon \"\$context\" $path"
             ),
             emptyMap(),
             onLog
