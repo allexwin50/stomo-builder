@@ -50,8 +50,6 @@
     <string name="opt_drm_fix_desc">Prevents media crashes on unlocked bootloaders</string>
     <string name="opt_wallpapers">Standardize Wallpapers</string>
     <string name="opt_wallpapers_desc">Clones base wallpaper preserving original timestamps</string>
-    <string name="opt_root_permissions">Preserve permissions using root</string>
-    <string name="opt_root_permissions_desc">Required to copy Android ownership and permissions before building partition images</string>
     <string name="opt_vbmeta">Patch VBMeta Images</string>
     <string name="opt_vbmeta_desc">Disables dm-verity and verification flags (0x03)</string>
     <string name="btn_start_build">Start Stomo Build</string>
@@ -78,5 +76,5 @@
     <string name="notification_title_complete">Build complete</string>
     <string name="notification_title_stopped">Build stopped</string>
     <string name="startup_root_granted">Root permission granted.</string>
-    <string name="startup_root_denied">Root access was not granted; ROM compilation requires root.</string>
+    <string name="startup_root_denied">Root access is required to build a ROM.</string>
 </resources>

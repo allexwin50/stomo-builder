@@ -618,14 +618,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             checked = opts.fixWallpapers,
                             onCheckedChange = { vm.updateOptions(opts.copy(fixWallpapers = it)) }
                         )
-                        PatchSwitchRow(
-                            title = stringResource(R.string.opt_root_permissions),
-                            desc = stringResource(R.string.opt_root_permissions_desc),
-                            checked = opts.preservePermissionsWithRoot,
-                            onCheckedChange = {
-                                vm.updateOptions(opts.copy(preservePermissionsWithRoot = it))
-                            }
-                        )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_vbmeta),

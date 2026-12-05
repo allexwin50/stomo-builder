@@ -20,7 +20,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 data class AddonPackageCatalog(
@@ -38,8 +37,9 @@ class StomoEngine(private val context: Context) {
     private val appFilesDir = context.filesDir
     private val nativeLibDir = context.applicationInfo.nativeLibraryDir
     private val scriptsDir = File(appFilesDir, "scripts")
-    private val workRoot = File(appFilesDir, "stomo_workspace")
-    private val addonRoot = File(appFilesDir, "stomo_addons")
+    private val stomoRoot = File("/data/STOMO/com.stomo.builder")
+    private val workRoot = File(stomoRoot, "workspace")
+    private val addonRoot = File(stomoRoot, "addons")
     private val baseAddonDir = File(addonRoot, "base")
     private val devicesAddonDir = File(addonRoot, "devices")
     val extractedDir = File(workRoot, "extracted")
@@ -51,6 +51,7 @@ class StomoEngine(private val context: Context) {
     private val runningProcess = AtomicReference<Process?>(null)
 
     private val zipBin = File(nativeLibDir, "libzip.so").absolutePath
+    private val sevenZipBin = File(nativeLibDir, "lib7z.so").absolutePath
     private val simg2imgBin = File(nativeLibDir, "libsimg2img.so").absolutePath
     private val img2simgBin = File(nativeLibDir, "libimg2simg.so").absolutePath
     private val lpunpackBin = File(nativeLibDir, "liblpunpack.so").absolutePath
@@ -64,14 +65,17 @@ class StomoEngine(private val context: Context) {
         stomoDevicesUri: Uri?
     ): AddonPackageCatalog = withContext(Dispatchers.IO) {
         cancellationRequested.set(false)
-        addonRoot.deleteRecursively()
+        requireRoot {}
+        prepareStomoStorage {}
+        runRootProcess(listOf("rm", "-rf", addonRoot.absolutePath), emptyMap(), {}, allowDuringCancellation = true)
+        if (!addonRoot.mkdirs() && !addonRoot.isDirectory) {
+            throw IllegalStateException("Não foi possível criar ${addonRoot.absolutePath}.")
+        }
         if (stomoBaseUri != null) {
-            baseAddonDir.mkdirs()
-            unzipFromUri(stomoBaseUri, baseAddonDir)
+            extractZipFromUri(stomoBaseUri, baseAddonDir, "Stomo Base", {})
         }
         if (stomoDevicesUri != null) {
-            devicesAddonDir.mkdirs()
-            unzipFromUri(stomoDevicesUri, devicesAddonDir)
+            extractZipFromUri(stomoDevicesUri, devicesAddonDir, "Stomo Devices", {})
         }
 
         AddonPackageCatalog(
@@ -126,16 +130,12 @@ class StomoEngine(private val context: Context) {
         options: BuildOptions,
         onLog: (String) -> Unit
     ): File = withContext(Dispatchers.IO) {
-        if (!options.preservePermissionsWithRoot) {
-            throw IllegalStateException(
-                "Ative “Preservar permissões usando root” para manter proprietário, modos e atributos Android ao compilar as imagens."
-            )
-        }
-
         var buildFailure: Exception? = null
         var completedZip: File? = null
         try {
             prepareEnvironment(onLog)
+            requireRoot(onLog)
+            prepareStomoStorage(onLog)
 
             runRootProcess(listOf("rm", "-rf", workRoot.absolutePath), emptyMap(), onLog)
             superWorkDir.mkdirs()
@@ -463,31 +463,20 @@ class StomoEngine(private val context: Context) {
             copyStockFolderToBuildDirs(stockUri, outputDir, superDir, onLog)
             return
         }
-        val input = context.contentResolver.openInputStream(stockUri)
-            ?: throw IllegalStateException("Não foi possível abrir o arquivo ZIP da Stock ROM.")
-        input.use {
-            ZipInputStream(it.buffered()).use { zis ->
-                var entry = zis.nextEntry
-                while (entry != null) {
-                    checkBuildCancellation()
-                    val fileName = entry.name.substringAfterLast('/')
-                    val isSuperInput = fileName.startsWith("super")
-                    val destinationRoot = if (isSuperInput) superDir else outputDir
-                    val outFile = File(destinationRoot, entry.name)
-                    val destinationPath = destinationRoot.canonicalPath + File.separator
-                    if (!outFile.canonicalPath.startsWith(destinationPath)) {
-                        throw SecurityException("Zip Path Traversal bloqueado: ${entry.name}")
-                    }
-                    if (entry.isDirectory) {
-                        if (!isSuperInput) outFile.mkdirs()
-                    } else {
-                        outFile.parentFile?.mkdirs()
-                        FileOutputStream(outFile).use { output -> copyWithCancellation(zis, output) }
-                        setWorkspacePermissions(outFile, isDirectory = false)
-                    }
-                    zis.closeEntry()
-                    entry = zis.nextEntry
+        extractZipFromUri(stockUri, outputDir, "Stock ROM", onLog)
+        val superFiles = outputDir.walkTopDown()
+            .filter { it.isFile && it.name.startsWith("super") }
+            .toList()
+        for (file in superFiles) {
+            checkBuildCancellation()
+            val destination = File(superDir, file.relativeTo(outputDir).path)
+            destination.parentFile?.let { parent ->
+                if (!parent.isDirectory && !parent.mkdirs()) {
+                    throw IllegalStateException("Não foi possível criar ${parent.absolutePath}.")
                 }
+            }
+            if (!file.renameTo(destination)) {
+                throw IllegalStateException("Não foi possível separar ${file.name} do conteúdo da Stock.")
             }
         }
     }
@@ -562,7 +551,6 @@ class StomoEngine(private val context: Context) {
                             copyWithCancellation(source, target)
                         }
                     }
-                    setWorkspacePermissions(destination, isDirectory = false)
                 }
             }
         }
@@ -611,9 +599,9 @@ class StomoEngine(private val context: Context) {
         val sourcePath = shellQuote(source.absolutePath)
         val destinationPath = shellQuote(destination.absolutePath)
         val copyCommand = if (source.isDirectory && !includeFolderName) {
-            "cp -R $sourcePath/. $destinationPath/."
+            "cp -a $sourcePath/. $destinationPath/."
         } else {
-            "cp -R $sourcePath $destinationPath/"
+            "cp -a $sourcePath $destinationPath/"
         }
         runRootProcess(
             listOf(
@@ -762,7 +750,7 @@ class StomoEngine(private val context: Context) {
         }
 
         cleanup("workspace temporário") { deleteWorkspacePath(workRoot, onLog) }
-        cleanup("cache de add-ons") { deleteAppPrivateDirectory(addonRoot, onLog) }
+        cleanup("cache de add-ons") { deleteStomoPath(addonRoot, onLog) }
         cleanup("ambiente Apktool") { deleteAppPrivateDirectory(scriptsDir, onLog) }
         return failures.firstOrNull()?.also { first ->
             failures.drop(1).forEach { first.addSuppressed(it) }
@@ -780,6 +768,26 @@ class StomoEngine(private val context: Context) {
             throw IllegalStateException("Não foi possível remover o cache ${directory.name}.")
         }
         onLog("[LIMPEZA] Cache removido: ${directory.name}")
+    }
+
+    private fun deleteStomoPath(path: File, onLog: (String) -> Unit) {
+        val stomoPath = stomoRoot.canonicalPath
+        val targetPath = path.canonicalPath
+        if (!targetPath.startsWith(stomoPath + File.separator)) {
+            throw SecurityException("Tentativa de limpar um caminho fora de /data/STOMO: $targetPath")
+        }
+        if (!path.exists()) return
+
+        runRootProcess(
+            listOf("rm", "-rf", path.absolutePath),
+            emptyMap(),
+            onLog,
+            allowDuringCancellation = true
+        )
+        if (path.exists()) {
+            throw IllegalStateException("Não foi possível remover o temporário ${path.name}.")
+        }
+        onLog("[LIMPEZA] Temporário removido: ${path.name}")
     }
 
     private fun prepareErofsFileContexts(onLog: (String) -> Unit): File {
@@ -826,43 +834,78 @@ class StomoEngine(private val context: Context) {
             it.isFile && it.name.equals(name, ignoreCase = true)
         } ?: throw IllegalStateException("$name não encontrado na Stock ROM.")
 
-    private fun unzipFromUri(
+    private fun extractZipFromUri(
         uri: Uri,
-        destDir: File,
-        shouldExtract: (ZipEntry) -> Boolean = { true }
+        destination: File,
+        label: String,
+        onLog: (String) -> Unit
     ) {
-        val input = context.contentResolver.openInputStream(uri)
-            ?: throw IllegalStateException("Não foi possível abrir o arquivo ZIP selecionado.")
-        input.use {
-            ZipInputStream(it.buffered()).use { zis ->
-                var entry = zis.nextEntry
-                while (entry != null) {
-                    checkBuildCancellation()
-                    if (!shouldExtract(entry)) {
-                        zis.closeEntry()
-                        entry = zis.nextEntry
-                        continue
-                    }
-                    val outFile = File(destDir, entry.name)
-                    val destinationPath = destDir.canonicalPath + File.separator
-                    if (!outFile.canonicalPath.startsWith(destinationPath)) {
-                        throw SecurityException("Zip Path Traversal bloqueado: ${entry.name}")
-                    }
-                    if (entry.isDirectory) {
-                        outFile.mkdirs()
-                        setWorkspacePermissions(outFile, isDirectory = true)
-                    } else {
-                        outFile.parentFile?.mkdirs()
-                        outFile.parentFile?.let { setWorkspacePermissions(it, isDirectory = true) }
-                        FileOutputStream(outFile).use { fos ->
-                            copyWithCancellation(zis, fos)
-                        }
-                        setWorkspacePermissions(outFile, isDirectory = false)
-                    }
-                    zis.closeEntry()
-                    entry = zis.nextEntry
+        val archive = File.createTempFile("stomo-import-", ".zip", appFilesDir)
+        var extractionFailure: Exception? = null
+        try {
+            val input = context.contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("Não foi possível abrir o ZIP de $label.")
+            input.use { source ->
+                FileOutputStream(archive).use { target ->
+                    copyWithCancellation(source, target)
                 }
             }
+
+            onLog("[INFO] Extraindo $label em ${destination.absolutePath} com os modos do arquivo ZIP.")
+            runRootProcess(listOf("rm", "-rf", destination.absolutePath), emptyMap(), onLog)
+            if (!destination.mkdirs() && !destination.isDirectory) {
+                throw IllegalStateException("Não foi possível criar ${destination.absolutePath}.")
+            }
+            runRootProcess(
+                listOf(
+                    sevenZipBin,
+                    "x",
+                    "-y",
+                    "-o${destination.absolutePath}",
+                    archive.absolutePath
+                ),
+                emptyMap(),
+                onLog
+            )
+        } catch (error: Exception) {
+            extractionFailure = error
+            throw error
+        } finally {
+            if (archive.exists() && !archive.delete()) {
+                val cleanupFailure = IllegalStateException("Não foi possível remover o ZIP temporário de $label.")
+                extractionFailure?.addSuppressed(cleanupFailure) ?: throw cleanupFailure
+            }
+        }
+    }
+
+    private fun prepareStomoStorage(onLog: (String) -> Unit) {
+        val uid = context.applicationInfo.uid
+        val path = shellQuote(stomoRoot.absolutePath)
+        runRootProcess(
+            listOf(
+                "/system/bin/sh",
+                "-c",
+                "if [ -L $path ]; then echo 'Diretório Stomo não pode ser link simbólico.' >&2; exit 1; fi; " +
+                    "mkdir -p $path && " +
+                    "chown $uid:$uid $path && " +
+                    "chmod 0700 $path && " +
+                    "chcon --reference=${shellQuote(appFilesDir.absolutePath)} $path"
+            ),
+            emptyMap(),
+            onLog
+        )
+    }
+
+    private fun requireRoot(onLog: (String) -> Unit) {
+        try {
+            runRootProcess(
+                listOf("/system/bin/sh", "-c", "test \"$(id -u)\" = 0"),
+                emptyMap(),
+                onLog
+            )
+            onLog("[OK] Root obrigatório concedido.")
+        } catch (error: Exception) {
+            throw SecurityException("O acesso root é obrigatório para extrair e compilar a ROM.", error)
         }
     }
 
@@ -873,15 +916,6 @@ class StomoEngine(private val context: Context) {
             throw IllegalArgumentException("Seleção de pacote inválida: $name")
         }
         return selected
-    }
-
-    private fun setWorkspacePermissions(file: File, isDirectory: Boolean) {
-        file.setReadable(true, false)
-        file.setWritable(true, true)
-        file.setExecutable(
-            isDirectory || file.extension.equals("sh", ignoreCase = true),
-            false
-        )
     }
 
     private fun shellQuote(value: String): String =

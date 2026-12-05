@@ -50,8 +50,6 @@
     <string name="opt_drm_fix_desc">Evita fallos multimedia con bootloader desbloqueado</string>
     <string name="opt_wallpapers">Estandarizar Wallpapers</string>
     <string name="opt_wallpapers_desc">Clona wallpaper base conservando fechas originales</string>
-    <string name="opt_root_permissions">Preservar permisos usando root</string>
-    <string name="opt_root_permissions_desc">Necesario para copiar propietario y permisos Android antes de compilar las particiones</string>
     <string name="opt_vbmeta">Parchear Imágenes VBMeta</string>
     <string name="opt_vbmeta_desc">Desactiva dm-verity y verification (0x03)</string>
     <string name="btn_start_build">Iniciar Build Stomo</string>
@@ -74,5 +72,5 @@
     <string name="notification_title_complete">Compilación completada</string>
     <string name="notification_title_stopped">Compilación detenida</string>
     <string name="startup_root_granted">Permiso root concedido.</string>
-    <string name="startup_root_denied">No se concedió acceso root; compilar la ROM requiere root.</string>
+    <string name="startup_root_denied">Se requiere acceso root para compilar una ROM.</string>
 </resources>

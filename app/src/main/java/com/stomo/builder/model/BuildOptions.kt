@@ -18,8 +18,7 @@ data class BuildOptions(
     val optXmlGames: Boolean = true,
     val optRemoveOemCrypto: Boolean = true,
     val fixWallpapers: Boolean = true,
-    val patchVbmeta: Boolean = true,
-    val preservePermissionsWithRoot: Boolean = false
+    val patchVbmeta: Boolean = true
 ) : Serializable {
     fun toEnvironmentMap(): Map<String, String> = mapOf(
         "PATCH_CAPTURA_TELA" to if (patchScreenCapture) "1" else "0",

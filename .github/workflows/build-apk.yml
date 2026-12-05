@@ -23,10 +23,10 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Set up Android SDK 35 for Apktool DEX
+      - name: Set up Android SDK 34 and 35
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platforms;android-35 build-tools;35.0.0'
+          packages: 'platforms;android-34 platforms;android-35 build-tools;34.0.0 build-tools;35.0.0'
           accept-android-sdk-licenses: true
 
       - name: Cache Native Binaries & Apktool
@@ -57,10 +57,36 @@ jobs:
           ./gradlew test :brut.apktool:apktool-cli:shadowJar --no-daemon
         working-directory: apktool-upstream
 
+      - name: Test framework and services patches with repository fixtures
+        run: |
+          set -euo pipefail
+          RAW_JAR=$(find "$GITHUB_WORKSPACE/apktool-upstream/brut.apktool/apktool-cli/build/libs/" \
+            -maxdepth 1 -type f -name "*.jar" \
+            ! -name "*-sources.jar" ! -name "*-javadoc.jar" | sort | head -n 1)
+          test -s "$RAW_JAR"
+
+          TEST_ROOT=$(mktemp -d "$RUNNER_TEMP/stomo-jar-tests.XXXXXX")
+          WORK_DIR="$TEST_ROOT/work"
+          mkdir -p "$WORK_DIR/system/framework"
+          cp extras/framework.jar "$WORK_DIR/system/framework/framework.jar"
+          cp extras/services.jar "$WORK_DIR/system/framework/services.jar"
+
+          STOMO_WORK_DIR="$WORK_DIR" \
+          STOMO_APKTOOL_JAR="$RAW_JAR" \
+          STOMO_DALVIKVM="$(command -v java)" \
+          STOMO_ZIP_BIN="$(command -v zip)" \
+            bash app/src/main/assets/scripts/00-patch_stomo_unificado.sh "$WORK_DIR" \
+              | tee "$TEST_ROOT/patch.log"
+
+          test -s "$WORK_DIR/system/framework/framework.jar"
+          test -s "$WORK_DIR/system/framework/services.jar"
+          grep -Eq '^\[SUCESSO\] [1-9][0-9]* patches aplicados em framework\.jar\.$' "$TEST_ROOT/patch.log"
+          grep -Eq '^\[SUCESSO\] [1-9][0-9]* patches aplicados em services\.jar\.$' "$TEST_ROOT/patch.log"
+
       - name: Convert latest Apktool to Android DEX
         run: |
           set -euo pipefail
-          RAW_JAR=$(find apktool-upstream/brut.apktool/apktool-cli/build/libs/ \
+          RAW_JAR=$(find "$GITHUB_WORKSPACE/apktool-upstream/brut.apktool/apktool-cli/build/libs/" \
             -maxdepth 1 -type f -name "*.jar" \
             ! -name "*-sources.jar" ! -name "*-javadoc.jar" | sort | head -n 1)
           test -s "$RAW_JAR"

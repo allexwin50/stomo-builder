@@ -663,7 +663,6 @@ EOF
     :cond_file
     new-instance v2, Ljava/util/HashMap;
     invoke-direct {v2}, Ljava/util/HashMap;-><init>()V
-    :try_start_0
     new-instance v3, Ljava/io/FileReader;
     invoke-direct {v3, v0}, Ljava/io/FileReader;-><init>(Ljava/io/File;)V
     new-instance v1, Ljava/io/BufferedReader;
@@ -720,13 +719,7 @@ EOF
     goto :goto_read
     :cond_done
     invoke-virtual {v1}, Ljava/io/BufferedReader;->close()V
-    :try_end_0
-    .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end_0} :catch_0
     return-object v2
-    :catch_0
-    move-exception v3
-    const/4 v0, 0x0
-    return-object v0
 .end method
 .method private static setField(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
     .locals 2
