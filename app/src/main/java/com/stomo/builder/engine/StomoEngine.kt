@@ -18,9 +18,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import java.util.zip.Deflater
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 
 data class AddonPackageCatalog(
     val androidVersions: List<String>,
@@ -314,7 +311,7 @@ class StomoEngine(private val context: Context) {
                 throw IllegalStateException("Não foi possível criar o diretório de saída Downloads/STOMO_BUILD.")
             }
             val finalZip = File(downloadsDir, finalFilename)
-            onLog("Empacotando a Stock sem super, as quatro imagens novas e os scripts em ${finalZip.absolutePath}...")
+            onLog("Empacotando sem compressão a Stock sem super, as quatro imagens novas e os scripts em ${finalZip.absolutePath}...")
             try {
                 zipDirectory(romOutputDir, finalZip)
             } catch (e: Exception) {
@@ -937,16 +934,7 @@ class StomoEngine(private val context: Context) {
         "'" + value.replace("'", "'\\''") + "'"
 
     private fun zipDirectory(sourceDir: File, zipFile: File) {
-        ZipOutputStream(FileOutputStream(zipFile).buffered()).use { zos ->
-            zos.setLevel(Deflater.BEST_SPEED)
-            sourceDir.walkTopDown().filter { it.isFile }.forEach { file ->
-                checkBuildCancellation()
-                val relPath = file.relativeTo(sourceDir).path
-                zos.putNextEntry(ZipEntry(relPath))
-                file.inputStream().use { copyWithCancellation(it, zos) }
-                zos.closeEntry()
-            }
-        }
+        writeStoredZipDirectory(sourceDir, zipFile, ::checkBuildCancellation)
     }
 
     private fun copyWithCancellation(input: InputStream, output: OutputStream) {
