@@ -75,6 +75,7 @@ jobs:
           STOMO_APKTOOL_JAR="$RAW_JAR" \
           STOMO_DALVIKVM="$(command -v java)" \
           STOMO_ZIP_BIN="$(command -v zip)" \
+          HEAP_SERVICES="-Xmx3g" \
             bash app/src/main/assets/scripts/00-patch_stomo_unificado.sh "$WORK_DIR" \
               | tee "$TEST_ROOT/patch.log"
 
