@@ -18,7 +18,7 @@
 # Opções do pack:
 #   --raw | --sparse           formato da saída (padrão: raw)
 #   --rw | --ro                ext4: leitura/escrita ou somente leitura (padrão: ro)
-#   --size <bytes>             tamanho fixo (ext4/f2fs); sem isso, calcula automático
+#   --size <bytes>             limite EROFS; tamanho fixo ext4/f2fs; sem isso, automático
 #   --shrink                   ext4: reduz a imagem ao mínimo (resize2fs -M)
 #   --comp <lz4hc|lz4|lzma>    erofs: algoritmo (padrão: lz4hc)
 #   --level <0-9>              erofs: nível de compressão (padrão: 9)
@@ -151,7 +151,19 @@ do_pack() {
       EXTRA=""
       [ -f "$CTX" ] && EXTRA="$EXTRA --file-contexts=$CTX"
       mkfs.erofs -z"$COMP,$LEVEL" -T "$TS" --mount-point="/$PART" \
-        --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou" ;;
+        --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou"
+      if [ -n "$SIZE" ] && [ "$(stat -c '%s' "$RAWOUT")" -gt "$SIZE" ]; then
+        if [ "$COMP" = lz4hc ]; then
+          info "EROFS excedeu o limite de $SIZE bytes; tentando compressão máxima."
+          rm -f "$RAWOUT" || die "não foi possível recriar a imagem EROFS"
+          mkfs.erofs -zlz4hc,12 -C65536 -Efragments,ztailpacking \
+            -T "$TS" --mount-point="/$PART" --fs-config-file="$FSCONF" \
+            $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs com compressão máxima falhou"
+        fi
+        ACTUAL_SIZE="$(stat -c '%s' "$RAWOUT")"
+        [ "$ACTUAL_SIZE" -le "$SIZE" ] ||
+          die "imagem EROFS excede o limite da partição ($ACTUAL_SIZE > $SIZE bytes), mesmo com compressão máxima"
+      fi ;;
 
     ext4)
       need mke2fs e2fsdroid
