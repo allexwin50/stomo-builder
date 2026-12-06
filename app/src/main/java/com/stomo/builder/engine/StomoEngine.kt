@@ -458,7 +458,8 @@ class StomoEngine(private val context: Context) {
             runRootProcess(
                 listOf("/system/bin/sh", configured.absolutePath),
                 env,
-                onLog
+                onLog,
+                additionalPathEntries = listOf(romToolDir.absolutePath)
             )
         } finally {
             if (configured.exists() && !configured.delete()) {
@@ -519,21 +520,22 @@ class StomoEngine(private val context: Context) {
         command: List<String>,
         env: Map<String, String>,
         onLog: (String) -> Unit,
-        allowDuringCancellation: Boolean = false
+        allowDuringCancellation: Boolean = false,
+        additionalPathEntries: List<String> = emptyList()
     ) {
+        val rootPath = listOf(
+            "/system/bin",
+            "/system/xbin",
+            "/system_ext/bin",
+            "/product/bin",
+            "/vendor/bin",
+            "/vendor/xbin",
+            "/apex/com.android.art/bin",
+            "/apex/com.android.runtime/bin"
+        ) + additionalPathEntries + nativeLibDir
         val rootEnv = env + mapOf(
             "LD_LIBRARY_PATH" to nativeLibDir,
-            "PATH" to listOf(
-                "/system/bin",
-                "/system/xbin",
-                "/system_ext/bin",
-                "/product/bin",
-                "/vendor/bin",
-                "/vendor/xbin",
-                "/apex/com.android.art/bin",
-                "/apex/com.android.runtime/bin",
-                nativeLibDir
-            ).joinToString(File.pathSeparator)
+            "PATH" to rootPath.distinct().joinToString(File.pathSeparator)
         )
         val shellCommand = buildString {
             rootEnv.forEach { (key, value) ->
@@ -574,7 +576,11 @@ class StomoEngine(private val context: Context) {
                     .append(" ").append(shellQuote(destination))
             }
             val busybox = File(romToolDir, "busybox").absolutePath
-            listOf("awk", "dd", "du", "find", "od", "sed", "stat", "tr", "wc")
+            listOf(
+                "awk", "basename", "cat", "cp", "date", "dd", "dirname", "du",
+                "find", "grep", "head", "md5sum", "mkdir", "mv", "od", "rm",
+                "sed", "sort", "stat", "tail", "touch", "tr", "unzip", "wc", "xargs"
+            )
                 .forEach { applet ->
                     append(" && ln -sf ").append(shellQuote(busybox))
                         .append(" ").append(shellQuote(File(romToolDir, applet).absolutePath))

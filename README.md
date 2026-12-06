@@ -23,6 +23,7 @@ O ícone do app é adaptativo e inclui uma camada monocromática para ícones te
 O app usa o `extras/00-patch_stomo_unificado.sh` enviado, sem editar o arquivo original; a cópia nos assets é byte a byte idêntica. Como as configurações desse script são declarações fixas, cada build cria uma cópia temporária e substitui somente os valores dessas declarações conforme as opções selecionadas. O script original e seus métodos permanecem intactos.
 
 As opções incluem os patches de captura de tela, Games Spoof v5, downgrade, assinatura e confiança runtime, além da lista `BYPASS_PACKAGES`, exclusões da busca, heaps de cada JAR, modo de verificação e limpeza de caches `.odex`/`.vdex`/`.art`/`.fsv_meta`. Os valores padrão correspondem aos valores do script: os métodos originalmente ativos continuam ativos e as duas limpezas e o bypass avançado de SigningDetails continuam desativados.
+O app disponibiliza applets do BusyBox já empacotado no `PATH` do patch para suprir comandos que faltem na ROM; o `dalvikvm` vem do Android, e Apktool/ZIP são fornecidos pelo próprio app.
 
 ## Pacotes Stomo Base e Stomo Devices
 
