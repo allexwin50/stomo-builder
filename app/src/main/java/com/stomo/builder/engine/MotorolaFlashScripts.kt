@@ -112,13 +112,11 @@ object MotorolaFlashScripts {
             }
         }
         partitionSizesBySlot.forEach { (partition, _) ->
-            slots.forEach { slot ->
-                appendCommand(
-                    this,
-                    MotorolaFlashStep("flash", "${partition}_$slot", "$partition.img", null),
-                    onLog
-                )
-            }
+            appendCommand(
+                this,
+                MotorolaFlashStep("flash", partition, "$partition.img", null),
+                onLog
+            )
         }
         appendLine("fastboot reboot")
     }

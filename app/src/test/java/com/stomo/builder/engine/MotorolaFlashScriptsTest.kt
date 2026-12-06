@@ -45,14 +45,10 @@ class MotorolaFlashScriptsTest {
                 "fastboot create-logical-partition system_ext_b 700000000",
                 "fastboot create-logical-partition vendor_a 600000000",
                 "fastboot create-logical-partition vendor_b 600000000",
-                "fastboot flash product_a product.img",
-                "fastboot flash product_b product.img",
-                "fastboot flash system_a system.img",
-                "fastboot flash system_b system.img",
-                "fastboot flash system_ext_a system_ext.img",
-                "fastboot flash system_ext_b system_ext.img",
-                "fastboot flash vendor_a vendor.img",
-                "fastboot flash vendor_b vendor.img",
+                "fastboot flash product product.img",
+                "fastboot flash system system.img",
+                "fastboot flash system_ext system_ext.img",
+                "fastboot flash vendor vendor.img",
                 "fastboot reboot"
             ),
             commands
