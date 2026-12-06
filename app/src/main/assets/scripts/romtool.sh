@@ -18,7 +18,7 @@
 # Opções do pack:
 #   --raw | --sparse           formato da saída (padrão: raw)
 #   --rw | --ro                ext4: leitura/escrita ou somente leitura (padrão: ro)
-#   --size <bytes>             limite EROFS; tamanho fixo ext4/f2fs; sem isso, automático
+#   --size <bytes>             tamanho ext4/f2fs; sem isso, dimensiona pelo conteúdo
 #   --shrink                   ext4: reduz a imagem ao mínimo (resize2fs -M)
 #   --comp <lz4hc|lz4|lzma>    erofs: algoritmo (padrão: lz4hc)
 #   --level <0-9>              erofs: nível de compressão (padrão: 9)
@@ -151,19 +151,7 @@ do_pack() {
       EXTRA=""
       [ -f "$CTX" ] && EXTRA="$EXTRA --file-contexts=$CTX"
       mkfs.erofs -z"$COMP,$LEVEL" -T "$TS" --mount-point="/$PART" \
-        --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou"
-      if [ -n "$SIZE" ] && [ "$(stat -c '%s' "$RAWOUT")" -gt "$SIZE" ]; then
-        if [ "$COMP" = lz4hc ]; then
-          info "EROFS excedeu o limite de $SIZE bytes; tentando compressão máxima."
-          rm -f "$RAWOUT" || die "não foi possível recriar a imagem EROFS"
-          mkfs.erofs -zlz4hc,12 -C65536 -Efragments,ztailpacking \
-            -T "$TS" --mount-point="/$PART" --fs-config-file="$FSCONF" \
-            $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs com compressão máxima falhou"
-        fi
-        ACTUAL_SIZE="$(stat -c '%s' "$RAWOUT")"
-        [ "$ACTUAL_SIZE" -le "$SIZE" ] ||
-          die "imagem EROFS excede o limite da partição ($ACTUAL_SIZE > $SIZE bytes), mesmo com compressão máxima"
-      fi ;;
+        --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou" ;;
 
     ext4)
       need mke2fs e2fsdroid
@@ -184,6 +172,7 @@ do_pack() {
     f2fs)
       need mkfs.f2fs sload_f2fs
       [ -n "$SIZE" ] || SIZE=$(( USED + USED/4 + 96*1024*1024 ))  # f2fs exige mais folga
+      SIZE=$(( (SIZE + 4095) / 4096 * 4096 ))
       : > "$RAWOUT"; dd if=/dev/zero of="$RAWOUT" bs=1 count=0 seek="$SIZE" 2>/dev/null
       mkfs.f2fs -f -l "$PART" -O extra_attr,inode_checksum,sb_checksum,project_quota,compression \
         "$RAWOUT" >/dev/null 2>&1 || die "mkfs.f2fs falhou"

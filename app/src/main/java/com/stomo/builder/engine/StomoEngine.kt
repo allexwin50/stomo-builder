@@ -357,7 +357,17 @@ class StomoEngine(private val context: Context) {
             val firmwareDir = flashXml.parentFile
 
             onLog(">>> [9/11] Recompilando as quatro imagens como sparse...")
-            compilePartitionImages(partitionTypes, firmwareDir, fileContexts, onLog)
+            val rebuiltPartitionSizes = compilePartitionImages(
+                partitionTypes,
+                firmwareDir,
+                fileContexts,
+                onLog
+            )
+            val originalPartitionSizes = partitionTypes.mapKeys { (partition, _) ->
+                partition.removeSuffix("_a")
+            }.mapValues { (_, source) ->
+                source.originalSize
+            }
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val finalFilename = RomArchiveNaming.createFilename(
                 buildPropFile = File(extractedDir, "product/etc/build.prop"),
@@ -388,7 +398,13 @@ class StomoEngine(private val context: Context) {
             }
 
             onLog("Gerando scripts Fastboot .sh/.bat a partir dos XML da Stock...")
-            MotorolaFlashScripts.generate(listOf(flashXml, serviceXml), firmwareDir, onLog)
+            MotorolaFlashScripts.generate(
+                listOf(flashXml, serviceXml),
+                firmwareDir,
+                originalPartitionSizes,
+                rebuiltPartitionSizes,
+                onLog
+            )
 
             onLog(">>> [11/11] Recriando o ZIP da ROM...")
             if (!buildOutputDir.isDirectory && !buildOutputDir.mkdirs()) {
@@ -800,10 +816,11 @@ class StomoEngine(private val context: Context) {
         firmwareDir: File,
         fileContexts: File?,
         onLog: (String) -> Unit
-    ) {
+    ): Map<String, Long> {
+        val imageSizes = linkedMapOf<String, Long>()
         for ((partition, source) in partitionTypes) {
             checkBuildCancellation()
-            val (originalSize, fsType) = source
+            val fsType = source.fsType
             val partitionDir = File(extractedDir, partition.removeSuffix("_a"))
             val rawImage = File(imageWorkDir, "$partition.raw.img")
             val imageName = "${partition.removeSuffix("_a")}.img"
@@ -811,9 +828,6 @@ class StomoEngine(private val context: Context) {
             rawImage.delete()
             sparseImage.delete()
 
-            if (originalSize <= 0L || originalSize % 4096L != 0L) {
-                throw IllegalStateException("Tamanho inválido para recriar a partição $partition.")
-            }
             val filesystemName = when (fsType) {
                 FsType.EROFS -> "erofs"
                 FsType.EXT4 -> "ext4"
@@ -830,9 +844,7 @@ class StomoEngine(private val context: Context) {
                 partitionDir.absolutePath,
                 filesystemName,
                 rawImage.absolutePath,
-                "--raw",
-                "--size",
-                originalSize.toString()
+                "--raw"
             )
             if (fsType == FsType.EXT4) packArguments += "--ro"
             if (fsType == FsType.EROFS) {
@@ -840,19 +852,6 @@ class StomoEngine(private val context: Context) {
             }
             fileContexts?.let { packArguments += listOf("--contexts", it.absolutePath) }
             runRomTool(packArguments, onLog)
-
-            if (rawImage.length() > originalSize) {
-                throw IllegalStateException(
-                    "${rawImage.name} excede o tamanho original da partição ($originalSize bytes)."
-                )
-            }
-            if (rawImage.length() < originalSize) {
-                runRootProcess(
-                    listOf("truncate", "-s", originalSize.toString(), rawImage.absolutePath),
-                    emptyMap(),
-                    onLog
-                )
-            }
 
             if (!rawImage.isFile || rawImage.length() == 0L || rawImage.length() % 4096L != 0L) {
                 throw IllegalStateException("A imagem raw recompilada de $partition tem tamanho inválido.")
@@ -871,6 +870,7 @@ class StomoEngine(private val context: Context) {
             if (!isAndroidSparseImage(sparseImage)) {
                 throw IllegalStateException("${sparseImage.name} não contém um cabeçalho Android sparse válido.")
             }
+            imageSizes[partition.removeSuffix("_a")] = rawImage.length()
             onLog("[OK] ${sparseImage.name} gerada (${sparseImage.length()} bytes sparse).")
             deleteWorkspacePath(rawImage, onLog)
             // product/etc/build.prop is read after all images are rebuilt to name the final ZIP.
@@ -878,6 +878,7 @@ class StomoEngine(private val context: Context) {
                 deleteWorkspacePath(partitionDir, onLog)
             }
         }
+        return imageSizes
     }
 
     private fun deleteWorkspacePath(path: File, onLog: (String) -> Unit) {

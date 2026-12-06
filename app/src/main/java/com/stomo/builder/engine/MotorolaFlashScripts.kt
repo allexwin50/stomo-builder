@@ -18,13 +18,25 @@ private data class MotorolaFlashPlan(
 object MotorolaFlashScripts {
     private val rebuiltPartitions = listOf("product", "system", "system_ext", "vendor")
 
-    fun generate(xmlFiles: List<File>, outputDir: File, onLog: (String) -> Unit) {
+    fun generate(
+        xmlFiles: List<File>,
+        outputDir: File,
+        originalPartitionSizes: Map<String, Long>,
+        partitionSizes: Map<String, Long>,
+        onLog: (String) -> Unit
+    ) {
         require(xmlFiles.isNotEmpty()) { "Nenhum XML Motorola foi informado." }
         val plans = xmlFiles.map { it to parse(it) }
         plans.forEach { (xmlFile, plan) ->
             val name = xmlFile.nameWithoutExtension
-            writeScript(File(outputDir, "$name.sh"), renderShell(plan, onLog))
-            writeScript(File(outputDir, "$name.bat"), renderBatch(plan, onLog))
+            writeScript(
+                File(outputDir, "$name.sh"),
+                renderShell(plan, originalPartitionSizes, partitionSizes, onLog)
+            )
+            writeScript(
+                File(outputDir, "$name.bat"),
+                renderBatch(plan, originalPartitionSizes, partitionSizes, onLog)
+            )
         }
     }
 
@@ -55,20 +67,41 @@ object MotorolaFlashScripts {
 
     private fun renderShell(
         plan: MotorolaFlashPlan,
+        originalPartitionSizes: Map<String, Long>,
+        partitionSizes: Map<String, Long>,
         onLog: (String) -> Unit
-    ): String = renderCommands(plan.steps, onLog)
+    ): String = renderCommands(plan.steps, originalPartitionSizes, partitionSizes, onLog)
 
     private fun renderBatch(
         plan: MotorolaFlashPlan,
+        originalPartitionSizes: Map<String, Long>,
+        partitionSizes: Map<String, Long>,
         onLog: (String) -> Unit
-    ): String = renderCommands(plan.steps, onLog)
+    ): String = renderCommands(plan.steps, originalPartitionSizes, partitionSizes, onLog)
 
     internal fun renderCommands(
         steps: List<MotorolaFlashStep>,
+        originalPartitionSizes: Map<String, Long>,
+        partitionSizes: Map<String, Long>,
         onLog: (String) -> Unit
     ): String = buildString {
         steps.filterNot(::isSuperFlash).forEach { appendCommand(this, it, onLog) }
         appendLine("fastboot reboot fastboot")
+        val resizeCommands = rebuiltPartitions.mapNotNull { partition ->
+            val originalSize = originalPartitionSizes[partition]
+                ?: throw IllegalArgumentException("Tamanho original da partição $partition ausente.")
+            val size = partitionSizes[partition]
+                ?: throw IllegalArgumentException("Tamanho da imagem rebuilt/$partition.img ausente.")
+            require(size > 0L && size % 4096L == 0L) {
+                "Tamanho inválido para a imagem rebuilt/$partition.img: $size bytes."
+            }
+            if (size == originalSize) null else Triple(partition, originalSize, size)
+        }
+        (resizeCommands.filter { (_, originalSize, size) -> size < originalSize } +
+            resizeCommands.filter { (_, originalSize, size) -> size > originalSize })
+            .forEach { (partition, _, size) ->
+                appendLine("fastboot resize-logical-partition $partition $size")
+            }
         rebuiltPartitions.forEach { partition ->
             appendCommand(
                 this,

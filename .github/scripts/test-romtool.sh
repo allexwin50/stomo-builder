@@ -57,13 +57,11 @@ previous=""
 last=""
 fsconfig=""
 source=""
-high_compression=0
 for arg do
   previous="$last"
   last="$arg"
   case "$arg" in
     --fs-config-file=*) fsconfig="${arg#*=}" ;;
-    -C65536|-Efragments,ztailpacking|-zlz4hc,12) high_compression=1 ;;
   esac
 done
 printf 'mkfs.erofs %s\n' "$*" >> "$TEST_CALLS"
@@ -72,17 +70,7 @@ grep -Fq ' 0 0 ' "$fsconfig"
 grep -Fxq '/ 0 0 0755' "$fsconfig"
 grep -Fxq '/packed-erofs 0 0 0755' "$fsconfig"
 grep -Eq '^/packed-erofs/file with space\.txt [0-9]+ [0-9]+ 0644$' "$fsconfig"
-overflow=0
-case "${MOCK_EROFS_OVERFLOW:-0}" in
-  always) overflow=1 ;;
-  1) if [ "$high_compression" = 0 ]; then overflow=1; fi ;;
-esac
-if [ "$overflow" = 1 ]; then
-  "$TEST_TOOLS/write-signature" erofs "$previous"
-  dd if=/dev/zero of="$previous" bs=4096 count=2 conv=notrunc 2>/dev/null
-else
-  "$TEST_TOOLS/write-signature" erofs "$previous"
-fi
+"$TEST_TOOLS/write-signature" erofs "$previous"
 SH
 
 cat > "$TOOLS/mke2fs" <<'SH'
@@ -152,25 +140,10 @@ for filesystem in erofs ext4 f2fs; do
 
   TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
     sh "$ROMTOOL" pack "$TEST_ROOT/source" "$filesystem" "$TEST_ROOT/packed-$filesystem.img" \
-      --raw --size 1048576 >/dev/null
+      --raw >/dev/null
   packed_type="$(TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" sh "$ROMTOOL" detect "$TEST_ROOT/packed-$filesystem.img")"
   test "$packed_type" = "$filesystem"
 done
-
-MOCK_EROFS_OVERFLOW=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
-  sh "$ROMTOOL" pack "$TEST_ROOT/source" erofs "$TEST_ROOT/packed-erofs-retry.img" \
-    --raw --size 4096 >/dev/null
-test "$(stat -c '%s' "$TEST_ROOT/packed-erofs-retry.img")" -le 4096
-grep -Fq -- '-zlz4hc,12 -C65536 -Efragments,ztailpacking' "$TEST_CALLS"
-
-if overflow_log="$(MOCK_EROFS_OVERFLOW=always TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
-  sh "$ROMTOOL" pack "$TEST_ROOT/source" erofs "$TEST_ROOT/packed-erofs-overflow.img" \
-    --raw --size 4096 2>&1)"; then
-  echo "[ERRO] romtool aceitou uma imagem EROFS acima do limite." >&2
-  exit 1
-fi
-grep -Fq 'mesmo com compressão máxima' <<< "$overflow_log"
-test ! -e "$TEST_ROOT/packed-erofs-overflow.img"
 
 sparse_image="$TEST_ROOT/sparse.img"
 printf '\072\377\046\355' > "$sparse_image"
