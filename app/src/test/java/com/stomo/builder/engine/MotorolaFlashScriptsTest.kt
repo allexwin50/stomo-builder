@@ -14,10 +14,10 @@ class MotorolaFlashScriptsTest {
         )
 
         val partitionSizes = mapOf(
-            "product" to 4_000_000_000L,
-            "system" to 800_000_000L,
-            "system_ext" to 700_000_000L,
-            "vendor" to 600_000_000L
+            "product" to 4_096_000_000L,
+            "system" to 819_200_000L,
+            "system_ext" to 704_000_000L,
+            "vendor" to 602_112_000L
         )
         val commands = MotorolaFlashScripts.renderCommands(steps, partitionSizes) {}
             .lineSequence()
@@ -37,14 +37,14 @@ class MotorolaFlashScriptsTest {
                 "fastboot delete-logical-partition system_ext_b",
                 "fastboot delete-logical-partition vendor_a",
                 "fastboot delete-logical-partition vendor_b",
-                "fastboot create-logical-partition product_a 4000000000",
-                "fastboot create-logical-partition product_b 4000000000",
-                "fastboot create-logical-partition system_a 800000000",
-                "fastboot create-logical-partition system_b 800000000",
-                "fastboot create-logical-partition system_ext_a 700000000",
-                "fastboot create-logical-partition system_ext_b 700000000",
-                "fastboot create-logical-partition vendor_a 600000000",
-                "fastboot create-logical-partition vendor_b 600000000",
+                "fastboot create-logical-partition product_a 4096000000",
+                "fastboot create-logical-partition product_b 4096000000",
+                "fastboot create-logical-partition system_a 819200000",
+                "fastboot create-logical-partition system_b 819200000",
+                "fastboot create-logical-partition system_ext_a 704000000",
+                "fastboot create-logical-partition system_ext_b 704000000",
+                "fastboot create-logical-partition vendor_a 602112000",
+                "fastboot create-logical-partition vendor_b 602112000",
                 "fastboot flash product product.img",
                 "fastboot flash system system.img",
                 "fastboot flash system_ext system_ext.img",
