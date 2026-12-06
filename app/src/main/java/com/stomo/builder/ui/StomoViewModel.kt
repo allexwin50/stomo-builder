@@ -48,6 +48,10 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     val decompiledImagesDir: File
         get() = engine.decompiledImagesDir
 
+    suspend fun openDirectory(path: String) {
+        engine.openDirectory(path)
+    }
+
     var addonCatalog by mutableStateOf<AddonPackageCatalog?>(null)
         private set
     var isPreparingAddons by mutableStateOf(false)

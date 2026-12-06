@@ -176,6 +176,38 @@ class StomoEngine(private val context: Context) {
         return logFile
     }
 
+    suspend fun openDirectory(path: String) = withContext(Dispatchers.IO) {
+        require(
+            path == "/data/STOMO" ||
+                path == buildOutputDir.absolutePath ||
+                path == decompiledImagesDir.absolutePath
+        ) {
+            "Diretório fora dos caminhos permitidos."
+        }
+        val output = mutableListOf<String>()
+        runRootProcess(
+            listOf(
+                "/system/bin/am",
+                "start",
+                "-a",
+                "android.intent.action.VIEW",
+                "-d",
+                "file://$path",
+                "-t",
+                "resource/folder"
+            ),
+            emptyMap(),
+            { line -> output.add(line) }
+        )
+        val launchError = output.firstOrNull {
+            it.contains("Error:", ignoreCase = true) ||
+                it.contains("unable to resolve", ignoreCase = true)
+        }
+        if (launchError != null) {
+            throw IllegalStateException(launchError)
+        }
+    }
+
     suspend fun runFullBuild(
         stockUri: Uri,
         stomoBaseUri: Uri?,

@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
-import android.os.StrictMode
 import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -48,27 +47,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.stomo.builder.R
-import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-
-private fun openDirectory(context: android.content.Context, path: String): Boolean {
-    val intent = Intent(Intent.ACTION_VIEW)
-        .setDataAndType(Uri.fromFile(File(path)), "resource/folder")
-    val previousPolicy = StrictMode.getVmPolicy()
-    return try {
-        StrictMode.setVmPolicy(
-            StrictMode.VmPolicy.Builder().permitFileUriExposure().build()
-        )
-        context.startActivity(intent)
-        true
-    } catch (_: android.content.ActivityNotFoundException) {
-        false
-    } catch (_: SecurityException) {
-        false
-    } finally {
-        StrictMode.setVmPolicy(previousPolicy)
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -518,8 +498,12 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                         }
                         FilledTonalButton(
                             onClick = {
-                                if (!openDirectory(context, "/data/STOMO")) {
-                                    coroutineScope.launch {
+                                coroutineScope.launch {
+                                    try {
+                                        vm.openDirectory("/data/STOMO")
+                                    } catch (error: CancellationException) {
+                                        throw error
+                                    } catch (_: Exception) {
                                         snackbarHostState.showSnackbar(
                                             context.getString(R.string.directory_open_error, "/data/STOMO")
                                         )
@@ -539,8 +523,12 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                     ) {
                         FilledTonalButton(
                             onClick = {
-                                if (!openDirectory(context, vm.buildOutputDir.absolutePath)) {
-                                    coroutineScope.launch {
+                                coroutineScope.launch {
+                                    try {
+                                        vm.openDirectory(vm.buildOutputDir.absolutePath)
+                                    } catch (error: CancellationException) {
+                                        throw error
+                                    } catch (_: Exception) {
                                         snackbarHostState.showSnackbar(
                                             context.getString(
                                                 R.string.directory_open_error,
@@ -559,8 +547,12 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                         }
                         FilledTonalButton(
                             onClick = {
-                                if (!openDirectory(context, vm.decompiledImagesDir.absolutePath)) {
-                                    coroutineScope.launch {
+                                coroutineScope.launch {
+                                    try {
+                                        vm.openDirectory(vm.decompiledImagesDir.absolutePath)
+                                    } catch (error: CancellationException) {
+                                        throw error
+                                    } catch (_: Exception) {
                                         snackbarHostState.showSnackbar(
                                             context.getString(
                                                 R.string.directory_open_error,
