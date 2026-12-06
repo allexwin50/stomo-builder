@@ -67,6 +67,7 @@ done
 printf 'mkfs.erofs %s\n' "$*" >> "$TEST_CALLS"
 test -n "$fsconfig"
 grep -Fq ' 0 0 ' "$fsconfig"
+grep -Fxq '/ 0 0 0755' "$fsconfig"
 grep -Fxq '/packed-erofs 0 0 0755' "$fsconfig"
 grep -Eq '^/packed-erofs/file with space\.txt [0-9]+ [0-9]+ 0644$' "$fsconfig"
 "$TEST_TOOLS/write-signature" erofs "$previous"

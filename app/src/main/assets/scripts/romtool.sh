@@ -64,6 +64,7 @@ gen_fsconfig() {  # <pasta> <nome_particao> <saida>
   source_dir="$1"
   partition="$2"
   ( cd "$source_dir" || exit 1
+    printf '/ 0 0 0755\n'
     printf '/%s 0 0 0755\n' "$partition"
     find . -mindepth 1 -print | sed 's|^\./||' | while IFS= read -r p; do
       [ -n "$p" ] || continue
