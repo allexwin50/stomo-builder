@@ -119,6 +119,14 @@ do_unpack() {
       else die "precisa de extract.f2fs ou dump.f2fs"; fi ;;
     *) die "formato não reconhecido (pode ser boot/vbmeta/super: use lpunpack para super)";;
   esac
+
+    # O extract.erofs pode preservar o nome da partição (ex.: product_a)
+    # como diretório raiz da extração. A árvore precisa começar em etc/, app/
+    # etc., igual ao mountpoint real da partição.
+    if [ -d "$OUT/$NAME" ]; then
+      cp -a "$OUT/$NAME"/. "$OUT"/ || die "falha ao normalizar a raiz extraída"
+      rm -rf "$OUT/$NAME"
+    fi
   info "extraído em: $OUT"
 }
 
