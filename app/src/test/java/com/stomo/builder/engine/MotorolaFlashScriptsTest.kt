@@ -26,7 +26,8 @@ class MotorolaFlashScriptsTest {
                 "fastboot flash product product.img",
                 "fastboot flash system system.img",
                 "fastboot flash system_ext system_ext.img",
-                "fastboot flash vendor vendor.img"
+                "fastboot flash vendor vendor.img",
+                "fastboot reboot"
             ),
             commands
         )

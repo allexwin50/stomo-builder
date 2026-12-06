@@ -76,6 +76,7 @@ object MotorolaFlashScripts {
                 onLog
             )
         }
+        appendLine("fastboot reboot")
     }
 
     private fun isSuperFlash(step: MotorolaFlashStep): Boolean =

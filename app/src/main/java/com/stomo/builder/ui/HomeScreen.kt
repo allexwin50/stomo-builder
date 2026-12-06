@@ -491,58 +491,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             }
                         }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilledTonalButton(
-                            onClick = {
-                                coroutineScope.launch {
-                                    try {
-                                        vm.openDirectory(vm.projectDir.absolutePath)
-                                    } catch (error: CancellationException) {
-                                        throw error
-                                    } catch (_: Exception) {
-                                        snackbarHostState.showSnackbar(
-                                            context.getString(
-                                                R.string.directory_open_error,
-                                                vm.projectDir.absolutePath
-                                            )
-                                        )
-                                    }
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.FolderOpen, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.btn_open_project), maxLines = 1)
-                        }
-                        FilledTonalButton(
-                            onClick = {
-                                coroutineScope.launch {
-                                    try {
-                                        vm.openDirectory(vm.buildOutputDir.absolutePath)
-                                    } catch (error: CancellationException) {
-                                        throw error
-                                    } catch (_: Exception) {
-                                        snackbarHostState.showSnackbar(
-                                            context.getString(
-                                                R.string.directory_open_error,
-                                                vm.buildOutputDir.absolutePath
-                                            )
-                                        )
-                                    }
-                                }
-                            },
-                            enabled = vm.buildOutputDir.isDirectory,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.FolderOpen, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.btn_open_build_folder), maxLines = 1)
-                        }
-                    }
                     FilledTonalButton(
                         onClick = vm::toggleBuildPause,
                         enabled = vm.isBuilding && !vm.isCancellingBuild,
