@@ -55,8 +55,20 @@ cat > "$TOOLS/mkfs.erofs" <<'SH'
 #!/bin/sh
 previous=""
 last=""
-for arg do previous="$last"; last="$arg"; done
+fsconfig=""
+source=""
+for arg do
+  previous="$last"
+  last="$arg"
+  case "$arg" in
+    --fs-config-file=*) fsconfig="${arg#*=}" ;;
+  esac
+done
 printf 'mkfs.erofs %s\n' "$*" >> "$TEST_CALLS"
+test -n "$fsconfig"
+grep -Fq ' 0 0 ' "$fsconfig"
+grep -Fxq '/packed-erofs 0 0 0755' "$fsconfig"
+grep -Eq '^/packed-erofs/file with space\.txt [0-9]+ [0-9]+ 0644$' "$fsconfig"
 "$TEST_TOOLS/write-signature" erofs "$previous"
 SH
 
@@ -96,6 +108,8 @@ chmod +x "$TOOLS"/*
 make_image() {
   "$TOOLS/write-signature" "$1" "$2"
 }
+
+printf 'test\n' > "$TEST_ROOT/source/file with space.txt"
 
 for filesystem in erofs ext4 f2fs; do
   image="$TEST_ROOT/$filesystem.img"

@@ -61,11 +61,24 @@ to_raw() {  # imprime o caminho da imagem raw (converte se for sparse)
 # ---------- fs_config a partir de uma árvore -------------------------------
 # formato: caminho uid gid modo   (como o fs_config do AOSP)
 gen_fsconfig() {  # <pasta> <nome_particao> <saida>
-  ( cd "$1" || exit 1
-    echo "$2 0 0 0755"
-    find . -mindepth 1 | sed 's|^\./||' | while IFS= read -r p; do
-      set -- $(stat -c '%u %g %a' "$p" 2>/dev/null) "$p"
-      printf '%s/%s %s %s 0%s\n' "$PART" "$4" "$1" "$2" "$3"
+  source_dir="$1"
+  partition="$2"
+  ( cd "$source_dir" || exit 1
+    printf '/%s 0 0 0755\n' "$partition"
+    find . -mindepth 1 -print | sed 's|^\./||' | while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      set -f
+      stat_values="$(stat -c '%u %g %a' "$p" 2>/dev/null)" || stat_values="0 0 755"
+      set -- $stat_values
+      uid="${1:-0}"
+      gid="${2:-0}"
+      mode="${3:-755}"
+      case "$mode" in
+        755|775|777|700|750|711|555|444|000) mode="0$mode" ;;
+        *[!0-9]*) mode="0755" ;;
+        *) mode="0$mode" ;;
+      esac
+      printf '/%s/%s %s %s %s\n' "$partition" "$p" "$uid" "$gid" "$mode"
     done ) > "$3"
 }
 
