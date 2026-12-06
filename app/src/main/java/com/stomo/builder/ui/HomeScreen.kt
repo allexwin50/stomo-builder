@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -106,6 +107,9 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     val basePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         vm.onSelectStomoBase(uri)
     }
+    val decompiledFolderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) {}
 
     LaunchedEffect(vm.logs.size) {
         if (vm.logs.isNotEmpty() && consoleFollowTail && !consolePointerPressed) {
@@ -442,6 +446,44 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                     )
                                 }
                             }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = vm::toggleBuildPause,
+                            enabled = vm.isBuilding && !vm.isCancellingBuild,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                if (vm.isBuildPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                contentDescription = null
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                stringResource(
+                                    if (vm.isBuildPaused) R.string.btn_resume_build
+                                    else R.string.btn_pause_build
+                                ),
+                                maxLines = 1
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                val initialUri = DocumentsContract.buildTreeDocumentUri(
+                                    "com.android.externalstorage.documents",
+                                    "primary:Download/STOMO_BUILD/decompiled"
+                                )
+                                decompiledFolderPicker.launch(initialUri)
+                            },
+                            enabled = vm.decompiledImagesDir.isDirectory,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.btn_open_decompiled), maxLines = 1)
                         }
                     }
                 }

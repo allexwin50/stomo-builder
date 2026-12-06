@@ -16,6 +16,7 @@ import com.stomo.builder.engine.StomoEngine
 import com.stomo.builder.model.BuildOptions
 import com.stomo.builder.service.BuildRuntime
 import com.stomo.builder.service.BuildForegroundService
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -39,7 +40,11 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     var isBuilding by mutableStateOf(false)
     var isCancellingBuild by mutableStateOf(false)
         private set
+    var isBuildPaused by mutableStateOf(false)
+        private set
     val logs = mutableStateListOf<String>()
+    val decompiledImagesDir: File
+        get() = engine.decompiledImagesDir
 
     var addonCatalog by mutableStateOf<AddonPackageCatalog?>(null)
         private set
@@ -73,6 +78,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
                 wasBuilding = progress.isBuilding
                 isBuilding = progress.isBuilding
                 isCancellingBuild = progress.isCancelling
+                isBuildPaused = progress.isPaused
                 if (observedLogVersion != progress.logVersion) {
                     logs.clear()
                     logs.addAll(BuildRuntime.logsSnapshot())
@@ -137,6 +143,14 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         getApplication<Application>().startService(
             Intent(getApplication(), BuildForegroundService::class.java)
                 .setAction(BuildForegroundService.ACTION_CANCEL)
+        )
+    }
+
+    fun toggleBuildPause() {
+        if (!isBuilding || isCancellingBuild) return
+        getApplication<Application>().startService(
+            Intent(getApplication(), BuildForegroundService::class.java)
+                .setAction(BuildForegroundService.ACTION_TOGGLE_PAUSE)
         )
     }
 

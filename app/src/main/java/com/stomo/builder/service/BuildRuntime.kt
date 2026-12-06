@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.update
 data class BuildProgress(
     val isBuilding: Boolean = false,
     val isCancelling: Boolean = false,
+    val isPaused: Boolean = false,
     val logVersion: Int = 0
 )
 
@@ -34,12 +35,26 @@ object BuildRuntime {
     }
 
     fun requestCancellation() {
-        mutableProgress.update { it.copy(isCancelling = true) }
+        mutableProgress.update { it.copy(isCancelling = true, isPaused = false) }
+    }
+
+    fun setPaused(paused: Boolean): Boolean {
+        while (true) {
+            val current = mutableProgress.value
+            if (!current.isBuilding || current.isCancelling) {
+                return false
+            }
+            if (current.isPaused == paused ||
+                mutableProgress.compareAndSet(current, current.copy(isPaused = paused))
+            ) {
+                return true
+            }
+        }
     }
 
     fun finish() {
         mutableProgress.update {
-            it.copy(isBuilding = false, isCancelling = false)
+            it.copy(isBuilding = false, isCancelling = false, isPaused = false)
         }
     }
 

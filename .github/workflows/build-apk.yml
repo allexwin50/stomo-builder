@@ -81,6 +81,7 @@ jobs:
           STOMO_WORK_DIR="$WORK_DIR" \
           STOMO_APKTOOL_JAR="$RAW_JAR" \
           STOMO_DALVIKVM="$(command -v java)" \
+          JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=8" \
           STOMO_ZIP_BIN="$(command -v zip)" \
           HEAP_SERVICES="-Xmx3g" \
             bash app/src/main/assets/scripts/00-patch_stomo_unificado.sh "$WORK_DIR" \
@@ -94,6 +95,8 @@ jobs:
           grep -Fq '[DECOMPILACAO] services.jar concluida.' "$TEST_ROOT/patch.log"
           grep -Fq '[RECOMPILACAO] framework.jar concluida.' "$TEST_ROOT/patch.log"
           grep -Fq '[RECOMPILACAO] services.jar concluida.' "$TEST_ROOT/patch.log"
+          grep -Eq '^\[RECOMPILACAO\]\[framework\.jar\] I: Using Apktool .* with 4 threads$' "$TEST_ROOT/patch.log"
+          grep -Eq '^\[RECOMPILACAO\]\[services\.jar\] I: Using Apktool .* with 4 threads$' "$TEST_ROOT/patch.log"
 
       - name: Convert latest Apktool to Android DEX
         run: |

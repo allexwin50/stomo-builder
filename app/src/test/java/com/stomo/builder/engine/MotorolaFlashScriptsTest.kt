@@ -5,7 +5,7 @@ import org.junit.Test
 
 class MotorolaFlashScriptsTest {
     @Test
-    fun replacesSuperSparseChunkFlashesWithFourRebuiltPartitionFlashes() {
+    fun replacesSuperSparseChunkFlashesWithUnsuffixedRebuiltPartitionFlashes() {
         val steps = listOf(
             MotorolaFlashStep("flash", "boot", "boot.img", null),
             MotorolaFlashStep("flash", "super", "super.img_sparsechunk.0", null),
@@ -23,10 +23,10 @@ class MotorolaFlashScriptsTest {
                 "fastboot flash boot boot.img",
                 "fastboot oem fb_mode_clear",
                 "fastboot reboot fastboot",
-                "fastboot flash product_a product_a.img",
-                "fastboot flash system_a system_a.img",
-                "fastboot flash system_ext_a system_ext_a.img",
-                "fastboot flash vendor_a vendor_a.img"
+                "fastboot flash product product.img",
+                "fastboot flash system system.img",
+                "fastboot flash system_ext system_ext.img",
+                "fastboot flash vendor vendor.img"
             ),
             commands
         )

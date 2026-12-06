@@ -16,7 +16,7 @@ private data class MotorolaFlashPlan(
 )
 
 object MotorolaFlashScripts {
-    private val rebuiltPartitions = listOf("product_a", "system_a", "system_ext_a", "vendor_a")
+    private val rebuiltPartitions = listOf("product", "system", "system_ext", "vendor")
 
     fun generate(xmlFiles: List<File>, outputDir: File, onLog: (String) -> Unit) {
         require(xmlFiles.isNotEmpty()) { "Nenhum XML Motorola foi informado." }

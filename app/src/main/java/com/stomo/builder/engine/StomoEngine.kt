@@ -18,6 +18,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 data class AddonPackageCatalog(
     val androidVersions: List<String>,
@@ -46,6 +48,16 @@ class StomoEngine(private val context: Context) {
     private val imageWorkDir = File(workRoot, "image_work")
     private val cancellationRequested = AtomicBoolean(false)
     private val runningProcess = AtomicReference<Process?>(null)
+    private val pauseLock = ReentrantLock()
+    private val resumedCondition = pauseLock.newCondition()
+    private var pauseRequested = false
+    val decompiledImagesDir = File(
+        File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            "STOMO_BUILD"
+        ),
+        "decompiled"
+    )
 
     private val zipBin = File(nativeLibDir, "libzip.so").absolutePath
     private val sevenZipBin = File(nativeLibDir, "lib7z.so").absolutePath
@@ -117,11 +129,20 @@ class StomoEngine(private val context: Context) {
 
     fun cancelBuild() {
         cancellationRequested.set(true)
+        resumeBuild()
         runningProcess.get()?.destroyForcibly()
+    }
+
+    fun setBuildPaused(paused: Boolean) {
+        pauseLock.withLock {
+            pauseRequested = paused
+            if (!paused) resumedCondition.signalAll()
+        }
     }
 
     fun resetBuildCancellation() {
         cancellationRequested.set(false)
+        setBuildPaused(false)
     }
 
     suspend fun runFullBuild(
@@ -266,6 +287,9 @@ class StomoEngine(private val context: Context) {
             } else {
                 onLog("[INFO] 03-fix_wallpapers.sh desativado pelas opções.")
             }
+
+            onLog("[INFO] Exportando as partições decompiladas para inspeção...")
+            exportDecompiledPartitions(onLog)
 
             val flashXml = findStockFile("flashfile.xml")
             val serviceXml = findStockFile("servicefile.xml")
@@ -634,7 +658,8 @@ class StomoEngine(private val context: Context) {
             val (originalSize, fsType) = source
             val partitionDir = File(extractedDir, partition.removeSuffix("_a"))
             val rawImage = File(imageWorkDir, "$partition.raw.img")
-            val sparseImage = File(firmwareDir, "$partition.img")
+            val imageName = "${partition.removeSuffix("_a")}.img"
+            val sparseImage = File(firmwareDir, imageName)
             rawImage.delete()
             sparseImage.delete()
 
@@ -743,6 +768,40 @@ class StomoEngine(private val context: Context) {
             throw IllegalStateException("Não foi possível remover o temporário ${path.name}.")
         }
         onLog("[LIMPEZA] Temporário removido: ${path.name}")
+    }
+
+    private fun exportDecompiledPartitions(onLog: (String) -> Unit) {
+        val parent = decompiledImagesDir.parentFile
+            ?: throw IllegalStateException("Diretório de exportação das imagens inválido.")
+        val stagingDir = File(parent, "${decompiledImagesDir.name}.tmp")
+        val sourceDirs = listOf("product", "system", "system_ext", "vendor")
+            .map { File(extractedDir, it) }
+        if (sourceDirs.any { !it.isDirectory }) {
+            onLog("[AVISO] Não foi possível exportar as partições extraídas: pastas incompletas.")
+            return
+        }
+        val script = buildString {
+            append("rm -rf ${shellQuote(stagingDir.absolutePath)} && ")
+            append("mkdir -p ${shellQuote(parent.absolutePath)} ${shellQuote(stagingDir.absolutePath)} && ")
+            append("cp -R")
+            sourceDirs.forEach { append(" ${shellQuote(it.absolutePath)}") }
+            append(" ${shellQuote(stagingDir.absolutePath)}/ && ")
+            append("chmod -R a+rX ${shellQuote(stagingDir.absolutePath)} && ")
+            append("rm -rf ${shellQuote(decompiledImagesDir.absolutePath)} && ")
+            append("mv ${shellQuote(stagingDir.absolutePath)} ${shellQuote(decompiledImagesDir.absolutePath)}")
+        }
+        try {
+            runRootProcess(listOf("/system/bin/sh", "-c", script), emptyMap(), onLog)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            onLog(
+                "[AVISO] Não foi possível exportar as partições decompiladas: " +
+                    "${error.message ?: "erro desconhecido"}"
+            )
+            return
+        }
+        onLog("[OK] Partições extraídas disponíveis em ${decompiledImagesDir.absolutePath}")
     }
 
     private fun cleanupTemporaryData(onLog: (String) -> Unit): Exception? {
@@ -948,8 +1007,22 @@ class StomoEngine(private val context: Context) {
     }
 
     private fun checkBuildCancellation() {
+        pauseLock.withLock {
+            while (pauseRequested && !cancellationRequested.get()) {
+                try {
+                    resumedCondition.await()
+                } catch (error: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw CancellationException("Build interrompida.").also { it.initCause(error) }
+                }
+            }
+        }
         if (cancellationRequested.get()) {
             throw CancellationException("Build cancelada pelo usuário.")
         }
+    }
+
+    private fun resumeBuild() {
+        setBuildPaused(false)
     }
 }

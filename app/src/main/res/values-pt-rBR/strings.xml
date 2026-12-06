@@ -56,6 +56,9 @@
     <string name="btn_building">Compilando Stomo ROM...</string>
     <string name="btn_cancel_build">Cancelar build</string>
     <string name="btn_cancelling_build">Cancelando build...</string>
+    <string name="btn_pause_build">Pausar</string>
+    <string name="btn_resume_build">Continuar</string>
+    <string name="btn_open_decompiled">Abrir imagens</string>
     <string name="confirm_start_build_title">Iniciar compilação da ROM?</string>
     <string name="confirm_start_build_message">A compilação pode levar vários minutos. Deseja continuar com a Stock ROM e as opções selecionadas?</string>
     <string name="confirm_cancel_build_title">Cancelar a compilação?</string>

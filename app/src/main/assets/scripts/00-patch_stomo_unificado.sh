@@ -911,7 +911,8 @@ process_jar() {
     fi
 
     echo " [*] Recompilando..."
-    run_apktool b -f "$WORK/jar" -o "$WORK/rebuilt.jar" >"$WORK/build.log" 2>&1 </dev/null
+    # Apktool 3.1 can fail smali assembly on high-core devices with its default 8 workers.
+    run_apktool b --jobs 4 -f "$WORK/jar" -o "$WORK/rebuilt.jar" >"$WORK/build.log" 2>&1 </dev/null
     _build_status=$?
     if [ "$_build_status" = "0" ]; then
         echo "[RECOMPILACAO] $label concluida."
