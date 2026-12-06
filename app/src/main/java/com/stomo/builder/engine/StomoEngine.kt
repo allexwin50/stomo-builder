@@ -317,9 +317,11 @@ class StomoEngine(private val context: Context) {
                 options.patchDowngrade ||
                 options.patchSignatureInstall ||
                 options.patchRuntimeTrust ||
-                options.patchFrameworkSignature
+                options.patchFrameworkSignature ||
+                options.cleanCompiledCache ||
+                options.cleanFrameworkCache
             if (hasJarPatches) {
-                runScript("00-patch_stomo_unificado.sh", scriptEnv, onLog, asRoot = true)
+                runPatchScript(options, scriptEnv, onLog)
             } else {
                 onLog("[INFO] 00-patch_stomo_unificado.sh desativado pelas opções.")
             }
@@ -431,6 +433,38 @@ class StomoEngine(private val context: Context) {
         val scriptFile = File(scriptsDir, scriptName)
         val command = listOf("/system/bin/sh", scriptFile.absolutePath, extractedDir.absolutePath)
         if (asRoot) runRootProcess(command, env, onLog) else runProcess(command, env, onLog)
+    }
+
+    private fun runPatchScript(
+        options: BuildOptions,
+        env: Map<String, String>,
+        onLog: (String) -> Unit
+    ) {
+        val source = File(scriptsDir, "00-patch_stomo_unificado.sh")
+        val configured = File(scriptsDir, ".00-patch_stomo_unificado.runtime.sh")
+        try {
+            configured.writeText(
+                PatchScriptConfigurator.configure(
+                    source.readText(),
+                    options,
+                    extractedDir
+                )
+            )
+            runRootProcess(
+                listOf("ln", "-sf", zipBin, File(scriptsDir, "zip").absolutePath),
+                emptyMap(),
+                onLog
+            )
+            runRootProcess(
+                listOf("/system/bin/sh", configured.absolutePath),
+                env,
+                onLog
+            )
+        } finally {
+            if (configured.exists() && !configured.delete()) {
+                onLog("[AVISO] Não foi possível remover o script temporário ${configured.absolutePath}.")
+            }
+        }
     }
 
     private fun runProcess(
@@ -563,11 +597,12 @@ class StomoEngine(private val context: Context) {
         }
         runRootProcess(
             listOf("/system/bin/sh", romToolScript.absolutePath) + arguments,
-            env
-        ) { line ->
-            onOutputLine?.invoke(line)
-            onLog(line)
-        }
+            env,
+            onLog = { line ->
+                onOutputLine?.invoke(line)
+                onLog(line)
+            }
+        )
     }
 
     private fun unpackWithRomTool(

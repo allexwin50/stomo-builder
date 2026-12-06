@@ -70,29 +70,36 @@ jobs:
 
           TEST_ROOT=$(mktemp -d "$RUNNER_TEMP/stomo-jar-tests.XXXXXX")
           WORK_DIR="$TEST_ROOT/work"
+          SCRIPT_DIR="$TEST_ROOT/script"
+          TOOLS_DIR="$TEST_ROOT/tools"
           mkdir -p "$WORK_DIR/system/framework"
+          mkdir -p "$SCRIPT_DIR" "$TOOLS_DIR"
           cp extras/framework.jar "$WORK_DIR/system/framework/framework.jar"
           cp extras/services.jar "$WORK_DIR/system/framework/services.jar"
+          cp "$RAW_JAR" "$SCRIPT_DIR/apktool.jar"
+          ln -s "$(command -v zip)" "$SCRIPT_DIR/zip"
+          cat > "$TOOLS_DIR/dalvikvm" <<'EOF'
+          #!/usr/bin/env bash
+          exec java "$@"
+          EOF
+          chmod +x "$TOOLS_DIR/dalvikvm"
+          sed \
+            -e "s|^BASE_DIR=.*|BASE_DIR='$WORK_DIR'|" \
+            -e "s|^HEAP_SERVICES=.*|HEAP_SERVICES='-Xmx3g'|" \
+            -e "s|^HEAP_FRAMEWORK=.*|HEAP_FRAMEWORK='-Xmx3g'|" \
+            app/src/main/assets/scripts/00-patch_stomo_unificado.sh \
+            > "$SCRIPT_DIR/00-patch_stomo_unificado.sh"
 
-          STOMO_WORK_DIR="$WORK_DIR" \
-          STOMO_APKTOOL_JAR="$RAW_JAR" \
-          STOMO_DALVIKVM="$(command -v java)" \
+          PATH="$TOOLS_DIR:$PATH" \
           JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=8" \
-          STOMO_ZIP_BIN="$(command -v zip)" \
-          HEAP_SERVICES="-Xmx3g" \
-            bash app/src/main/assets/scripts/00-patch_stomo_unificado.sh "$WORK_DIR" \
+            bash "$SCRIPT_DIR/00-patch_stomo_unificado.sh" \
               | tee "$TEST_ROOT/patch.log"
 
           test -s "$WORK_DIR/system/framework/framework.jar"
           test -s "$WORK_DIR/system/framework/services.jar"
-          grep -Eq '^\[SUCESSO\] [1-9][0-9]* patches aplicados em framework\.jar\.$' "$TEST_ROOT/patch.log"
-          grep -Eq '^\[SUCESSO\] [1-9][0-9]* patches aplicados em services\.jar\.$' "$TEST_ROOT/patch.log"
-          grep -Fq '[DECOMPILACAO] framework.jar concluida.' "$TEST_ROOT/patch.log"
-          grep -Fq '[DECOMPILACAO] services.jar concluida.' "$TEST_ROOT/patch.log"
-          grep -Fq '[RECOMPILACAO] framework.jar concluida.' "$TEST_ROOT/patch.log"
-          grep -Fq '[RECOMPILACAO] services.jar concluida.' "$TEST_ROOT/patch.log"
-          grep -Eq '^\[RECOMPILACAO\]\[framework\.jar\] I: Using Apktool .* with 4 threads$' "$TEST_ROOT/patch.log"
-          grep -Eq '^\[RECOMPILACAO\]\[services\.jar\] I: Using Apktool .* with 4 threads$' "$TEST_ROOT/patch.log"
+          test "$(grep -c '^\[SUCESSO\]' "$TEST_ROOT/patch.log")" -eq 2
+          unzip -tq "$WORK_DIR/system/framework/framework.jar"
+          unzip -tq "$WORK_DIR/system/framework/services.jar"
 
       - name: Convert latest Apktool to Android DEX
         run: |

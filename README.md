@@ -13,10 +13,16 @@ Você **não precisa baixar ou adicionar nenhum binário manualmente**. Cada pus
 As variantes Debug e Release são assinadas com a chave debug padrão do Android, então podem ser instaladas para testes. O Actions gera essa chave no runner; como ela não é uma chave permanente de distribuição, APKs de execuções diferentes podem não atualizar uma instalação existente. Para distribuição oficial com atualizações, configure uma keystore de release permanente como GitHub Actions Secrets; nunca armazene a chave ou suas senhas no repositório.
 
 O APK usa o Apktool DEX produzido pelo workflow em `assets/bin/apktool.jar`; não mantém uma cópia antiga junto dos scripts. `framework.jar` e `services.jar` são entradas de teste e não são empacotados no aplicativo.
-A recompilação dos JARs usa `dalvikvm` do Android, heap `-Xmx512m` para `services.jar` e `-Xmx768m` para `framework.jar`, sem limitar os jobs do Apktool.
+A recompilação dos JARs usa `dalvikvm` do Android; os heaps padrão são `-Xmx512m` para `services.jar` e `-Xmx768m` para `framework.jar`, ajustáveis nas opções do app. Os jobs do Apktool não são limitados.
 Os avisos e textos de licença das ferramentas nativas ficam em `assets/licenses`. Os binários enviados não incluem revisões exatas nem o código-fonte correspondente; antes de distribuir APKs publicamente, publique também essas fontes e seus scripts de build.
 
 O ícone do app é adaptativo e inclui uma camada monocromática para ícones temáticos do Android 13 ou superior.
+
+## Patches de framework e services
+
+O app usa o `extras/00-patch_stomo_unificado.sh` enviado, sem editar o arquivo original; a cópia nos assets é byte a byte idêntica. Como as configurações desse script são declarações fixas, cada build cria uma cópia temporária e substitui somente os valores dessas declarações conforme as opções selecionadas. O script original e seus métodos permanecem intactos.
+
+As opções incluem os patches de captura de tela, Games Spoof v5, downgrade, assinatura e confiança runtime, além da lista `BYPASS_PACKAGES`, exclusões da busca, heaps de cada JAR, modo de verificação e limpeza de caches `.odex`/`.vdex`/`.art`/`.fsv_meta`. Os valores padrão correspondem aos valores do script: os métodos originalmente ativos continuam ativos e as duas limpezas e o bypass avançado de SigningDetails continuam desativados.
 
 ## Pacotes Stomo Base e Stomo Devices
 

@@ -9,6 +9,9 @@ trap 'rm -rf "$TEST_ROOT"' EXIT
 for script in "$SCRIPTS_DIR"/*.sh; do
   bash -n "$script"
 done
+cmp "$ROOT_DIR/extras/00-patch_stomo_unificado.sh" \
+  "$SCRIPTS_DIR/00-patch_stomo_unificado.sh"
+sh -n "$SCRIPTS_DIR/00-patch_stomo_unificado.sh"
 sh -n "$SCRIPTS_DIR/romtool.sh"
 
 WORK_DIR="$TEST_ROOT/extracted"
