@@ -21,7 +21,6 @@ object MotorolaFlashScripts {
     fun generate(
         xmlFiles: List<File>,
         outputDir: File,
-        originalPartitionSizes: Map<String, Long>,
         partitionSizes: Map<String, Long>,
         onLog: (String) -> Unit
     ) {
@@ -31,11 +30,11 @@ object MotorolaFlashScripts {
             val name = xmlFile.nameWithoutExtension
             writeScript(
                 File(outputDir, "$name.sh"),
-                renderShell(plan, originalPartitionSizes, partitionSizes, onLog)
+                renderShell(plan, partitionSizes, onLog)
             )
             writeScript(
                 File(outputDir, "$name.bat"),
-                renderBatch(plan, originalPartitionSizes, partitionSizes, onLog)
+                renderBatch(plan, partitionSizes, onLog)
             )
         }
     }
@@ -67,47 +66,59 @@ object MotorolaFlashScripts {
 
     private fun renderShell(
         plan: MotorolaFlashPlan,
-        originalPartitionSizes: Map<String, Long>,
         partitionSizes: Map<String, Long>,
         onLog: (String) -> Unit
-    ): String = renderCommands(plan.steps, originalPartitionSizes, partitionSizes, onLog)
+    ): String = "#!/bin/sh\nset -e\n" + renderCommands(plan.steps, partitionSizes, onLog)
 
     private fun renderBatch(
         plan: MotorolaFlashPlan,
-        originalPartitionSizes: Map<String, Long>,
         partitionSizes: Map<String, Long>,
         onLog: (String) -> Unit
-    ): String = renderCommands(plan.steps, originalPartitionSizes, partitionSizes, onLog)
+    ): String = buildString {
+        appendLine("@echo off")
+        renderCommands(plan.steps, partitionSizes, onLog)
+            .lineSequence()
+            .filter(String::isNotBlank)
+            .forEach { command ->
+                appendLine(command)
+                appendLine("if errorlevel 1 exit /b 1")
+            }
+    }
 
     internal fun renderCommands(
         steps: List<MotorolaFlashStep>,
-        originalPartitionSizes: Map<String, Long>,
         partitionSizes: Map<String, Long>,
         onLog: (String) -> Unit
     ): String = buildString {
         steps.filterNot(::isSuperFlash).forEach { appendCommand(this, it, onLog) }
         appendLine("fastboot reboot fastboot")
-        val resizeCommands = rebuiltPartitions.mapNotNull { partition ->
-            val originalSize = originalPartitionSizes[partition]
-                ?: throw IllegalArgumentException("Tamanho original da partição $partition ausente.")
+        val partitionSizesBySlot = rebuiltPartitions.map { partition ->
             val size = partitionSizes[partition]
                 ?: throw IllegalArgumentException("Tamanho da imagem rebuilt/$partition.img ausente.")
             require(size > 0L && size % 4096L == 0L) {
                 "Tamanho inválido para a imagem rebuilt/$partition.img: $size bytes."
             }
-            if (size == originalSize) null else Triple(partition, originalSize, size)
+            partition to size
         }
-        (resizeCommands.filter { (_, originalSize, size) -> size < originalSize } +
-            resizeCommands.filter { (_, originalSize, size) -> size > originalSize })
-            .forEach { (partition, _, size) ->
-                appendLine("fastboot resize-logical-partition $partition $size")
+        val slots = listOf("a", "b")
+        partitionSizesBySlot.forEach { (partition, _) ->
+            slots.forEach { slot ->
+                appendLine("fastboot delete-logical-partition ${partition}_$slot")
             }
-        rebuiltPartitions.forEach { partition ->
-            appendCommand(
-                this,
-                MotorolaFlashStep("flash", partition, "$partition.img", null),
-                onLog
-            )
+        }
+        partitionSizesBySlot.forEach { (partition, size) ->
+            slots.forEach { slot ->
+                appendLine("fastboot create-logical-partition ${partition}_$slot $size")
+            }
+        }
+        partitionSizesBySlot.forEach { (partition, _) ->
+            slots.forEach { slot ->
+                appendCommand(
+                    this,
+                    MotorolaFlashStep("flash", "${partition}_$slot", "$partition.img", null),
+                    onLog
+                )
+            }
         }
         appendLine("fastboot reboot")
     }

@@ -26,7 +26,6 @@ data class AddonPackageCatalog(
 )
 
 private data class PartitionSourceInfo(
-    val originalSize: Long,
     val fsType: FsType
 )
 
@@ -284,14 +283,13 @@ class StomoEngine(private val context: Context) {
                 if (!imageFile.isFile) {
                     throw IllegalStateException("$partition.img não encontrada no slot _a de super.")
                 }
-                val originalSize = imageFile.length()
                 val partitionDir = File(extractedDir, partition.removeSuffix("_a")).apply { mkdirs() }
                 val fsType = unpackWithRomTool(imageFile, partitionDir, onLog)
                 onLog("[FS] $partition.img -> $fsType")
                 if (fsType == FsType.UNKNOWN) {
                     throw IllegalStateException("Tipo de filesystem desconhecido em $partition.img.")
                 }
-                partitionTypes[partition] = PartitionSourceInfo(originalSize, fsType)
+                partitionTypes[partition] = PartitionSourceInfo(fsType)
                 deleteWorkspacePath(imageFile, onLog)
             }
             deleteWorkspacePath(superWorkDir, onLog)
@@ -363,11 +361,6 @@ class StomoEngine(private val context: Context) {
                 fileContexts,
                 onLog
             )
-            val originalPartitionSizes = partitionTypes.mapKeys { (partition, _) ->
-                partition.removeSuffix("_a")
-            }.mapValues { (_, source) ->
-                source.originalSize
-            }
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val finalFilename = RomArchiveNaming.createFilename(
                 buildPropFile = File(extractedDir, "product/etc/build.prop"),
@@ -401,7 +394,6 @@ class StomoEngine(private val context: Context) {
             MotorolaFlashScripts.generate(
                 listOf(flashXml, serviceXml),
                 firmwareDir,
-                originalPartitionSizes,
                 rebuiltPartitionSizes,
                 onLog
             )
