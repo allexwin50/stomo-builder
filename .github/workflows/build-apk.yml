@@ -46,14 +46,7 @@ jobs:
           path: |
             app/src/main/assets/bin
             app/src/main/jniLibs/arm64-v8a
-          key: stomo-native-bins-v8
-
-      - name: Set up Android NDK for EROFS tools
-        if: steps.cache-bins.outputs.cache-hit != 'true'
-        uses: android-actions/setup-android@v3
-        with:
-          packages: ndk;27.2.12479018
-          accept-android-sdk-licenses: true
+          key: stomo-native-bins-v9-romtools-${{ hashFiles('.github/patches/*') }}
 
       - name: Checkout latest upstream Apktool
         uses: actions/checkout@v5
@@ -145,16 +138,43 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Fetch Prebuilt ARM64 Binaries & Apktool
+      - name: Bundle ARM64 Native Tools & Runtime Libraries
         if: steps.cache-bins.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update && sudo apt-get install -y \
-            autoconf automake binutils cmake curl git jq libtool ninja-build \
-            patchelf pkg-config xz-utils zstd
+            binutils curl patchelf xz-utils zstd
           mkdir -p app/src/main/assets/bin app/src/main/jniLibs/arm64-v8a /tmp/debs
           JNIDIR="$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
 
           test -s app/src/main/assets/bin/apktool.jar
+
+          install_uploaded_tool() {
+            SOURCE="$GITHUB_WORKSPACE/.github/patches/$1"
+            DESTINATION="$JNIDIR/$2"
+            if [ ! -s "$SOURCE" ]; then
+              echo "[ERRO] Uploaded native tool is missing: $SOURCE" >&2
+              exit 1
+            fi
+            cp "$SOURCE" "$DESTINATION"
+            chmod +x "$DESTINATION"
+            if ! readelf -h "$DESTINATION" | grep -q 'Machine:.*AArch64'; then
+              echo "[ERRO] Native tool is not an ARM64 executable: $SOURCE" >&2
+              exit 1
+            fi
+          }
+
+          install_uploaded_tool "busybox" "libbusybox.so"
+          install_uploaded_tool "e2fsdroid" "libe2fsdroid.so"
+          install_uploaded_tool "extract.erofs" "libextract.erofs.so"
+          install_uploaded_tool "extract.f2fs" "libextract.f2fs.so"
+          install_uploaded_tool "img2simg" "libimg2simg.so"
+          install_uploaded_tool "lpmake" "liblpmake.so"
+          install_uploaded_tool "mke2fs" "libmke2fs.so"
+          install_uploaded_tool "mkfs.erofs" "libmkfs.erofs.so"
+          install_uploaded_tool "mkfs.f2fs" "libmkfs.f2fs.so"
+          install_uploaded_tool "resize2fs" "libresize2fs.so"
+          install_uploaded_tool "simg2img" "libsimg2img.so"
+          install_uploaded_tool "sload_f2fs" "libsload.f2fs.so"
 
           # 1. 7-Zip (7zzs) ARM64 estatico oficial
           echo "Downloading 7-Zip ARM64..."
@@ -227,93 +247,10 @@ jobs:
             echo "[OK] Installed $DEST_NAME"
           }
 
-          copy_termux_tool "simg2img" "libsimg2img.so"
-          copy_termux_tool "img2simg" "libimg2simg.so"
           copy_termux_tool "lpunpack" "liblpunpack.so"
-          copy_termux_tool "mke2fs" "libmke2fs.so"
+          copy_termux_tool "debugfs" "libdebugfs.so"
+          copy_termux_tool "e2fsck" "libe2fsck.so"
           copy_termux_tool "zip" "libzip.so"
-
-          # Build mkfs.erofs and fsck.erofs for Android ARM64, with LZ4 support.
-          NDK="$ANDROID_HOME/ndk/27.2.12479018"
-          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
-          ANDROID_CC="$TOOLCHAIN/bin/aarch64-linux-android26-clang"
-          PREFIX="/tmp/erofs-android"
-          mkdir -p "$PREFIX/lib/pkgconfig"
-          curl -fL --retry 3 \
-            https://github.com/lz4/lz4/archive/refs/tags/v1.10.0.tar.gz \
-            -o /tmp/debs/lz4.tar.gz
-          tar -xzf /tmp/debs/lz4.tar.gz -C /tmp/debs
-          cmake -S /tmp/debs/lz4-1.10.0/build/cmake -B /tmp/lz4-build -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI=arm64-v8a \
-            -DANDROID_PLATFORM=android-26 \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX="$PREFIX" \
-            -DBUILD_SHARED_LIBS=OFF \
-            -DLZ4_BUILD_CLI=OFF \
-            -DLZ4_BUILD_LEGACY_LZ4C=OFF
-          cmake --build /tmp/lz4-build --target install --parallel 2
-          cat > "$PREFIX/lib/pkgconfig/liblz4.pc" <<EOF
-          prefix=$PREFIX
-          libdir=\${prefix}/lib
-          includedir=\${prefix}/include
-          Name: lz4
-          Description: LZ4 compression library
-          Version: 1.10.0
-          Libs: -L\${libdir} -llz4
-          Cflags: -I\${includedir}
-          EOF
-
-          SELINUX_PREFIX="/tmp/debs/ext_libandroid-selinux/data/data/com.termux/files/usr"
-          PCRE2_PREFIX="/tmp/debs/ext_pcre2/data/data/com.termux/files/usr"
-          mkdir -p "$PREFIX/include" "$PREFIX/lib"
-          if [ ! -d "$SELINUX_PREFIX/include/selinux" ] || \
-             [ ! -s "$SELINUX_PREFIX/lib/libandroid-selinux.so" ] || \
-             [ ! -s "$PCRE2_PREFIX/lib/libpcre2-8.so" ]; then
-            echo "[ERRO] Termux SELinux/PCRE2 development files are missing." >&2
-            exit 1
-          fi
-          cp -a "$SELINUX_PREFIX/include/selinux" "$PREFIX/include/"
-          cp "$PCRE2_PREFIX/include/pcre2.h" "$PREFIX/include/"
-          cp -L "$SELINUX_PREFIX/lib/libandroid-selinux.so" "$PREFIX/lib/"
-          cp -L "$PCRE2_PREFIX/lib/libpcre2-8.so" "$PREFIX/lib/"
-          ln -sf libandroid-selinux.so "$PREFIX/lib/libselinux.so"
-          cat > "$PREFIX/lib/pkgconfig/libselinux.pc" <<EOF
-          prefix=$PREFIX
-          libdir=\${prefix}/lib
-          includedir=\${prefix}/include
-          Name: libselinux
-          Description: Android SELinux label lookup library
-          Version: 14.0.0
-          Libs: -L\${libdir} -landroid-selinux -lpcre2-8
-          Cflags: -I\${includedir}
-          EOF
-
-          git clone --depth 1 --branch v1.8.10 \
-            https://github.com/erofs/erofs-utils.git /tmp/erofs-utils
-          cd /tmp/erofs-utils
-          git apply "$GITHUB_WORKSPACE/.github/patches/erofs-skip-host-selinux.patch"
-          ./autogen.sh
-          export CC="$ANDROID_CC"
-          export AR="$TOOLCHAIN/bin/llvm-ar"
-          export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
-          export STRIP="$TOOLCHAIN/bin/llvm-strip"
-          export CFLAGS="-O2 -D_FILE_OFFSET_BITS=64 -I$PREFIX/include"
-          export LDFLAGS="-L$PREFIX/lib"
-          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
-          export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
-          MAX_BLOCK_SIZE=4096 ./configure \
-            --host=aarch64-linux-android \
-            --prefix="$PREFIX" \
-            --enable-lz4 \
-            --with-selinux \
-            --disable-lzma \
-            --without-zlib \
-            --without-uuid
-          make -j2
-          cp mkfs/mkfs.erofs "$JNIDIR/libmkfserofs.so"
-          cp fsck/fsck.erofs "$JNIDIR/libfsckerofs.so"
-          cd "$GITHUB_WORKSPACE"
 
           MKE2FS_CONFIG=$(find /tmp/debs -type f -name mke2fs.conf -print -quit)
           if [ -z "$MKE2FS_CONFIG" ]; then
@@ -346,6 +283,7 @@ jobs:
           copy_runtime_library "libbz2.so.1.0" "libbz2.so"
           for package_dir in \
             /tmp/debs/ext_e2fsprogs /tmp/debs/ext_libuuid /tmp/debs/ext_libblkid \
+            /tmp/debs/ext_libcom_err /tmp/debs/ext_libext2fs /tmp/debs/ext_libe2p \
             /tmp/debs/ext_libandroid-selinux /tmp/debs/ext_pcre2; do
             if [ -d "$package_dir" ]; then
               find "$package_dir" \( -type f -o -type l \) \
@@ -353,10 +291,19 @@ jobs:
             fi
           done
 
-          for tool in libsimg2img.so libimg2simg.so liblpunpack.so libmke2fs.so libzip.so; do
+          for tool in \
+            libbusybox.so libdebugfs.so libe2fsck.so libe2fsdroid.so \
+            libextract.erofs.so libextract.f2fs.so \
+            libimg2simg.so liblpmake.so liblpunpack.so libmke2fs.so \
+            libmkfs.erofs.so libmkfs.f2fs.so libresize2fs.so libsimg2img.so \
+            libsload.f2fs.so libzip.so; do
             TOOL_PATH="$JNIDIR/$tool"
             if [ ! -s "$TOOL_PATH" ]; then
               echo "[ERRO] Required executable missing: $tool" >&2
+              exit 1
+            fi
+            if ! readelf -h "$TOOL_PATH" | grep -q 'Machine:.*AArch64'; then
+              echo "[ERRO] Required executable is not ARM64: $tool" >&2
               exit 1
             fi
 
@@ -394,8 +341,11 @@ jobs:
 
           chmod +x "$JNIDIR"/*.so 2>/dev/null || true
           for tool in \
-            libsimg2img.so libimg2simg.so liblpunpack.so libmke2fs.so \
-            libmkfserofs.so libfsckerofs.so libzip.so; do
+            libbusybox.so libdebugfs.so libe2fsck.so libe2fsdroid.so \
+            libextract.erofs.so libextract.f2fs.so \
+            libimg2simg.so liblpmake.so liblpunpack.so libmke2fs.so \
+            libmkfs.erofs.so libmkfs.f2fs.so libresize2fs.so libsimg2img.so \
+            libsload.f2fs.so libzip.so; do
             echo "--- Dependencies: $tool ---"
             readelf -d "$JNIDIR/$tool" | grep -E 'NEEDED|RUNPATH|RPATH' || true
           done
@@ -432,6 +382,29 @@ jobs:
               echo "[ERRO] The stale Apktool asset must not be bundled in the APK: $APK" >&2
               exit 1
             fi
+            if ! unzip -Z1 "$APK" | grep -Fxq 'assets/scripts/romtool.sh'; then
+              echo "[ERRO] romtool.sh is missing from the APK: $APK" >&2
+              exit 1
+            fi
+            for NOTICE in \
+              assets/licenses/THIRD_PARTY_NOTICES.txt \
+              assets/licenses/GPL-2.0.txt \
+              assets/licenses/Apache-2.0.txt; do
+              if ! unzip -Z1 "$APK" | grep -Fxq "$NOTICE"; then
+                echo "[ERRO] Native tool license notice missing from APK: $NOTICE" >&2
+                exit 1
+              fi
+            done
+            for TOOL in \
+              libbusybox.so libdebugfs.so libe2fsck.so libe2fsdroid.so \
+              libextract.erofs.so libextract.f2fs.so \
+              libimg2simg.so liblpmake.so liblpunpack.so libmke2fs.so libmkfs.erofs.so \
+              libmkfs.f2fs.so libresize2fs.so libsimg2img.so libsload.f2fs.so libzip.so; do
+              if ! unzip -Z1 "$APK" | grep -Fxq "lib/arm64-v8a/$TOOL"; then
+                echo "[ERRO] Native ROM tool missing from APK: $TOOL ($APK)" >&2
+                exit 1
+              fi
+            done
           done
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose \
             app/build/outputs/apk/release/app-release.apk

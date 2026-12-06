@@ -6,7 +6,7 @@ App nativo em Kotlin + Jetpack Compose (Material You / Monet) para transformar M
 
 Você **não precisa baixar ou adicionar nenhum binário manualmente**. Cada push e pull request executa os testes unitários e compila as variantes Debug e Release no GitHub Actions:
 1. O workflow `.github/workflows/build-apk.yml` testa e compila o Apktool atual do upstream, converte-o para DEX com `--min-api 35` e o inclui no APK para Android 15 ou superior.
-2. Baixa e empacota as ferramentas ARM64 de extração, compilação EROFS/EXT4 e conversão Android sparse.
+2. Empacota as ferramentas ARM64 enviadas em `.github/patches` para EROFS, EXT4, F2FS, sparse, BusyBox e `lpmake`; baixa as ferramentas de suporte que não foram enviadas.
 3. Executa os patches de `framework.jar` e `services.jar` usando os fixtures do diretório `extras/`.
 4. Usa cache do Gradle e dos binários nativos e publica os artefatos `StomoBuilder-debug` e `StomoBuilder-release` na aba **Actions** do GitHub. Ao enviar uma tag `vX.Y.Z` correspondente à versão do app, também publica os APKs e seus hashes no GitHub Release.
 
@@ -14,6 +14,7 @@ As variantes Debug e Release são assinadas com a chave debug padrão do Android
 
 O APK usa o Apktool DEX produzido pelo workflow em `assets/bin/apktool.jar`; não mantém uma cópia antiga junto dos scripts. `framework.jar` e `services.jar` são entradas de teste e não são empacotados no aplicativo.
 A recompilação dos JARs usa `dalvikvm` do Android, heap `-Xmx512m` para `services.jar` e `-Xmx768m` para `framework.jar`, sem limitar os jobs do Apktool.
+Os avisos e textos de licença das ferramentas nativas ficam em `assets/licenses`. Os binários enviados não incluem revisões exatas nem o código-fonte correspondente; antes de distribuir APKs publicamente, publique também essas fontes e seus scripts de build.
 
 O ícone do app é adaptativo e inclui uma camada monocromática para ícones temáticos do Android 13 ou superior.
 
@@ -25,17 +26,17 @@ Depois de selecionar os dois ZIPs, o app os extrai e abre uma janela para escolh
 
 ## Formato da saída
 
-As imagens recompiladas podem ser maiores que as partições originais.
+As imagens recompiladas respeitam o tamanho original de cada partição lógica; a build falha explicitamente se os arquivos não couberem.
 
 Na opção **Stock ROM**, selecione um ZIP ou uma pasta da Stock já extraída. Ao usar uma pasta, o app copia sua estrutura e encaminha `super.img`/sparsechunks para a etapa de mesclagem.
 
-O app processa cópias de trabalho em `/data/STOMO/com.stomo.builder`: extrai a Stock e os pacotes Stomo Base/Devices nesse diretório, mescla `super`, desempacota somente `system_a`, `system_ext_a`, `product_a` e `vendor_a`, extrai os arquivos preservando metadados, executa os scripts habilitados pelas opções selecionadas, aplica os conteúdos Stomo selecionados, executa o script de wallpapers se ativado e recompila as quatro imagens em formato Android sparse. Os ZIPs e as pastas de entrada não são alterados; a extração mantém os modos POSIX registrados pelo arquivo ZIP. As imagens podem ser maiores que as partições originais. Por último, aplica o patch opcional nos vbmetas e recria o ZIP.
+O app processa cópias de trabalho em `/data/STOMO/com.stomo.builder`: extrai a Stock e os pacotes Stomo Base/Devices nesse diretório, mescla `super`, desempacota somente `system_a`, `system_ext_a`, `product_a` e `vendor_a`, detecta e extrai EROFS/EXT4/F2FS com `romtool.sh`, executa os scripts habilitados pelas opções selecionadas, aplica os conteúdos Stomo selecionados, executa o script de wallpapers se ativado e recompila as quatro imagens pelo mesmo `romtool.sh` em formato Android sparse. Os ZIPs e as pastas de entrada não são alterados; a extração mantém os modos POSIX registrados pelo arquivo ZIP. As imagens não excedem o tamanho original das partições. Por último, aplica o patch opcional nos vbmetas e recria o ZIP.
 
-O ZIP final é salvo em `/sdcard/Download/STOMO_BUILD`; nenhum diretório decompilado é copiado para essa pasta. Os botões abrem o diretório do projeto em `/data/STOMO/com.stomo.builder` e a pasta do ZIP usando o tipo MIME padrão de diretório do Android, permitindo que os gerenciadores de arquivos compatíveis apareçam como opções. O ZIP contém os arquivos da Stock exceto `super.img`/sparsechunks, as quatro novas imagens `product.img`, `system.img`, `system_ext.img` e `vendor.img`, além dos scripts Fastboot `.sh`/`.bat` gerados pelos XML Motorola. Os scripts gravam as partições reconstruídas sem o sufixo de slot (`fastboot flash system system.img`, por exemplo), deixando o Fastboot selecionar o slot ativo.
+O ZIP final é salvo em `/sdcard/Download/STOMO_BUILD`; nenhum diretório decompilado é copiado para essa pasta. O ZIP contém os arquivos da Stock exceto `super.img`/sparsechunks, as quatro novas imagens `product.img`, `system.img`, `system_ext.img` e `vendor.img`, além dos scripts Fastboot `.sh`/`.bat` gerados pelos XML Motorola. Os scripts gravam as partições reconstruídas sem o sufixo de slot (`fastboot flash system system.img`, por exemplo), deixando o Fastboot selecionar o slot ativo.
 
 Cada build salva um log com data e hora em `/data/STOMO/com.stomo.builder/logs`, inclusive quando falha ou é cancelada. Se esse diretório não puder ser acessado, o app mantém uma cópia no armazenamento privado do aplicativo.
 O ZIP recebe o nome `Stomo-modelo-produto-versao-build-tip-FILESYSTEM-buildId-AAAAMMDD_HHMMSS.zip`, usando as propriedades de `product/etc/build.prop`; em imagens com sistemas de arquivos mistos, o campo lista cada tipo detectado.
 
-Root é obrigatório e usado automaticamente durante a extração e a compilação. Partições F2FS não são recompiladas; o app interrompe o build com uma mensagem explícita se encontrar uma delas.
+Root é obrigatório e usado automaticamente durante a extração e a compilação. O app recompila EROFS, EXT4 e F2FS conforme o formato detectado em cada partição; as ferramentas nativas também incluem conversão sparse e patch de VBMeta.
 
 Para reduzir o uso de armazenamento, o app remove os sparsechunks e imagens intermediárias assim que deixam de ser necessários. Após copiar as árvores decompiladas para a pasta de inspeção e criar o ZIP final, apaga o workspace e os caches extraídos de Stomo/Apktool; preserva o ZIP, a cópia de inspeção e não apaga os arquivos de origem escolhidos pelo usuário. A build pode ser pausada e retomada em pontos seguros do processamento.

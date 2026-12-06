@@ -58,10 +58,26 @@ class StomoEngine(private val context: Context) {
     private val simg2imgBin = File(nativeLibDir, "libsimg2img.so").absolutePath
     private val img2simgBin = File(nativeLibDir, "libimg2simg.so").absolutePath
     private val lpunpackBin = File(nativeLibDir, "liblpunpack.so").absolutePath
-    private val extractErofsBin = File(nativeLibDir, "libfsckerofs.so").absolutePath
-    private val mkfsErofsBin = File(nativeLibDir, "libmkfserofs.so").absolutePath
-    private val mke2fsBin = File(nativeLibDir, "libmke2fs.so").absolutePath
     private val apktoolJar = File(scriptsDir, "apktool.jar")
+    private val romToolScript = File(scriptsDir, "romtool.sh")
+    private val romToolDir = File(workRoot, "romtools/tools")
+    private val romToolBinaries = mapOf(
+        "busybox" to "libbusybox.so",
+        "debugfs" to "libdebugfs.so",
+        "e2fsck" to "libe2fsck.so",
+        "e2fsdroid" to "libe2fsdroid.so",
+        "extract.erofs" to "libextract.erofs.so",
+        "extract.f2fs" to "libextract.f2fs.so",
+        "img2simg" to "libimg2simg.so",
+        "lpmake" to "liblpmake.so",
+        "lpunpack" to "liblpunpack.so",
+        "mke2fs" to "libmke2fs.so",
+        "mkfs.erofs" to "libmkfs.erofs.so",
+        "mkfs.f2fs" to "libmkfs.f2fs.so",
+        "resize2fs" to "libresize2fs.so",
+        "simg2img" to "libsimg2img.so",
+        "sload_f2fs" to "libsload.f2fs.so"
+    )
 
     suspend fun prepareAddonPackages(
         stomoBaseUri: Uri?,
@@ -106,6 +122,7 @@ class StomoEngine(private val context: Context) {
         val assetsToCopy = listOf(
             "bin/apktool.jar" to "apktool.jar",
             "bin/mke2fs.conf" to "mke2fs.conf",
+            "scripts/romtool.sh" to "romtool.sh",
             "scripts/00-patch_stomo_unificado.sh" to "00-patch_stomo_unificado.sh",
             "scripts/01-debloater.sh" to "01-debloater.sh",
             "scripts/02-optimizations.sh" to "02-optimizations.sh",
@@ -225,6 +242,7 @@ class StomoEngine(private val context: Context) {
             extractedDir.mkdirs()
             romOutputDir.mkdirs()
             imageWorkDir.mkdirs()
+            prepareRomToolLinks(onLog)
 
             onLog(">>> [1/11] Extraindo a Stock: arquivos originais e sparsechunks de super...")
             unzipStockToBuildDirs(stockUri, romOutputDir, stockRawDir, onLog)
@@ -267,37 +285,20 @@ class StomoEngine(private val context: Context) {
                     throw IllegalStateException("$partition.img não encontrada no slot _a de super.")
                 }
                 val originalSize = imageFile.length()
-                val fsType = FilesystemDetector.detect(imageFile)
                 val partitionDir = File(extractedDir, partition.removeSuffix("_a")).apply { mkdirs() }
+                val fsType = unpackWithRomTool(imageFile, partitionDir, onLog)
                 onLog("[FS] $partition.img -> $fsType")
-                when (fsType) {
-                    FsType.EROFS -> runRootProcess(
-                        listOf(
-                            extractErofsBin,
-                            "--extract=${partitionDir.absolutePath}",
-                            "--preserve",
-                            "--xattrs",
-                            "--overwrite",
-                            imageFile.absolutePath
-                        ),
-                        emptyMap(),
-                        onLog
-                    )
-                    FsType.EXT4 -> extractWithRootMount(imageFile, partitionDir, onLog)
-                    FsType.F2FS -> throw IllegalStateException(
-                        "A recompilação de imagens F2FS ainda não é suportada: $partition."
-                    )
-                    FsType.UNKNOWN -> throw IllegalStateException("Tipo de filesystem desconhecido em $partition.img.")
+                if (fsType == FsType.UNKNOWN) {
+                    throw IllegalStateException("Tipo de filesystem desconhecido em $partition.img.")
                 }
                 partitionTypes[partition] = PartitionSourceInfo(originalSize, fsType)
                 deleteWorkspacePath(imageFile, onLog)
             }
             deleteWorkspacePath(superWorkDir, onLog)
-            val fileContexts = if (partitionTypes.values.any { it.fsType == FsType.EROFS }) {
-                prepareErofsFileContexts(onLog)
-            } else {
-                null
-            }
+            val fileContexts = prepareFileContexts(
+                required = partitionTypes.values.any { it.fsType == FsType.EROFS },
+                onLog = onLog
+            )
 
             onLog(">>> [5/11] Executando os scripts ativos conforme as opções...")
             val scriptEnv = options.toEnvironmentMap().toMutableMap().apply {
@@ -367,13 +368,19 @@ class StomoEngine(private val context: Context) {
 
             onLog(">>> [10/11] Patcheando os vbmetas...")
             if (options.patchVbmeta) {
-                romOutputDir.walkTopDown()
+                val vbmetaFiles = romOutputDir.walkTopDown()
                     .filter { it.isFile && it.name.startsWith("vbmeta") && it.name.endsWith(".img") }
-                    .forEach { vbmeta ->
-                        checkBuildCancellation()
-                        val patched = VbmetaPatcher.patch(vbmeta)
-                        onLog(if (patched) "[OK] VBMeta patcheado: ${vbmeta.name}" else "[AVISO] VBMeta ignorado: ${vbmeta.name}")
-                    }
+                    .map { it.absolutePath }
+                    .toList()
+                if (vbmetaFiles.isNotEmpty()) {
+                    runRomTool(
+                        listOf("vbmeta", "both") + vbmetaFiles,
+                        onLog,
+                        noVbmetaBackup = true
+                    )
+                } else {
+                    onLog("[AVISO] Nenhum vbmeta*.img foi encontrado para patch.")
+                }
             } else {
                 onLog("[INFO] Patch de VBMeta desativado.")
             }
@@ -514,27 +521,76 @@ class StomoEngine(private val context: Context) {
         )
     }
 
-    private fun extractWithRootMount(imgFile: File, outDir: File, onLog: (String) -> Unit) {
-        onLog("[INFO] Montando ${imgFile.name} como somente leitura para preservar metadados...")
-        val tmpMnt = File(workRoot, "mnt_${imgFile.nameWithoutExtension}").apply { mkdirs() }
-        val mountPath = shellQuote(tmpMnt.absolutePath)
-        val copyPath = shellQuote(outDir.absolutePath)
-        val imagePath = shellQuote(imgFile.absolutePath)
-        val script = """
-            mount -o ro,loop $imagePath $mountPath || exit 1
-            rm -rf $copyPath
-            copy_status=${'$'}?
-            if [ ${'$'}copy_status -eq 0 ]; then
-                cp -a $mountPath $copyPath
-                copy_status=${'$'}?
-            fi
-            umount $mountPath
-            umount_status=${'$'}?
-            [ ${'$'}copy_status -eq 0 ] || exit ${'$'}copy_status
-            exit ${'$'}umount_status
-        """.trimIndent()
+    private fun prepareRomToolLinks(onLog: (String) -> Unit) {
+        val missingBinaries = romToolBinaries.values
+            .distinct()
+            .filter { !File(nativeLibDir, it).isFile }
+        if (missingBinaries.isNotEmpty()) {
+            throw IllegalStateException(
+                "Ferramentas ROM nativas ausentes no APK: ${missingBinaries.joinToString()}."
+            )
+        }
+
+        val script = buildString {
+            append("mkdir -p ").append(shellQuote(romToolDir.absolutePath))
+            romToolBinaries.forEach { (tool, library) ->
+                val destination = File(romToolDir, tool).absolutePath
+                val source = File(nativeLibDir, library).absolutePath
+                append(" && ln -sf ").append(shellQuote(source))
+                    .append(" ").append(shellQuote(destination))
+            }
+            val busybox = File(romToolDir, "busybox").absolutePath
+            listOf("awk", "dd", "du", "find", "od", "sed", "stat", "tr", "wc")
+                .forEach { applet ->
+                    append(" && ln -sf ").append(shellQuote(busybox))
+                        .append(" ").append(shellQuote(File(romToolDir, applet).absolutePath))
+                }
+        }
         runRootProcess(listOf("/system/bin/sh", "-c", script), emptyMap(), onLog)
-        deleteWorkspacePath(tmpMnt, onLog)
+    }
+
+    private fun runRomTool(
+        arguments: List<String>,
+        onLog: (String) -> Unit,
+        noVbmetaBackup: Boolean = false,
+        onOutputLine: ((String) -> Unit)? = null
+    ) {
+        val env = buildMap {
+            put("TOOLS", romToolDir.absolutePath)
+            put("TMPDIR", workRoot.absolutePath)
+            put("MKE2FS_CONFIG", File(scriptsDir, "mke2fs.conf").absolutePath)
+            if (noVbmetaBackup) put("ROMTOOL_NO_BACKUP", "1")
+        }
+        runRootProcess(
+            listOf("/system/bin/sh", romToolScript.absolutePath) + arguments,
+            env
+        ) { line ->
+            onOutputLine?.invoke(line)
+            onLog(line)
+        }
+    }
+
+    private fun unpackWithRomTool(
+        imageFile: File,
+        outputDir: File,
+        onLog: (String) -> Unit
+    ): FsType {
+        var filesystem: String? = null
+        runRomTool(
+            listOf("unpack", imageFile.absolutePath, outputDir.absolutePath),
+            onLog,
+            onOutputLine = { line ->
+                if (line.startsWith("ROMTOOL_FS=")) filesystem = line.substringAfter('=')
+            }
+        )
+        val detectedFilesystem = filesystem
+            ?: throw IllegalStateException("romtool.sh não informou o filesystem de ${imageFile.name}.")
+        return when (detectedFilesystem) {
+            "erofs" -> FsType.EROFS
+            "ext4" -> FsType.EXT4
+            "f2fs" -> FsType.F2FS
+            else -> FsType.UNKNOWN
+        }
     }
 
     private fun unzipStockToBuildDirs(
@@ -714,65 +770,47 @@ class StomoEngine(private val context: Context) {
             rawImage.delete()
             sparseImage.delete()
 
-            when (fsType) {
-                FsType.EROFS -> {
-                    val contextsFile = fileContexts
-                        ?: throw IllegalStateException("Arquivo de contextos SELinux ausente para $partition.")
-                    runRootProcess(
-                        listOf(
-                            mkfsErofsBin,
-                            "-z", "lz4",
-                            "--file-contexts=${contextsFile.absolutePath}",
-                            "--mount-point=${partition.removeSuffix("_a")}",
-                            rawImage.absolutePath,
-                            partitionDir.absolutePath
-                        ),
-                        emptyMap(),
-                        onLog
-                    )
-                    if (rawImage.length() < originalSize) {
-                        runRootProcess(
-                            listOf("truncate", "-s", originalSize.toString(), rawImage.absolutePath),
-                            emptyMap(),
-                            onLog
-                        )
-                    }
-                }
-                FsType.EXT4 -> {
-                    val blockSize = 4096L
-                    val originalBlockCount = originalSize / blockSize
-                    if (originalBlockCount == 0L || originalSize % blockSize != 0L) {
-                        throw IllegalStateException("Tamanho inválido para recriar a partição EXT4 $partition.")
-                    }
-                    var entryCount = 0L
-                    val minimumSizeBytes = partitionDir.walkTopDown().fold(16L * 1024 * 1024) { total, entry ->
-                        entryCount++
-                        total + (if (entry.isFile) entry.length() else 0L) + blockSize
-                    }
-                    val requiredBlockCount = (minimumSizeBytes + blockSize - 1) / blockSize
-                    val blockCount = maxOf(originalBlockCount, requiredBlockCount)
-                    val inodeCount = maxOf(16L, entryCount + maxOf(1024L, entryCount / 10))
-                    runRootProcess(
-                        listOf(
-                            mke2fsBin,
-                            "-F",
-                            "-t", "ext4",
-                            "-b", blockSize.toString(),
-                            "-N", inodeCount.toString(),
-                            "-m", "0",
-                            "-d", partitionDir.absolutePath,
-                            "-E", "root_owner=0:0",
-                            rawImage.absolutePath,
-                            blockCount.toString()
-                        ),
-                        mapOf("MKE2FS_CONFIG" to File(scriptsDir, "mke2fs.conf").absolutePath),
-                        onLog
-                    )
-                }
-                FsType.F2FS -> throw IllegalStateException(
-                    "A recompilação de imagens F2FS ainda não é suportada: $partition."
+            if (originalSize <= 0L || originalSize % 4096L != 0L) {
+                throw IllegalStateException("Tamanho inválido para recriar a partição $partition.")
+            }
+            val filesystemName = when (fsType) {
+                FsType.EROFS -> "erofs"
+                FsType.EXT4 -> "ext4"
+                FsType.F2FS -> "f2fs"
+                FsType.UNKNOWN -> throw IllegalStateException(
+                    "Filesystem desconhecido ao compilar $partition."
                 )
-                FsType.UNKNOWN -> throw IllegalStateException("Filesystem desconhecido ao compilar $partition.")
+            }
+            if (fsType == FsType.EROFS && fileContexts == null) {
+                throw IllegalStateException("Arquivo de contextos SELinux ausente para $partition.")
+            }
+            val packArguments = mutableListOf(
+                "pack",
+                partitionDir.absolutePath,
+                filesystemName,
+                rawImage.absolutePath,
+                "--raw",
+                "--size",
+                originalSize.toString()
+            )
+            if (fsType == FsType.EXT4) packArguments += "--ro"
+            if (fsType == FsType.EROFS) {
+                packArguments += listOf("--comp", "lz4hc", "--level", "9")
+            }
+            fileContexts?.let { packArguments += listOf("--contexts", it.absolutePath) }
+            runRomTool(packArguments, onLog)
+
+            if (rawImage.length() > originalSize) {
+                throw IllegalStateException(
+                    "${rawImage.name} excede o tamanho original da partição ($originalSize bytes)."
+                )
+            }
+            if (rawImage.length() < originalSize) {
+                runRootProcess(
+                    listOf("truncate", "-s", originalSize.toString(), rawImage.absolutePath),
+                    emptyMap(),
+                    onLog
+                )
             }
 
             if (!rawImage.isFile || rawImage.length() == 0L || rawImage.length() % 4096L != 0L) {
@@ -889,7 +927,7 @@ class StomoEngine(private val context: Context) {
         onLog("[LIMPEZA] Temporário removido: ${path.name}")
     }
 
-    private fun prepareErofsFileContexts(onLog: (String) -> Unit): File {
+    private fun prepareFileContexts(required: Boolean, onLog: (String) -> Unit): File? {
         val contextFiles = extractedDir.walkTopDown()
             .filter {
                 it.isFile && (it.name == "file_contexts" || it.name.endsWith("_file_contexts"))
@@ -897,9 +935,12 @@ class StomoEngine(private val context: Context) {
             .sortedBy { it.absolutePath }
             .toList()
         if (contextFiles.isEmpty()) {
-            throw IllegalStateException(
-                "Nenhum arquivo de contextos SELinux foi encontrado nas partições extraídas."
-            )
+            if (required) {
+                throw IllegalStateException(
+                    "Nenhum arquivo de contextos SELinux foi encontrado nas partições extraídas."
+                )
+            }
+            return null
         }
 
         val combinedFile = File(workRoot, "erofs_file_contexts")
@@ -915,7 +956,7 @@ class StomoEngine(private val context: Context) {
         if (combinedFile.length() == 0L) {
             throw IllegalStateException("Os arquivos de contextos SELinux encontrados estão vazios.")
         }
-        onLog("[SELINUX] ${contextFiles.size} arquivos de contextos preparados para recriar EROFS.")
+        onLog("[SELINUX] ${contextFiles.size} arquivos de contextos preparados para recriar as imagens.")
         return combinedFile
     }
 

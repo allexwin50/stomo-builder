@@ -9,6 +9,7 @@ trap 'rm -rf "$TEST_ROOT"' EXIT
 for script in "$SCRIPTS_DIR"/*.sh; do
   bash -n "$script"
 done
+sh -n "$SCRIPTS_DIR/romtool.sh"
 
 WORK_DIR="$TEST_ROOT/extracted"
 mkdir -p \
@@ -47,5 +48,7 @@ printf 'old wallpaper\n' > "$WORK_DIR/product/wallpaper/image/lockscreen.jpg"
 STOMO_WORK_DIR="$WORK_DIR" bash "$SCRIPTS_DIR/03-fix_wallpapers.sh"
 cmp "$WORK_DIR/product/media/wallpapers/base.jpg" \
   "$WORK_DIR/product/wallpaper/image/lockscreen.jpg"
+
+bash "$ROOT_DIR/.github/scripts/test-romtool.sh"
 
 echo "[OK] Todos os scripts ativos passaram pela validação de sintaxe e fixtures."

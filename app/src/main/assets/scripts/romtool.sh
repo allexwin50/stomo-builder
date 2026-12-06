@@ -77,6 +77,7 @@ do_unpack() {
   RAW="$(to_raw "$IMG")"
   FS="$(detect_fs "$RAW")"
   info "$NAME: sistema de arquivos detectado = $FS"
+  printf 'ROMTOOL_FS=%s\n' "$FS"
   mkdir -p "$OUT"
 
   case "$FS" in
@@ -182,12 +183,17 @@ do_vbmeta() {
   case "$KIND" in verity) ADD=1;; verification) ADD=2;; both) ADD=3;; *) die "use verity|verification|both";; esac
   for F in "$@"; do
     [ -f "$F" ] || { echo "ignorado (não existe): $F"; continue; }
+    [ "$(stat -c '%s' "$F")" -ge 256 ] || { echo "ignorado (vbmeta incompleto): $F"; continue; }
     [ "$(bytes_at "$F" 0 4)" = "65 86 66 48" ] || { echo "ignorado (não é vbmeta AVB0): $F"; continue; }
-    cp "$F" "$F.bak"
+    BACKUP=""
+    if [ "${ROMTOOL_NO_BACKUP:-0}" != 1 ]; then
+      cp "$F" "$F.bak"
+      BACKUP=" (backup: $F.bak)"
+    fi
     CUR=$(bytes_at "$F" 123 1)
     NEW=$(( CUR | ADD ))
     printf "$(printf '\\%03o' "$NEW")" | dd of="$F" bs=1 seek=123 count=1 conv=notrunc 2>/dev/null
-    info "$F: flags $CUR -> $NEW (backup: $F.bak)"
+    info "$F: flags $CUR -> $NEW$BACKUP"
   done
 }
 
