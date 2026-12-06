@@ -58,6 +58,8 @@
     <string name="btn_cancelling_build">Cancelando build...</string>
     <string name="btn_pause_build">Pausar</string>
     <string name="btn_resume_build">Continuar</string>
+    <string name="btn_open_project">Pasta do projeto</string>
+    <string name="btn_open_build_folder">ROM compilada</string>
     <string name="btn_open_decompiled">Abrir imagens</string>
     <string name="confirm_start_build_title">Iniciar compilação da ROM?</string>
     <string name="confirm_start_build_message">A compilação pode levar vários minutos. Deseja continuar com a Stock ROM e as opções selecionadas?</string>
@@ -67,6 +69,9 @@
     <string name="section_console">Terminal em Tempo Real</string>
     <string name="console_idle">Pronto. Selecione a Stock ROM e configure os patches.</string>
     <string name="btn_copy_log">Copiar registro</string>
+    <string name="console_scroll_start">Ir para o início dos logs</string>
+    <string name="console_scroll_end">Ir para o final dos logs</string>
+    <string name="directory_open_error">Nenhum gerenciador de arquivos conseguiu abrir %1$s.</string>
     <string name="console_copied">Registro completo copiado.</string>
     <string name="perm_storage_banner">Permita acesso ao armazenamento para ler os ZIPs da ROM.</string>
     <string name="btn_grant">Permitir</string>

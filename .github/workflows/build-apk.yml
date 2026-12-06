@@ -24,6 +24,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
+      - name: Validate active build scripts
+        run: bash .github/scripts/test-build-scripts.sh
+
       - name: Set up JDK 21 for Apktool
         uses: actions/setup-java@v5
         with:

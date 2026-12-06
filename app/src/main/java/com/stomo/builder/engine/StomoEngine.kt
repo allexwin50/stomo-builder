@@ -51,13 +51,11 @@ class StomoEngine(private val context: Context) {
     private val pauseLock = ReentrantLock()
     private val resumedCondition = pauseLock.newCondition()
     private var pauseRequested = false
-    val decompiledImagesDir = File(
-        File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "STOMO_BUILD"
-        ),
-        "decompiled"
+    val buildOutputDir = File(
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+        "STOMO_BUILD"
     )
+    val decompiledImagesDir = File(buildOutputDir, "decompiled")
 
     private val zipBin = File(nativeLibDir, "libzip.so").absolutePath
     private val sevenZipBin = File(nativeLibDir, "lib7z.so").absolutePath
@@ -115,7 +113,8 @@ class StomoEngine(private val context: Context) {
             "scripts/00-patch_stomo_unificado.sh" to "00-patch_stomo_unificado.sh",
             "scripts/01-debloater.sh" to "01-debloater.sh",
             "scripts/02-optimizations.sh" to "02-optimizations.sh",
-            "scripts/03-fix_wallpapers.sh" to "03-fix_wallpapers.sh"
+            "scripts/03-fix_wallpapers.sh" to "03-fix_wallpapers.sh",
+            "scripts/04-export_decompiled.sh" to "04-export_decompiled.sh"
         )
         for ((assetPath, destName) in assetsToCopy) {
             val outFile = File(scriptsDir, destName)
@@ -143,6 +142,38 @@ class StomoEngine(private val context: Context) {
     fun resetBuildCancellation() {
         cancellationRequested.set(false)
         setBuildPaused(false)
+    }
+
+    suspend fun persistBuildLog(fileName: String, lines: List<String>): File = withContext(Dispatchers.IO) {
+        require(fileName.matches(Regex("StomoBuilder_\\d{8}_\\d{6}_\\d{3}\\.log"))) {
+            "Nome de arquivo de log inválido."
+        }
+        val logContent = lines.joinToString(separator = "\n", postfix = "\n")
+        try {
+            prepareStomoStorage {}
+            writeBuildLog(File(stomoRoot, "logs"), fileName, logContent)
+        } catch (rootStorageError: CancellationException) {
+            throw rootStorageError
+        } catch (rootStorageError: Exception) {
+            try {
+                writeBuildLog(File(context.filesDir, "build-logs"), fileName, logContent)
+            } catch (fallbackError: Exception) {
+                rootStorageError.addSuppressed(fallbackError)
+                throw IllegalStateException(
+                    "Não foi possível salvar o log em /data/STOMO nem no armazenamento privado do app.",
+                    rootStorageError
+                )
+            }
+        }
+    }
+
+    private fun writeBuildLog(directory: File, fileName: String, content: String): File {
+        if (!directory.isDirectory && !directory.mkdirs()) {
+            throw IllegalStateException("Não foi possível criar o diretório de logs ${directory.absolutePath}.")
+        }
+        val logFile = File(directory, fileName)
+        FileOutputStream(logFile).bufferedWriter(Charsets.UTF_8).use { it.write(content) }
+        return logFile
     }
 
     suspend fun runFullBuild(
@@ -327,14 +358,10 @@ class StomoEngine(private val context: Context) {
             MotorolaFlashScripts.generate(listOf(flashXml, serviceXml), firmwareDir, onLog)
 
             onLog(">>> [11/11] Recriando o ZIP da ROM...")
-            val downloadsDir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                "STOMO_BUILD"
-            )
-            if (!downloadsDir.isDirectory && !downloadsDir.mkdirs()) {
+            if (!buildOutputDir.isDirectory && !buildOutputDir.mkdirs()) {
                 throw IllegalStateException("Não foi possível criar o diretório de saída Downloads/STOMO_BUILD.")
             }
-            val finalZip = File(downloadsDir, finalFilename)
+            val finalZip = File(buildOutputDir, finalFilename)
             onLog("Empacotando sem compressão a Stock sem super, as quatro imagens novas e os scripts em ${finalZip.absolutePath}...")
             try {
                 zipDirectory(romOutputDir, finalZip)
@@ -780,18 +807,18 @@ class StomoEngine(private val context: Context) {
             onLog("[AVISO] Não foi possível exportar as partições extraídas: pastas incompletas.")
             return
         }
-        val script = buildString {
-            append("rm -rf ${shellQuote(stagingDir.absolutePath)} && ")
-            append("mkdir -p ${shellQuote(parent.absolutePath)} ${shellQuote(stagingDir.absolutePath)} && ")
-            append("cp -R")
-            sourceDirs.forEach { append(" ${shellQuote(it.absolutePath)}") }
-            append(" ${shellQuote(stagingDir.absolutePath)}/ && ")
-            append("chmod -R a+rX ${shellQuote(stagingDir.absolutePath)} && ")
-            append("rm -rf ${shellQuote(decompiledImagesDir.absolutePath)} && ")
-            append("mv ${shellQuote(stagingDir.absolutePath)} ${shellQuote(decompiledImagesDir.absolutePath)}")
-        }
         try {
-            runRootProcess(listOf("/system/bin/sh", "-c", script), emptyMap(), onLog)
+            runRootProcess(
+                listOf(
+                    "/system/bin/sh",
+                    File(scriptsDir, "04-export_decompiled.sh").absolutePath,
+                    extractedDir.absolutePath,
+                    stagingDir.absolutePath,
+                    decompiledImagesDir.absolutePath
+                ),
+                emptyMap(),
+                onLog
+            )
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.StrictMode
 import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -47,7 +48,27 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.stomo.builder.R
+import java.io.File
 import kotlinx.coroutines.launch
+
+private fun openDirectory(context: android.content.Context, path: String): Boolean {
+    val intent = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(Uri.fromFile(File(path)), "resource/folder")
+    val previousPolicy = StrictMode.getVmPolicy()
+    return try {
+        StrictMode.setVmPolicy(
+            StrictMode.VmPolicy.Builder().permitFileUriExposure().build()
+        )
+        context.startActivity(intent)
+        true
+    } catch (_: android.content.ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    } finally {
+        StrictMode.setVmPolicy(previousPolicy)
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -107,10 +128,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     val basePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         vm.onSelectStomoBase(uri)
     }
-    val decompiledFolderPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocumentTree()
-    ) {}
-
     LaunchedEffect(vm.logs.size) {
         if (vm.logs.isNotEmpty() && consoleFollowTail && !consolePointerPressed) {
             consoleListState.animateScrollToItem(vm.logs.lastIndex)
@@ -313,7 +330,9 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         bottomBar = {
             Surface(
                 tonalElevation = 3.dp,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
             ) {
                 Button(
                     onClick = {
@@ -328,7 +347,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 10.dp)
-                        .padding(bottom = 20.dp)
                         .height(56.dp)
                 ) {
                     if (vm.isBuilding) {
@@ -376,6 +394,34 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.weight(1f)
                         )
+                        IconButton(
+                            enabled = vm.logs.isNotEmpty(),
+                            onClick = {
+                                consoleFollowTail = false
+                                coroutineScope.launch { consoleListState.animateScrollToItem(0) }
+                            }
+                        ) {
+                            Icon(
+                                Icons.Rounded.ArrowUpward,
+                                contentDescription = stringResource(R.string.console_scroll_start)
+                            )
+                        }
+                        IconButton(
+                            enabled = vm.logs.isNotEmpty(),
+                            onClick = {
+                                consoleFollowTail = true
+                                vm.logs.lastIndex.takeIf { it >= 0 }?.let { lastIndex ->
+                                    coroutineScope.launch {
+                                        consoleListState.animateScrollToItem(lastIndex)
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                Icons.Rounded.ArrowDownward,
+                                contentDescription = stringResource(R.string.console_scroll_end)
+                            )
+                        }
                         TextButton(
                             enabled = vm.logs.isNotEmpty(),
                             onClick = {
@@ -472,11 +518,57 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                         }
                         FilledTonalButton(
                             onClick = {
-                                val initialUri = DocumentsContract.buildTreeDocumentUri(
-                                    "com.android.externalstorage.documents",
-                                    "primary:Download/STOMO_BUILD/decompiled"
-                                )
-                                decompiledFolderPicker.launch(initialUri)
+                                if (!openDirectory(context, "/data/STOMO")) {
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            context.getString(R.string.directory_open_error, "/data/STOMO")
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.btn_open_project), maxLines = 1)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                if (!openDirectory(context, vm.buildOutputDir.absolutePath)) {
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            context.getString(
+                                                R.string.directory_open_error,
+                                                vm.buildOutputDir.absolutePath
+                                            )
+                                        )
+                                    }
+                                }
+                            },
+                            enabled = vm.buildOutputDir.isDirectory,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.btn_open_build_folder), maxLines = 1)
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                if (!openDirectory(context, vm.decompiledImagesDir.absolutePath)) {
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            context.getString(
+                                                R.string.directory_open_error,
+                                                vm.decompiledImagesDir.absolutePath
+                                            )
+                                        )
+                                    }
+                                }
                             },
                             enabled = vm.decompiledImagesDir.isDirectory,
                             modifier = Modifier.weight(1f)

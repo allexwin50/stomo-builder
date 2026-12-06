@@ -58,11 +58,16 @@
     <string name="btn_cancelling_build">Cancelando compilación...</string>
     <string name="btn_pause_build">Pausar</string>
     <string name="btn_resume_build">Continuar</string>
+    <string name="btn_open_project">Carpeta del proyecto</string>
+    <string name="btn_open_build_folder">ROM compilada</string>
     <string name="btn_open_decompiled">Abrir imágenes</string>
     <string name="btn_export_output">Exportar Resultado</string>
     <string name="section_console">Terminal en Tiempo Real</string>
     <string name="console_idle">Listo. Selecciona Stock ROM y configura los parches.</string>
     <string name="btn_copy_log">Copiar registro</string>
+    <string name="console_scroll_start">Ir al inicio del registro</string>
+    <string name="console_scroll_end">Ir al final del registro</string>
+    <string name="directory_open_error">Ningún gestor de archivos pudo abrir %1$s.</string>
     <string name="console_copied">Registro completo copiado.</string>
     <string name="perm_storage_banner">Se requiere acceso al almacenamiento para leer los ZIP.</string>
     <string name="btn_grant">Permitir</string>

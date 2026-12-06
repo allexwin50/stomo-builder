@@ -17,9 +17,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class BuildForegroundService : Service() {
     companion object {
@@ -121,6 +123,17 @@ class BuildForegroundService : Service() {
                 onBuildLog("[RESULTADO] Build não concluída.")
                 showCompletionNotification(getString(R.string.notification_build_failed), false)
             } finally {
+                withContext(NonCancellable) {
+                    try {
+                        val logFile = activeEngine.persistBuildLog(
+                            BuildRuntime.logFileName(),
+                            BuildRuntime.logsSnapshot()
+                        )
+                        BuildRuntime.appendLog("[LOG] Registro da build salvo em ${logFile.absolutePath}")
+                    } catch (e: Exception) {
+                        BuildRuntime.appendLog("[ERRO] Não foi possível salvar o registro da build: ${e.message}")
+                    }
+                }
                 engine = null
                 releaseWakeLock()
                 BuildRuntime.finish()

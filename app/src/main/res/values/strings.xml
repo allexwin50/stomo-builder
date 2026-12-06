@@ -58,6 +58,8 @@
     <string name="btn_cancelling_build">Cancelling build...</string>
     <string name="btn_pause_build">Pause</string>
     <string name="btn_resume_build">Continue</string>
+    <string name="btn_open_project">Project folder</string>
+    <string name="btn_open_build_folder">Compiled ROM</string>
     <string name="btn_open_decompiled">Open images</string>
     <string name="confirm_start_build_title">Start ROM build?</string>
     <string name="confirm_start_build_message">The build can take several minutes. Continue with the selected Stock ROM and options?</string>
@@ -67,6 +69,9 @@
     <string name="section_console">Live Build Terminal</string>
     <string name="console_idle">Ready. Select Stock ROM and configure patches to begin.</string>
     <string name="btn_copy_log">Copy log</string>
+    <string name="console_scroll_start">Go to the beginning of the log</string>
+    <string name="console_scroll_end">Go to the end of the log</string>
+    <string name="directory_open_error">No file manager could open %1$s.</string>
     <string name="console_copied">Full log copied to clipboard.</string>
     <string name="perm_storage_banner">Storage access is needed to read large ROM zips smoothly.</string>
     <string name="btn_grant">Grant</string>

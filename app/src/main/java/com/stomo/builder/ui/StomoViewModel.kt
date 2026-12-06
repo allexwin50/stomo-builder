@@ -43,6 +43,8 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     var isBuildPaused by mutableStateOf(false)
         private set
     val logs = mutableStateListOf<String>()
+    val buildOutputDir: File
+        get() = engine.buildOutputDir
     val decompiledImagesDir: File
         get() = engine.decompiledImagesDir
 
@@ -250,7 +252,21 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun reportServiceStartFailure(error: Exception) {
         BuildRuntime.appendLog("[ERRO FATAL] Não foi possível iniciar o serviço: ${error.message}")
-        BuildRuntime.finish()
+        viewModelScope.launch {
+            try {
+                val logFile = engine.persistBuildLog(
+                    BuildRuntime.logFileName(),
+                    BuildRuntime.logsSnapshot()
+                )
+                BuildRuntime.appendLog("[LOG] Registro da build salvo em ${logFile.absolutePath}")
+            } catch (saveError: Exception) {
+                BuildRuntime.appendLog(
+                    "[ERRO] Não foi possível salvar o registro da build: ${saveError.message}"
+                )
+            } finally {
+                BuildRuntime.finish()
+            }
+        }
     }
 
     private fun persistReadPermission(uri: Uri) {
