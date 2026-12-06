@@ -2,7 +2,6 @@ package com.stomo.builder.engine
 
 import android.content.Context
 import android.net.Uri
-import android.os.Environment
 import android.provider.DocumentsContract
 import com.stomo.builder.model.BuildOptions
 import kotlinx.coroutines.CancellationException
@@ -36,8 +35,9 @@ class StomoEngine(private val context: Context) {
     private val appFilesDir = context.filesDir
     private val nativeLibDir = context.applicationInfo.nativeLibraryDir
     private val scriptsDir = File(appFilesDir, "scripts")
-    private val stomoRoot = File("/data/STOMO/com.stomo.builder")
-    private val workRoot = File(stomoRoot, "workspace")
+    val projectDir = File("/data/STOMO/com.stomo.builder")
+    private val stomoRoot = projectDir
+    private val workRoot = File(projectDir, "workspace")
     private val addonRoot = File(stomoRoot, "addons")
     private val baseAddonDir = File(addonRoot, "base")
     private val devicesAddonDir = File(addonRoot, "devices")
@@ -51,11 +51,7 @@ class StomoEngine(private val context: Context) {
     private val pauseLock = ReentrantLock()
     private val resumedCondition = pauseLock.newCondition()
     private var pauseRequested = false
-    val buildOutputDir = File(
-        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-        "STOMO_BUILD"
-    )
-    val decompiledImagesDir = File(buildOutputDir, "decompiled")
+    val buildOutputDir = File("/sdcard/Download/STOMO_BUILD")
 
     private val zipBin = File(nativeLibDir, "libzip.so").absolutePath
     private val sevenZipBin = File(nativeLibDir, "lib7z.so").absolutePath
@@ -113,8 +109,7 @@ class StomoEngine(private val context: Context) {
             "scripts/00-patch_stomo_unificado.sh" to "00-patch_stomo_unificado.sh",
             "scripts/01-debloater.sh" to "01-debloater.sh",
             "scripts/02-optimizations.sh" to "02-optimizations.sh",
-            "scripts/03-fix_wallpapers.sh" to "03-fix_wallpapers.sh",
-            "scripts/04-export_decompiled.sh" to "04-export_decompiled.sh"
+            "scripts/03-fix_wallpapers.sh" to "03-fix_wallpapers.sh"
         )
         for ((assetPath, destName) in assetsToCopy) {
             val outFile = File(scriptsDir, destName)
@@ -178,9 +173,8 @@ class StomoEngine(private val context: Context) {
 
     suspend fun openDirectory(path: String) = withContext(Dispatchers.IO) {
         require(
-            path == "/data/STOMO" ||
-                path == buildOutputDir.absolutePath ||
-                path == decompiledImagesDir.absolutePath
+            path == projectDir.absolutePath ||
+                path == buildOutputDir.absolutePath
         ) {
             "Diretório fora dos caminhos permitidos."
         }
@@ -192,9 +186,9 @@ class StomoEngine(private val context: Context) {
                 "-a",
                 "android.intent.action.VIEW",
                 "-d",
-                "file://$path",
+                Uri.fromFile(File(path)).toString(),
                 "-t",
-                "resource/folder"
+                DocumentsContract.Document.MIME_TYPE_DIR
             ),
             emptyMap(),
             { line -> output.add(line) }
@@ -223,6 +217,7 @@ class StomoEngine(private val context: Context) {
             prepareEnvironment(onLog)
             requireRoot(onLog)
             prepareStomoStorage(onLog)
+            removeObsoleteInspectionExports(onLog)
 
             runRootProcess(listOf("rm", "-rf", workRoot.absolutePath), emptyMap(), onLog)
             superWorkDir.mkdirs()
@@ -350,9 +345,6 @@ class StomoEngine(private val context: Context) {
             } else {
                 onLog("[INFO] 03-fix_wallpapers.sh desativado pelas opções.")
             }
-
-            onLog("[INFO] Exportando as partições decompiladas para inspeção...")
-            exportDecompiledPartitions(onLog)
 
             val flashXml = findStockFile("flashfile.xml")
             val serviceXml = findStockFile("servicefile.xml")
@@ -829,38 +821,18 @@ class StomoEngine(private val context: Context) {
         onLog("[LIMPEZA] Temporário removido: ${path.name}")
     }
 
-    private fun exportDecompiledPartitions(onLog: (String) -> Unit) {
-        val parent = decompiledImagesDir.parentFile
-            ?: throw IllegalStateException("Diretório de exportação das imagens inválido.")
-        val stagingDir = File(parent, "${decompiledImagesDir.name}.tmp")
-        val sourceDirs = listOf("product", "system", "system_ext", "vendor")
-            .map { File(extractedDir, it) }
-        if (sourceDirs.any { !it.isDirectory }) {
-            onLog("[AVISO] Não foi possível exportar as partições extraídas: pastas incompletas.")
-            return
-        }
-        try {
-            runRootProcess(
-                listOf(
-                    "/system/bin/sh",
-                    File(scriptsDir, "04-export_decompiled.sh").absolutePath,
-                    extractedDir.absolutePath,
-                    stagingDir.absolutePath,
-                    decompiledImagesDir.absolutePath
-                ),
-                emptyMap(),
-                onLog
-            )
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            onLog(
-                "[AVISO] Não foi possível exportar as partições decompiladas: " +
-                    "${error.message ?: "erro desconhecido"}"
-            )
-            return
-        }
-        onLog("[OK] Partições extraídas disponíveis em ${decompiledImagesDir.absolutePath}")
+    private fun removeObsoleteInspectionExports(onLog: (String) -> Unit) {
+        runRootProcess(
+            listOf(
+                "rm",
+                "-rf",
+                File(buildOutputDir, "decompiled").absolutePath,
+                File(buildOutputDir, "decompiled.tmp").absolutePath
+            ),
+            emptyMap(),
+            onLog
+        )
+        onLog("[LIMPEZA] Exportações decompiladas antigas removidas da pasta de saída.")
     }
 
     private fun cleanupTemporaryData(onLog: (String) -> Unit): Exception? {

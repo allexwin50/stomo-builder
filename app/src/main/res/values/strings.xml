@@ -60,7 +60,6 @@
     <string name="btn_resume_build">Continue</string>
     <string name="btn_open_project">Project folder</string>
     <string name="btn_open_build_folder">Compiled ROM</string>
-    <string name="btn_open_decompiled">Open images</string>
     <string name="confirm_start_build_title">Start ROM build?</string>
     <string name="confirm_start_build_message">The build can take several minutes. Continue with the selected Stock ROM and options?</string>
     <string name="confirm_cancel_build_title">Cancel ROM build?</string>

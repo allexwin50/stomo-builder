@@ -45,8 +45,8 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     val logs = mutableStateListOf<String>()
     val buildOutputDir: File
         get() = engine.buildOutputDir
-    val decompiledImagesDir: File
-        get() = engine.decompiledImagesDir
+    val projectDir: File
+        get() = engine.projectDir
 
     suspend fun openDirectory(path: String) {
         engine.openDirectory(path)

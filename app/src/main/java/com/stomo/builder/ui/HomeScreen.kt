@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -37,6 +38,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Velocity
@@ -49,6 +52,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.stomo.builder.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+private val errorLogPattern = Regex(
+    """(?i)\[ERRO(?:R)?(?:\s[^\]]*)?]|\bERROR\b|\bEXCEPTION\b|\bFAILED\b|\bFATAL\b|^\s*E:"""
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -324,6 +331,10 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                     },
                     enabled = vm.stockUri != null && !vm.isCancellingBuild && !vm.isPreparingAddons,
                     shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (vm.isBuilding) Color(0xFFC62828) else Color(0xFF2E7D32),
+                        contentColor = Color.White
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 10.dp)
@@ -333,7 +344,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(22.dp),
                             strokeWidth = 2.5.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
+                            color = Color.White
                         )
                         Spacer(Modifier.width(12.dp))
                         Text(
@@ -464,7 +475,13 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             } else {
                                 itemsIndexed(vm.logs) { _, logLine ->
                                     Text(
-                                        text = logLine,
+                                        text = buildAnnotatedString {
+                                            if (isErrorLogLine(logLine)) {
+                                                pushStyle(SpanStyle(color = MaterialTheme.colorScheme.error))
+                                            }
+                                            append(logLine)
+                                            if (isErrorLogLine(logLine)) pop()
+                                        },
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 11.sp,
                                         lineHeight = 14.sp,
@@ -479,33 +496,18 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilledTonalButton(
-                            onClick = vm::toggleBuildPause,
-                            enabled = vm.isBuilding && !vm.isCancellingBuild,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                if (vm.isBuildPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                                contentDescription = null
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                stringResource(
-                                    if (vm.isBuildPaused) R.string.btn_resume_build
-                                    else R.string.btn_pause_build
-                                ),
-                                maxLines = 1
-                            )
-                        }
-                        FilledTonalButton(
                             onClick = {
                                 coroutineScope.launch {
                                     try {
-                                        vm.openDirectory("/data/STOMO")
+                                        vm.openDirectory(vm.projectDir.absolutePath)
                                     } catch (error: CancellationException) {
                                         throw error
                                     } catch (_: Exception) {
                                         snackbarHostState.showSnackbar(
-                                            context.getString(R.string.directory_open_error, "/data/STOMO")
+                                            context.getString(
+                                                R.string.directory_open_error,
+                                                vm.projectDir.absolutePath
+                                            )
                                         )
                                     }
                                 }
@@ -516,11 +518,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             Spacer(Modifier.width(6.dp))
                             Text(stringResource(R.string.btn_open_project), maxLines = 1)
                         }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
                         FilledTonalButton(
                             onClick = {
                                 coroutineScope.launch {
@@ -545,30 +542,24 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             Spacer(Modifier.width(6.dp))
                             Text(stringResource(R.string.btn_open_build_folder), maxLines = 1)
                         }
-                        FilledTonalButton(
-                            onClick = {
-                                coroutineScope.launch {
-                                    try {
-                                        vm.openDirectory(vm.decompiledImagesDir.absolutePath)
-                                    } catch (error: CancellationException) {
-                                        throw error
-                                    } catch (_: Exception) {
-                                        snackbarHostState.showSnackbar(
-                                            context.getString(
-                                                R.string.directory_open_error,
-                                                vm.decompiledImagesDir.absolutePath
-                                            )
-                                        )
-                                    }
-                                }
-                            },
-                            enabled = vm.decompiledImagesDir.isDirectory,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.FolderOpen, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.btn_open_decompiled), maxLines = 1)
-                        }
+                    }
+                    FilledTonalButton(
+                        onClick = vm::toggleBuildPause,
+                        enabled = vm.isBuilding && !vm.isCancellingBuild,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            if (vm.isBuildPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                            contentDescription = null
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            stringResource(
+                                if (vm.isBuildPaused) R.string.btn_resume_build
+                                else R.string.btn_pause_build
+                            ),
+                            maxLines = 1
+                        )
                     }
                 }
             }
@@ -835,6 +826,8 @@ private fun ZipSelectorCard(
         }
     }
 }
+
+private fun isErrorLogLine(line: String): Boolean = errorLogPattern.containsMatchIn(line)
 
 @Composable
 private fun PatchSwitchRow(

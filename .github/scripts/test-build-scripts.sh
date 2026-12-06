@@ -48,20 +48,4 @@ STOMO_WORK_DIR="$WORK_DIR" bash "$SCRIPTS_DIR/03-fix_wallpapers.sh"
 cmp "$WORK_DIR/product/media/wallpapers/base.jpg" \
   "$WORK_DIR/product/wallpaper/image/lockscreen.jpg"
 
-EXPORT_SOURCE="$TEST_ROOT/export-source"
-STAGING_DIR="$TEST_ROOT/decompiled.tmp"
-OUTPUT_DIR="$TEST_ROOT/decompiled"
-for partition in product system system_ext vendor; do
-  mkdir -p "$EXPORT_SOURCE/$partition/nested"
-done
-printf 'inspection data\n' > "$EXPORT_SOURCE/product/nested/regular.txt"
-ln -s regular.txt "$EXPORT_SOURCE/product/nested/regular-link"
-mkfifo "$EXPORT_SOURCE/system/nested/pipe"
-bash "$SCRIPTS_DIR/04-export_decompiled.sh" \
-  "$EXPORT_SOURCE" "$STAGING_DIR" "$OUTPUT_DIR" > "$TEST_ROOT/export.log"
-cmp "$EXPORT_SOURCE/product/nested/regular.txt" "$OUTPUT_DIR/product/nested/regular.txt"
-test ! -e "$OUTPUT_DIR/product/nested/regular-link"
-test ! -e "$OUTPUT_DIR/system/nested/pipe"
-grep -q 'links/arquivos especiais ignorados' "$TEST_ROOT/export.log"
-
 echo "[OK] Todos os scripts ativos passaram pela validação de sintaxe e fixtures."
