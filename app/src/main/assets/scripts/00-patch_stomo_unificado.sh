@@ -895,7 +895,6 @@ process_jar() {
     if [ "$J_PATCHED" -eq 0 ]; then
         if [ "$J_ALREADY" -gt 0 ]; then
             echo "[OK] $label ja estava totalmente patchado. Nada a fazer."
-            limpar_cache_compilada "$jar_path"
         else
             echo "[PULADO] Nenhum metodo compativel encontrado em $label. Jar mantido intacto."
         fi
@@ -1043,7 +1042,6 @@ process_jar() {
         return 1
     fi
     echo "[SUCESSO] $J_PATCHED patches aplicados em $label."
-    limpar_cache_compilada "$jar_path"
     rm -rf "$WORK"
     return 0
 }
