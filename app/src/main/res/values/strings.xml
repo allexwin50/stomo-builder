@@ -88,6 +88,9 @@
     <string name="console_scroll_end">Go to the end of the log</string>
     <string name="directory_open_error">No file manager could open %1$s.</string>
     <string name="console_copied">Full log copied to clipboard.</string>
+    <string name="console_truncated_header">[INFO] Log too large to copy in full; showing the final portion.</string>
+    <string name="console_copied_truncated">The log exceeds the safe clipboard limit; only the final portion was copied. The full file remains saved on the device.</string>
+    <string name="console_copy_failed">Could not copy the log to the clipboard.</string>
     <string name="perm_storage_banner">Storage access is needed to read large ROM zips smoothly.</string>
     <string name="btn_grant">Grant</string>
     <string name="notification_channel_name">ROM build</string>

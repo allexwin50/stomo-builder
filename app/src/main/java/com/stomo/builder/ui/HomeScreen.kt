@@ -416,9 +416,22 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                         TextButton(
                             enabled = vm.logs.isNotEmpty(),
                             onClick = {
-                                clipboardManager.setText(AnnotatedString(vm.logs.joinToString("\n")))
+                                val payload = buildLogClipboardPayload(
+                                    vm.logs,
+                                    context.getString(R.string.console_truncated_header)
+                                )
+                                val message = try {
+                                    clipboardManager.setText(AnnotatedString(payload.text))
+                                    if (payload.truncated) {
+                                        context.getString(R.string.console_copied_truncated)
+                                    } else {
+                                        copiedMessage
+                                    }
+                                } catch (_: RuntimeException) {
+                                    context.getString(R.string.console_copy_failed)
+                                }
                                 coroutineScope.launch {
-                                    snackbarHostState.showSnackbar(copiedMessage)
+                                    snackbarHostState.showSnackbar(message)
                                 }
                             }
                         ) {

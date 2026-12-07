@@ -88,6 +88,9 @@
     <string name="console_scroll_end">Ir para o final dos logs</string>
     <string name="directory_open_error">Nenhum gerenciador de arquivos conseguiu abrir %1$s.</string>
     <string name="console_copied">Registro completo copiado.</string>
+    <string name="console_truncated_header">[INFO] Registro longo demais para copiar por inteiro; exibindo o trecho final.</string>
+    <string name="console_copied_truncated">O registro excede o limite seguro da área de transferência; somente o trecho final foi copiado. O arquivo completo continua salvo no dispositivo.</string>
+    <string name="console_copy_failed">Não foi possível copiar o registro para a área de transferência.</string>
     <string name="perm_storage_banner">Permita acesso ao armazenamento para ler os ZIPs da ROM.</string>
     <string name="btn_grant">Permitir</string>
     <string name="notification_channel_name">Compilação da ROM</string>

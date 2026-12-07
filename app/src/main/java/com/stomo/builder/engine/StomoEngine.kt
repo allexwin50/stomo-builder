@@ -935,7 +935,13 @@ class StomoEngine(private val context: Context) {
             throw SecurityException("Tentativa de limpar um caminho fora dos arquivos do app: $targetPath")
         }
         if (!directory.exists()) return
-        if (!directory.deleteRecursively() || directory.exists()) {
+        runRootProcess(
+            listOf("rm", "-rf", directory.absolutePath),
+            emptyMap(),
+            onLog,
+            allowDuringCancellation = true
+        )
+        if (directory.exists()) {
             throw IllegalStateException("Não foi possível remover o cache ${directory.name}.")
         }
         onLog("[LIMPEZA] Cache removido: ${directory.name}")
