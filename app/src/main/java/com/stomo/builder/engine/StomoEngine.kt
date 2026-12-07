@@ -813,9 +813,10 @@ class StomoEngine(private val context: Context) {
         for ((partition, source) in partitionTypes) {
             checkBuildCancellation()
             val fsType = source.fsType
-            val partitionDir = File(extractedDir, partition.removeSuffix("_a"))
-            val rawImage = File(imageWorkDir, "$partition.raw.img")
-            val imageName = "${partition.removeSuffix("_a")}.img"
+            val partitionName = partition.removeSuffix("_a")
+            val partitionDir = File(extractedDir, partitionName)
+            val rawImage = File(imageWorkDir, "$partitionName.img")
+            val imageName = "$partitionName.img"
             val sparseImage = File(firmwareDir, imageName)
             rawImage.delete()
             sparseImage.delete()
@@ -836,7 +837,9 @@ class StomoEngine(private val context: Context) {
                 partitionDir.absolutePath,
                 filesystemName,
                 rawImage.absolutePath,
-                "--raw"
+                "--raw",
+                "--mountpoint",
+                partitionName
             )
             if (fsType == FsType.EXT4) packArguments += "--ro"
             if (fsType == FsType.EROFS) {

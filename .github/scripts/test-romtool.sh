@@ -108,19 +108,22 @@ cat > "$TOOLS/mkfs.erofs" <<'SH'
 previous=""
 last=""
 fsconfig=""
+mount_point=""
 for arg do
   previous="$last"
   last="$arg"
   case "$arg" in
     --fs-config-file=*) fsconfig="${arg#*=}" ;;
+    --mount-point=*) mount_point="${arg#*=}" ;;
   esac
 done
 printf 'mkfs.erofs %s\n' "$*" >> "$TEST_CALLS"
+mount_name="${mount_point#/}"
 test -n "$fsconfig"
 grep -Fq ' 0 0 ' "$fsconfig"
-grep -Fxq '/ 0 0 0755' "$fsconfig"
-grep -Fxq '/packed-erofs 0 0 0755' "$fsconfig"
-grep -Eq '^/packed-erofs/file with space\.txt [0-9]+ [0-9]+ 0644$' "$fsconfig"
+grep -Fxq "/ 0 0 0755" "$fsconfig"
+grep -Fxq "/$mount_name 0 0 0755" "$fsconfig"
+grep -Eq "^/$mount_name/file with space\.txt [0-9]+ [0-9]+ 0644$" "$fsconfig"
 "$TEST_TOOLS/write-signature" erofs "$previous"
 "$TEST_TOOLS/store-tree" "$previous" "$last"
 SH
@@ -217,6 +220,11 @@ for filesystem in erofs ext4 f2fs; do
     sh "$ROMTOOL" validate "$TEST_ROOT/source" "$filesystem" "$TEST_ROOT/packed-$filesystem.img")"
   grep -Fxq "ROMTOOL_VALIDATE=OK" <<< "$validate_log"
 done
+
+TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" pack "$TEST_ROOT/source" erofs "$TEST_ROOT/product.img" \
+    --raw --mountpoint product >/dev/null
+grep -q '^mkfs.erofs .*--mount-point=/product ' "$TEST_CALLS"
 
 if grep -q '^mke2fs .*shared_blocks' "$TEST_CALLS" ||
   grep -q '^e2fsdroid .* -s ' "$TEST_CALLS"; then
