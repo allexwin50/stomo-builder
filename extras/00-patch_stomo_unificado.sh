@@ -1861,7 +1861,7 @@ process_jar() {
     fi
 
     echo " [*] Recompilando..."
-    dalvikvm $_heap -cp "$APKTOOL" brut.apktool.Main b -f "$WORK/jar" -o "$WORK/rebuilt.jar" >"$WORK/build.log" 2>&1 </dev/null
+    dalvikvm $_heap -cp "$APKTOOL" brut.apktool.Main b -j 1 -f "$WORK/jar" -o "$WORK/rebuilt.jar" >"$WORK/build.log" 2>&1 </dev/null
     _build_rc=$?
 
     # ---- Checagem de completude do rebuild ----
