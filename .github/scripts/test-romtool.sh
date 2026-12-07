@@ -77,7 +77,12 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-"$TEST_TOOLS/extract-tree" "$image" "$output"
+if [ -n "${TEST_EXTRACT_ROOT:-}" ]; then
+  mkdir -p "$output/$TEST_EXTRACT_ROOT"
+  "$TEST_TOOLS/extract-tree" "$image" "$output/$TEST_EXTRACT_ROOT"
+else
+  "$TEST_TOOLS/extract-tree" "$image" "$output"
+fi
 SH
 
 cat > "$TOOLS/extract.f2fs" <<'SH'
@@ -220,6 +225,12 @@ for filesystem in erofs ext4 f2fs; do
     sh "$ROMTOOL" validate "$TEST_ROOT/source" "$filesystem" "$TEST_ROOT/packed-$filesystem.img")"
   grep -Fxq "ROMTOOL_VALIDATE=OK" <<< "$validate_log"
 done
+
+cp "$TEST_ROOT/packed-erofs.img" "$TEST_ROOT/product_a.img"
+TEST_EXTRACT_ROOT=product TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" unpack "$TEST_ROOT/product_a.img" "$TEST_ROOT/unpacked-product" product >/dev/null
+test -f "$TEST_ROOT/unpacked-product/file with space.txt"
+test ! -e "$TEST_ROOT/unpacked-product/product"
 
 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
   sh "$ROMTOOL" pack "$TEST_ROOT/source" erofs "$TEST_ROOT/product.img" \

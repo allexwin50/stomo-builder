@@ -10,7 +10,7 @@
 #   mkfs.f2fs  sload_f2fs  extract.f2fs (ou dump.f2fs) -> f2fs-tools
 #
 # Uso:
-#   romtool.sh unpack <img> [pasta_saida]
+#   romtool.sh unpack <img> [pasta_saida] [mountpoint]
 #   romtool.sh pack   <pasta> <erofs|ext4|f2fs> <saida.img> [opções]
 #   romtool.sh vbmeta <verity|verification|both> <vbmeta.img>...
 #   romtool.sh detect <img>
@@ -88,6 +88,7 @@ gen_fsconfig() {  # <pasta> <nome_particao> <saida>
 do_unpack() {
   IMG="$1"; [ -f "$IMG" ] || die "arquivo não encontrado: $IMG"
   NAME="$(basename "$IMG")"; NAME="${NAME%.img}"
+  MOUNT_POINT="${3:-$NAME}"
   OUT="${2:-$(dirname "$IMG")/$NAME}"
   RAW="$(to_raw "$IMG")"
   FS="$(detect_fs "$RAW")"
@@ -121,12 +122,10 @@ do_unpack() {
     *) die "formato não reconhecido (pode ser boot/vbmeta/super: use lpunpack para super)";;
   esac
 
-    # O extract.erofs pode preservar o nome da partição (ex.: product_a)
-    # como diretório raiz da extração. A árvore precisa começar em etc/, app/
-    # etc., igual ao mountpoint real da partição.
-    if [ -d "$OUT/$NAME" ]; then
-      cp -a "$OUT/$NAME"/. "$OUT"/ || die "falha ao normalizar a raiz extraída"
-      rm -rf "$OUT/$NAME"
+    # O extract.erofs pode criar a pasta do mountpoint ao redor da raiz extraída.
+    if [ "$FS" = "erofs" ] && [ -d "$OUT/$MOUNT_POINT" ]; then
+      cp -a "$OUT/$MOUNT_POINT"/. "$OUT"/ || die "falha ao normalizar a raiz extraída"
+      rm -rf "$OUT/$MOUNT_POINT"
     fi
   info "extraído em: $OUT"
 }
