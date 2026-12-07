@@ -34,6 +34,9 @@ SH
 
 cat > "$TOOLS/stat" <<'SH'
 #!/bin/sh
+if [ -n "${TEST_STAT_FAIL_PATH:-}" ] && [ "$3" = "$TEST_STAT_FAIL_PATH" ]; then
+  exit 1
+fi
 if [ "$1" = "-c" ] && [ "$2" = "%s" ] && [ -f "$3" ]; then
   image_size="$(wc -c < "$3" | tr -d '[:space:]')"
   if [ "$image_size" -gt 2147483647 ]; then
@@ -253,6 +256,34 @@ TEST_EXTRACT_ROOT=product TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
 test -f "$TEST_ROOT/unpacked-product-logical/etc/build.prop"
 test ! -e "$TEST_ROOT/unpacked-product-logical/product"
 
+mkdir -p "$TEST_ROOT/system-source/system/bin" "$TEST_ROOT/system-source/system/etc"
+mkdir -p "$TEST_ROOT/system-source/product" "$TEST_ROOT/system-source/system_ext"
+mkdir -p "$TEST_ROOT/system-source/system_dlkm" "$TEST_ROOT/system-source/vendor"
+printf 'init\n' > "$TEST_ROOT/system-source/system/bin/init"
+chmod 0754 "$TEST_ROOT/system-source/system/bin/init"
+printf 'ro.product.name=stomo\n' > "$TEST_ROOT/system-source/system/etc/build.prop"
+printf 'ro.product.name=stomo\n' > "$TEST_ROOT/system-source/system/build.prop"
+TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" pack "$TEST_ROOT/system-source" erofs "$TEST_ROOT/system.img" \
+    --raw --mountpoint system >/dev/null
+system_output="$TEST_ROOT/unpacked-system"
+system_unpack_log="$(TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" unpack "$TEST_ROOT/system.img" "$system_output" system)"
+grep -Fq "mantendo diretório $system_output/system" <<< "$system_unpack_log"
+test -x "$system_output/system/bin/init"
+test -f "$system_output/system/etc/build.prop"
+test -d "$system_output/product"
+test -d "$system_output/system_ext"
+test -d "$system_output/system_dlkm"
+test -d "$system_output/vendor"
+if ! TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" validate "$TEST_ROOT/system-source" erofs "$TEST_ROOT/system.img" \
+    >"$TEST_ROOT/system-validation.log" 2>&1; then
+  cat "$TEST_ROOT/system-validation.log" >&2
+  exit 1
+fi
+grep -Fxq "ROMTOOL_VALIDATE=OK" "$TEST_ROOT/system-validation.log"
+
 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
   sh "$ROMTOOL" pack "$TEST_ROOT/source" erofs "$TEST_ROOT/product.img" \
     --raw --mountpoint product >/dev/null
@@ -285,6 +316,15 @@ if TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
   exit 1
 fi
 grep -Fq "caminho ausente na imagem: ./not-in-image" "$TEST_ROOT/wrong-source.log"
+
+if TEST_STAT_FAIL_PATH="file with space.txt" TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" pack "$TEST_ROOT/source" erofs "$TEST_ROOT/stat-failed.img" --raw \
+    >"$TEST_ROOT/stat-failed.log" 2>&1; then
+  echo "[ERRO] romtool pack ignored a failure to read source permissions." >&2
+  exit 1
+fi
+grep -Fq "não foi possível ler proprietário e permissões de file with space.txt" \
+  "$TEST_ROOT/stat-failed.log"
 
 metadata_output="$TEST_ROOT/unpacked-erofs-metadata"
 TEST_EXTRACT_METADATA=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \

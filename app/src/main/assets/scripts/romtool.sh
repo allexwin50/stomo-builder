@@ -70,14 +70,31 @@ gen_fsconfig() {  # <pasta> <nome_particao> <saida>
     find . -mindepth 1 -print | sed 's|^\./||' | while IFS= read -r p; do
       [ -n "$p" ] || continue
       set -f
-      stat_values="$(stat -c '%u %g %a' "$p" 2>/dev/null)" || stat_values="0 0 755"
+      stat_values="$(stat -c '%u %g %a' "$p" 2>/dev/null)" || {
+        echo "ERRO: não foi possível ler proprietário e permissões de $p" >&2
+        exit 1
+      }
       set -- $stat_values
-      uid="${1:-0}"
-      gid="${2:-0}"
-      mode="${3:-755}"
+      [ "$#" -eq 3 ] || {
+        echo "ERRO: metadados inválidos para $p: $stat_values" >&2
+        exit 1
+      }
+      uid="$1"
+      gid="$2"
+      mode="$3"
+      case "$uid" in ''|*[!0-9]*)
+        echo "ERRO: UID inválido para $p: $uid" >&2
+        exit 1 ;;
+      esac
+      case "$gid" in ''|*[!0-9]*)
+        echo "ERRO: GID inválido para $p: $gid" >&2
+        exit 1 ;;
+      esac
       case "$mode" in
         755|775|777|700|750|711|555|444|000) mode="0$mode" ;;
-        *[!0-9]*) mode="0755" ;;
+        ''|*[!0-9]*)
+          echo "ERRO: permissões inválidas para $p: $mode" >&2
+          exit 1 ;;
         *) mode="0$mode" ;;
       esac
       printf '/%s/%s %s %s %s\n' "$partition" "$p" "$uid" "$gid" "$mode"
@@ -148,8 +165,13 @@ do_unpack() {
         WRAPPED_ROOT="$OUT/$NAME"
       fi
       if [ -n "$WRAPPED_ROOT" ]; then
-        cp -a "$WRAPPED_ROOT"/. "$OUT"/ || die "falha ao normalizar a raiz extraída"
-        rm -rf "$WRAPPED_ROOT"
+        OTHER_ENTRY="$(find "$OUT" -mindepth 1 -maxdepth 1 ! -path "$WRAPPED_ROOT" -print -quit)"
+        if [ -z "$OTHER_ENTRY" ]; then
+          cp -a "$WRAPPED_ROOT"/. "$OUT"/ || die "falha ao normalizar a raiz extraída"
+          rm -rf "$WRAPPED_ROOT" || die "falha ao remover raiz EROFS duplicada"
+        else
+          info "mantendo diretório $WRAPPED_ROOT: a extração também contém conteúdo na raiz"
+        fi
       fi
     fi
   info "extraído em: $OUT"
@@ -259,7 +281,11 @@ do_pack() {
     esac; shift
   done
 
-  [ -n "$FSCONF" ] || { FSCONF="$TMP/fs_config"; info "gerando fs_config"; gen_fsconfig "$SRC" "$PART" "$FSCONF"; }
+  [ -n "$FSCONF" ] || {
+    FSCONF="$TMP/fs_config"
+    info "gerando fs_config"
+    gen_fsconfig "$SRC" "$PART" "$FSCONF" || die "falha ao gerar fs_config"
+  }
   USED=$(du -sb "$SRC" | awk '{print $1}')
   RAWOUT="$TMP/out.img"
 
