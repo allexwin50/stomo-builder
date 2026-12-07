@@ -10,7 +10,7 @@
 #   mkfs.f2fs  sload_f2fs  extract.f2fs (ou dump.f2fs) -> f2fs-tools
 #
 # Uso:
-#   romtool.sh unpack <img> [pasta_saida]
+#   romtool.sh unpack <img> [pasta_saida] [mountpoint]
 #   romtool.sh pack   <pasta> <erofs|ext4|f2fs> <saida.img> [opções]
 #   romtool.sh vbmeta <verity|verification|both> <vbmeta.img>...
 #   romtool.sh detect <img>
@@ -88,6 +88,7 @@ gen_fsconfig() {  # <pasta> <nome_particao> <saida>
 do_unpack() {
   IMG="$1"; [ -f "$IMG" ] || die "arquivo não encontrado: $IMG"
   NAME="$(basename "$IMG")"; NAME="${NAME%.img}"
+  MOUNT_POINT="${3:-$NAME}"
   OUT="${2:-$(dirname "$IMG")/$NAME}"
   RAW="$(to_raw "$IMG")"
   FS="$(detect_fs "$RAW")"
@@ -121,12 +122,10 @@ do_unpack() {
     *) die "formato não reconhecido (pode ser boot/vbmeta/super: use lpunpack para super)";;
   esac
 
-    # O extract.erofs pode preservar o nome da partição (ex.: product_a)
-    # como diretório raiz da extração. A árvore precisa começar em etc/, app/
-    # etc., igual ao mountpoint real da partição.
-    if [ -d "$OUT/$NAME" ]; then
-      cp -a "$OUT/$NAME"/. "$OUT"/ || die "falha ao normalizar a raiz extraída"
-      rm -rf "$OUT/$NAME"
+    # O extract.erofs pode criar a pasta do mountpoint ao redor da raiz extraída.
+    if [ "$FS" = "erofs" ] && [ -d "$OUT/$MOUNT_POINT" ]; then
+      cp -a "$OUT/$MOUNT_POINT"/. "$OUT"/ || die "falha ao normalizar a raiz extraída"
+      rm -rf "$OUT/$MOUNT_POINT"
     fi
   info "extraído em: $OUT"
 }
@@ -137,27 +136,66 @@ do_validate_boot() {
   [ -d "$DIR" ] || die "diretório de boot inválido: $DIR"
   [ -f "$IMG" ] || die "imagem recompilada não encontrada: $IMG"
   [ "$(detect_fs "$IMG")" = "$FS" ] || die "filesystem recompilado não corresponde a $FS"
-  [ "$(stat -c '%s' "$IMG" 2>/dev/null || echo 0)" -gt 0 ] || die "imagem recompilada vazia"
-  [ $(( $(stat -c '%s' "$IMG") % 4096 )) -eq 0 ] || die "imagem recompilada não está alinhada a 4096 bytes"
-
-  case "$(basename "$DIR")" in
-    system)
-      if [ ! -e "$DIR/bin/init" ] && [ ! -e "$DIR/system/bin/init" ]; then
-        die "partição system recompilada não contém bin/init"
-      fi
-      if [ ! -e "$DIR/build.prop" ] && [ ! -e "$DIR/system/build.prop" ]; then
-        die "partição system recompilada não contém build.prop"
-      fi ;;
-    product)
-      if [ ! -e "$DIR/etc/build.prop" ] && [ ! -e "$DIR/build.prop" ]; then
-        die "partição product recompilada não contém build.prop"
-      fi ;;
+  [ -s "$IMG" ] || die "imagem recompilada vazia"
+  IMAGE_SIZE="$(wc -c < "$IMG")" || die "não foi possível ler o tamanho da imagem recompilada"
+  IMAGE_SIZE="$(printf '%s' "$IMAGE_SIZE" | tr -d '[:space:]')"
+  case "$IMAGE_SIZE" in
+    ''|*[!0-9]*) die "tamanho inválido para a imagem recompilada" ;;
   esac
+  [ $((IMAGE_SIZE % 4096)) -eq 0 ] || die "imagem recompilada não está alinhada a 4096 bytes"
 
-  COUNT="$(find "$DIR" -mindepth 1 -print | wc -l | tr -d ' ')"
+  VERIFY="$TMP/validate-$(basename "$DIR")"
+  rm -rf "$VERIFY"
+  do_unpack "$IMG" "$VERIFY" >/dev/null
+
+  for ROOT in "$DIR" "$VERIFY"; do
+    case "$(basename "$DIR")" in
+      system)
+        if [ ! -x "$ROOT/bin/init" ] && [ ! -x "$ROOT/system/bin/init" ]; then
+          die "partição system não contém init executável após recompilação"
+        fi
+        if [ ! -f "$ROOT/build.prop" ] && [ ! -f "$ROOT/system/build.prop" ]; then
+          die "partição system não contém build.prop após recompilação"
+        fi ;;
+      product)
+        if [ ! -f "$ROOT/etc/build.prop" ] && [ ! -f "$ROOT/build.prop" ]; then
+          die "partição product não contém build.prop após recompilação"
+        fi ;;
+    esac
+  done
+
+  ( cd "$DIR" && find . -mindepth 1 -print | sort ) > "$TMP/source.manifest"
+  ( cd "$VERIFY" && find . -mindepth 1 -print | sort ) > "$TMP/image.manifest"
+  if ! cmp -s "$TMP/source.manifest" "$TMP/image.manifest"; then
+    die "conteúdo da imagem $(basename "$IMG") difere da árvore de origem"
+  fi
+
+  while IFS= read -r ENTRY; do
+    SOURCE="$DIR/$ENTRY"
+    IMAGE_ENTRY="$VERIFY/$ENTRY"
+    if [ -L "$SOURCE" ]; then
+      [ -L "$IMAGE_ENTRY" ] || die "link simbólico ausente após recompilação: $ENTRY"
+      [ "$(readlink "$SOURCE")" = "$(readlink "$IMAGE_ENTRY")" ] ||
+        die "destino de link simbólico alterado após recompilação: $ENTRY"
+    elif [ -f "$SOURCE" ]; then
+      [ -f "$IMAGE_ENTRY" ] || die "arquivo ausente após recompilação: $ENTRY"
+      cmp -s "$SOURCE" "$IMAGE_ENTRY" || die "conteúdo alterado após recompilação: $ENTRY"
+    elif [ -d "$SOURCE" ]; then
+      [ -d "$IMAGE_ENTRY" ] || die "diretório ausente após recompilação: $ENTRY"
+    else
+      [ "$(stat -c '%F' "$SOURCE")" = "$(stat -c '%F' "$IMAGE_ENTRY")" ] ||
+        die "tipo de arquivo alterado após recompilação: $ENTRY"
+    fi
+    SOURCE_META="$(stat -c '%u:%g:%a' "$SOURCE")"
+    IMAGE_META="$(stat -c '%u:%g:%a' "$IMAGE_ENTRY")"
+    [ "$SOURCE_META" = "$IMAGE_META" ] ||
+      die "proprietário ou permissões alterados após recompilação: $ENTRY ($SOURCE_META != $IMAGE_META)"
+  done < "$TMP/source.manifest"
+
+  COUNT="$(wc -l < "$TMP/source.manifest" | tr -d ' ')"
   [ "$COUNT" -gt 0 ] || die "partição $(basename "$DIR") recompilada está vazia"
   printf 'ROMTOOL_VALIDATE=OK\n'
-  info "validação de boot concluída: $(basename "$DIR") ($FS, $COUNT entradas)"
+  info "imagem $(basename "$IMG") reextraída e validada: $FS, $COUNT entradas"
 }
 
 # ---------- PACK -----------------------------------------------------------
@@ -192,19 +230,22 @@ do_pack() {
         --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou" ;;
 
     ext4)
-      need mke2fs e2fsdroid
+      need mke2fs e2fsdroid e2fsck
       if [ -z "$SIZE" ]; then   # +8% de folga + 16 MiB para metadados/inodes
         SIZE=$(( USED + USED/12 + 16*1024*1024 ))
       fi
       BLOCKS=$(( (SIZE + 4095) / 4096 ))
       INODES=$(( $(find "$SRC" | wc -l) + 512 ))
-      if [ "$MODE" = ro ]; then FEAT="^has_journal,shared_blocks"; SHR="-s"; else FEAT="^has_journal"; SHR=""; fi
-      mke2fs -t ext4 -b 4096 -m 0 -N "$INODES" -O "$FEAT" -L "$PART" -M "/$PART" \
+      MKE2FS_FEATURES=""
+      [ "$MODE" = ro ] && MKE2FS_FEATURES="-O ^has_journal"
+      mke2fs -t ext4 -b 4096 -m 0 -N "$INODES" $MKE2FS_FEATURES -L "$PART" -M "/$PART" \
         "$RAWOUT" "$BLOCKS" >/dev/null 2>&1 || die "mke2fs falhou"
       CT=""; [ -f "$CTX" ] && CT="-S $CTX"
-      e2fsdroid -e -T "$TS" -C "$FSCONF" $CT $SHR -f "$SRC" -a "/$PART" "$RAWOUT" \
+      e2fsdroid -e -T "$TS" -C "$FSCONF" $CT -f "$SRC" -a "/$PART" "$RAWOUT" \
         || die "e2fsdroid falhou"
-      command -v e2fsck >/dev/null 2>&1 && e2fsck -fy "$RAWOUT" >/dev/null 2>&1
+      e2fsck -fy "$RAWOUT" >/dev/null 2>&1
+      FSCK_STATUS=$?
+      [ "$FSCK_STATUS" -le 3 ] || die "e2fsck falhou com código $FSCK_STATUS"
       if [ "$SHRINK" = 1 ]; then need resize2fs; resize2fs -M "$RAWOUT" >/dev/null 2>&1; fi ;;
 
     f2fs)
@@ -212,7 +253,7 @@ do_pack() {
       [ -n "$SIZE" ] || SIZE=$(( USED + USED/4 + 96*1024*1024 ))  # f2fs exige mais folga
       SIZE=$(( (SIZE + 4095) / 4096 * 4096 ))
       : > "$RAWOUT"; dd if=/dev/zero of="$RAWOUT" bs=1 count=0 seek="$SIZE" 2>/dev/null
-      mkfs.f2fs -f -l "$PART" -O extra_attr,inode_checksum,sb_checksum,project_quota,compression \
+      mkfs.f2fs -f -l "$PART" -O extra_attr,inode_checksum,sb_checksum,project_quota \
         "$RAWOUT" >/dev/null 2>&1 || die "mkfs.f2fs falhou"
       CT=""; [ -f "$CTX" ] && CT="-s $CTX"
       sload_f2fs -f "$SRC" -C "$FSCONF" $CT -T "$TS" -t "/$PART" "$RAWOUT" \

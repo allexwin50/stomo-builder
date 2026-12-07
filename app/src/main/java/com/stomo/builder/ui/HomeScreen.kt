@@ -1,11 +1,13 @@
 package com.stomo.builder.ui
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +39,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -45,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -54,15 +60,20 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private val errorLogPattern = Regex(
-    """(?i)\[ERRO(?:R)?(?:\s[^\]]*)?]|\bERROR\b|\bEXCEPTION\b|\bFAILED\b|\bFATAL\b|^\s*E:"""
+    """(?i)\[ERRO(?:R)?(?:\s[^\]]*)?]|\bERRO\b|\bERROR\b|\bEXCEPTION\b|\bFAILED\b|\bFATAL\b|^\s*E:"""
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(vm: StomoViewModel = viewModel()) {
     val context = LocalContext.current
+    val colorScheme = MaterialTheme.colorScheme
+    val darkTheme = androidx.compose.foundation.isSystemInDarkTheme()
     val lifecycleOwner = LocalLifecycleOwner.current
     val consoleListState = rememberLazyListState()
+    val consoleLogs by remember {
+        derivedStateOf { vm.logs.filter(::shouldShowBuildLogInConsole) }
+    }
     val consoleScrollConnection = remember {
         object : NestedScrollConnection {
             override fun onPostScroll(
@@ -92,6 +103,17 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         )
     }
 
+    SideEffect {
+        (context as? Activity)?.window?.let { window ->
+            window.navigationBarColor = colorScheme.surface.toArgb()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                window.isNavigationBarContrastEnforced = false
+            }
+            androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                .isAppearanceLightNavigationBars = !darkTheme
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -115,16 +137,16 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     val basePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         vm.onSelectStomoBase(uri)
     }
-    LaunchedEffect(vm.logs.size) {
-        if (vm.logs.isNotEmpty() && consoleFollowTail && !consolePointerPressed) {
-            consoleListState.animateScrollToItem(vm.logs.lastIndex)
+    LaunchedEffect(consoleLogs.size) {
+        if (consoleLogs.isNotEmpty() && consoleFollowTail && !consolePointerPressed) {
+            consoleListState.animateScrollToItem(consoleLogs.lastIndex)
         }
     }
 
     if (showStartBuildConfirmation) {
         AlertDialog(
             onDismissRequest = { showStartBuildConfirmation = false },
-            title = { Text(stringResource(R.string.confirm_start_build_title)) },
+            title = { DialogTitle(stringResource(R.string.confirm_start_build_title)) },
             text = { Text(stringResource(R.string.confirm_start_build_message)) },
             confirmButton = {
                 TextButton(onClick = {
@@ -145,7 +167,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     if (showCancelBuildConfirmation) {
         AlertDialog(
             onDismissRequest = { showCancelBuildConfirmation = false },
-            title = { Text(stringResource(R.string.confirm_cancel_build_title)) },
+            title = { DialogTitle(stringResource(R.string.confirm_cancel_build_title)) },
             text = { Text(stringResource(R.string.confirm_cancel_build_message)) },
             confirmButton = {
                 TextButton(onClick = {
@@ -166,7 +188,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     if (showStockSourceDialog) {
         AlertDialog(
             onDismissRequest = { showStockSourceDialog = false },
-            title = { Text(stringResource(R.string.stock_select_source_title)) },
+            title = { DialogTitle(stringResource(R.string.stock_select_source_title)) },
             confirmButton = {
                 TextButton(onClick = {
                     showStockSourceDialog = false
@@ -189,7 +211,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     if (vm.isPreparingAddons) {
         AlertDialog(
             onDismissRequest = {},
-            title = { Text(stringResource(R.string.addon_loading_title)) },
+            title = { DialogTitle(stringResource(R.string.addon_loading_title)) },
             text = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -202,7 +224,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     } else if (vm.addonPreparationError != null) {
         AlertDialog(
             onDismissRequest = vm::dismissAddonPreparationError,
-            title = { Text(stringResource(R.string.addon_error_title)) },
+            title = { DialogTitle(stringResource(R.string.addon_error_title)) },
             text = { Text(vm.addonPreparationError.orEmpty()) },
             confirmButton = {
                 TextButton(onClick = vm::dismissAddonPreparationError) {
@@ -214,7 +236,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         vm.addonCatalog?.let { catalog ->
             AlertDialog(
                 onDismissRequest = vm::cancelAddonSelection,
-                title = { Text(stringResource(R.string.addon_dialog_title)) },
+                title = { DialogTitle(stringResource(R.string.addon_dialog_title)) },
                 text = {
                     Column(
                         modifier = Modifier
@@ -293,6 +315,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
@@ -386,7 +409,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(
-                            enabled = vm.logs.isNotEmpty(),
+                            enabled = consoleLogs.isNotEmpty(),
                             onClick = {
                                 consoleFollowTail = false
                                 coroutineScope.launch { consoleListState.animateScrollToItem(0) }
@@ -398,10 +421,10 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             )
                         }
                         IconButton(
-                            enabled = vm.logs.isNotEmpty(),
+                            enabled = consoleLogs.isNotEmpty(),
                             onClick = {
                                 consoleFollowTail = true
-                                vm.logs.lastIndex.takeIf { it >= 0 }?.let { lastIndex ->
+                                consoleLogs.lastIndex.takeIf { it >= 0 }?.let { lastIndex ->
                                     coroutineScope.launch {
                                         consoleListState.animateScrollToItem(lastIndex)
                                     }
@@ -476,7 +499,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                 }
                             }
                         ) {
-                            if (vm.logs.isEmpty()) {
+                            if (consoleLogs.isEmpty()) {
                                 item {
                                     Text(
                                         text = stringResource(R.string.console_idle),
@@ -486,7 +509,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                     )
                                 }
                             } else {
-                                itemsIndexed(vm.logs) { _, logLine ->
+                                itemsIndexed(consoleLogs) { _, logLine ->
                                     Text(
                                         text = buildAnnotatedString {
                                             if (isErrorLogLine(logLine)) {
@@ -837,6 +860,39 @@ private fun ZipSelectorCard(
 }
 
 private fun isErrorLogLine(line: String): Boolean = errorLogPattern.containsMatchIn(line)
+
+@Composable
+private fun DialogTitle(text: String) {
+    DialogBlurBehind()
+    Text(text)
+}
+
+@Composable
+private fun DialogBlurBehind() {
+    val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+    val blurRadius = with(LocalDensity.current) { 28.dp.roundToPx() }
+    DisposableEffect(dialogWindow, blurRadius) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dialogWindow != null) {
+            val originalAttributes = dialogWindow.attributes
+            val originallyBlurred =
+                originalAttributes.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND != 0
+            dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            dialogWindow.attributes = dialogWindow.attributes.apply {
+                this.blurBehindRadius = blurRadius
+            }
+            onDispose {
+                dialogWindow.attributes = dialogWindow.attributes.apply {
+                    blurBehindRadius = originalAttributes.blurBehindRadius
+                }
+                if (!originallyBlurred) {
+                    dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                }
+            }
+        } else {
+            onDispose {}
+        }
+    }
+}
 
 @Composable
 private fun PatchSwitchRow(

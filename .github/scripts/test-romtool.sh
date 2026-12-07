@@ -10,6 +10,7 @@ TOOLS="$TEST_ROOT/tools"
 mkdir -p "$TOOLS" "$TEST_ROOT/tmp" "$TEST_ROOT/source"
 export TEST_TOOLS="$TOOLS"
 export TEST_CALLS="$TEST_ROOT/calls"
+export TEST_REAL_STAT="$(command -v stat)"
 touch "$TEST_CALLS"
 
 cat > "$TOOLS/write-signature" <<'SH'
@@ -31,19 +32,74 @@ cat > "$TOOLS/id" <<'SH'
 printf '1001\n'
 SH
 
+cat > "$TOOLS/stat" <<'SH'
+#!/bin/sh
+if [ "$1" = "-c" ] && [ "$2" = "%s" ] && [ -f "$3" ]; then
+  image_size="$(wc -c < "$3" | tr -d '[:space:]')"
+  if [ "$image_size" -gt 2147483647 ]; then
+    printf '0\n'
+    exit 0
+  fi
+fi
+exec "$TEST_REAL_STAT" "$@"
+SH
+
+cat > "$TOOLS/store-tree" <<'SH'
+#!/bin/sh
+image="$1"
+source="$2"
+tar -cf "$image.payload" -C "$source" .
+cat "$image.payload" >> "$image"
+rm -f "$image.payload"
+size="$(stat -c '%s' "$image")"
+truncate -s "$(( (size + 4095) / 4096 * 4096 ))" "$image"
+SH
+
+cat > "$TOOLS/extract-tree" <<'SH'
+#!/bin/sh
+image="$1"
+output="$2"
+if [ -s "$image" ] && [ "$(dd if="$image" bs=4096 skip=1 count=1 2>/dev/null | wc -c)" -gt 0 ]; then
+  mkdir -p "$output"
+  dd if="$image" bs=4096 skip=1 count=16 2>/dev/null | tar -xpf - -C "$output"
+fi
+SH
+
 cat > "$TOOLS/extract.erofs" <<'SH'
 #!/bin/sh
 printf 'extract.erofs\n' >> "$TEST_CALLS"
+image=""
+output=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -i) image="$2"; shift ;;
+    -o) output="$2"; shift ;;
+  esac
+  shift
+done
+if [ -n "${TEST_EXTRACT_ROOT:-}" ]; then
+  mkdir -p "$output/$TEST_EXTRACT_ROOT"
+  "$TEST_TOOLS/extract-tree" "$image" "$output/$TEST_EXTRACT_ROOT"
+else
+  "$TEST_TOOLS/extract-tree" "$image" "$output"
+fi
 SH
 
 cat > "$TOOLS/extract.f2fs" <<'SH'
 #!/bin/sh
 printf 'extract.f2fs\n' >> "$TEST_CALLS"
+output="$2"
+image="$3"
+"$TEST_TOOLS/extract-tree" "$image" "$output"
 SH
 
 cat > "$TOOLS/debugfs" <<'SH'
 #!/bin/sh
 printf 'debugfs\n' >> "$TEST_CALLS"
+request="$2"
+image="$3"
+output="${request##* }"
+"$TEST_TOOLS/extract-tree" "$image" "$output"
 SH
 
 cat > "$TOOLS/simg2img" <<'SH'
@@ -57,21 +113,24 @@ cat > "$TOOLS/mkfs.erofs" <<'SH'
 previous=""
 last=""
 fsconfig=""
-source=""
+mount_point=""
 for arg do
   previous="$last"
   last="$arg"
   case "$arg" in
     --fs-config-file=*) fsconfig="${arg#*=}" ;;
+    --mount-point=*) mount_point="${arg#*=}" ;;
   esac
 done
 printf 'mkfs.erofs %s\n' "$*" >> "$TEST_CALLS"
+mount_name="${mount_point#/}"
 test -n "$fsconfig"
 grep -Fq ' 0 0 ' "$fsconfig"
-grep -Fxq '/ 0 0 0755' "$fsconfig"
-grep -Fxq '/packed-erofs 0 0 0755' "$fsconfig"
-grep -Eq '^/packed-erofs/file with space\.txt [0-9]+ [0-9]+ 0644$' "$fsconfig"
+grep -Fxq "/ 0 0 0755" "$fsconfig"
+grep -Fxq "/$mount_name 0 0 0755" "$fsconfig"
+grep -Eq "^/$mount_name/file with space\.txt [0-9]+ [0-9]+ 0644$" "$fsconfig"
 "$TEST_TOOLS/write-signature" erofs "$previous"
+"$TEST_TOOLS/store-tree" "$previous" "$last"
 SH
 
 cat > "$TOOLS/mke2fs" <<'SH'
@@ -94,11 +153,20 @@ for arg do
 done
 grep -Fxq '/ 0 0 0755' "$fsconfig"
 grep -Fxq '/packed-ext4 0 0 0755' "$fsconfig"
+source=""
+image=""
+previous=""
+for arg do
+  [ "$previous" = -f ] && source="$arg"
+  previous="$arg"
+  image="$arg"
+done
+"$TEST_TOOLS/store-tree" "$image" "$source"
 SH
 
 cat > "$TOOLS/e2fsck" <<'SH'
 #!/bin/sh
-exit 0
+exit "${TEST_E2FSCK_EXIT:-0}"
 SH
 
 cat > "$TOOLS/mkfs.f2fs" <<'SH'
@@ -119,6 +187,15 @@ for arg do
 done
 grep -Fxq '/ 0 0 0755' "$fsconfig"
 grep -Fxq '/packed-f2fs 0 0 0755' "$fsconfig"
+source=""
+image=""
+previous=""
+for arg do
+  [ "$previous" = -f ] && source="$arg"
+  previous="$arg"
+  image="$arg"
+done
+"$TEST_TOOLS/store-tree" "$image" "$source"
 SH
 
 chmod +x "$TOOLS"/*
@@ -149,11 +226,71 @@ for filesystem in erofs ext4 f2fs; do
   grep -Fxq "ROMTOOL_VALIDATE=OK" <<< "$validate_log"
 done
 
+cp "$TEST_ROOT/packed-erofs.img" "$TEST_ROOT/product_a.img"
+TEST_EXTRACT_ROOT=product TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" unpack "$TEST_ROOT/product_a.img" "$TEST_ROOT/unpacked-product" product >/dev/null
+test -f "$TEST_ROOT/unpacked-product/file with space.txt"
+test ! -e "$TEST_ROOT/unpacked-product/product"
+
+TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" pack "$TEST_ROOT/source" erofs "$TEST_ROOT/product.img" \
+    --raw --mountpoint product >/dev/null
+grep -q '^mkfs.erofs .*--mount-point=/product ' "$TEST_CALLS"
+
+if grep -q '^mke2fs .*shared_blocks' "$TEST_CALLS" ||
+  grep -q '^e2fsdroid .* -s ' "$TEST_CALLS"; then
+  echo "[ERRO] romtool enabled ext4 shared-block features by default." >&2
+  exit 1
+fi
+if grep -q '^mkfs.f2fs .*compression' "$TEST_CALLS"; then
+  echo "[ERRO] romtool enabled the optional F2FS compression feature by default." >&2
+  exit 1
+fi
+
+TEST_E2FSCK_EXIT=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" pack "$TEST_ROOT/source" ext4 "$TEST_ROOT/ext4-fsck-corrected.img" --raw >/dev/null
+if TEST_E2FSCK_EXIT=4 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" pack "$TEST_ROOT/source" ext4 "$TEST_ROOT/ext4-fsck-failed.img" --raw >/dev/null 2>&1; then
+  echo "[ERRO] romtool accepted an ext4 filesystem check with uncorrected errors." >&2
+  exit 1
+fi
+
+mkdir "$TEST_ROOT/wrong-source"
+printf 'different\n' > "$TEST_ROOT/wrong-source/not-in-image"
+if TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" validate "$TEST_ROOT/wrong-source" erofs "$TEST_ROOT/packed-erofs.img" >/dev/null 2>&1; then
+  echo "[ERRO] romtool validate accepted a tree that differs from the packed image." >&2
+  exit 1
+fi
+
+chmod 0600 "$TEST_ROOT/source/file with space.txt"
+if TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" validate "$TEST_ROOT/source" erofs "$TEST_ROOT/packed-erofs.img" >/dev/null 2>&1; then
+  echo "[ERRO] romtool validate accepted permissions that differ from the packed image." >&2
+  exit 1
+fi
+chmod 0644 "$TEST_ROOT/source/file with space.txt"
+
 sparse_image="$TEST_ROOT/sparse.img"
 printf '\072\377\046\355' > "$sparse_image"
 sparse_type="$(TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" sh "$ROMTOOL" detect "$sparse_image")"
 test "$sparse_type" = erofs
 grep -q '^simg2img$' "$TEST_CALLS"
+
+large_image="$TEST_ROOT/large-erofs.img"
+cp "$TEST_ROOT/packed-erofs.img" "$large_image"
+truncate -s 3221225472 "$large_image"
+mkdir -p "$TEST_ROOT/large-source/product"
+if large_validation_log="$(TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" validate "$TEST_ROOT/large-source/product" erofs "$large_image" 2>&1)"; then
+  echo "[ERRO] romtool validate accepted a product tree without build.prop." >&2
+  exit 1
+fi
+grep -Fq "partição product não contém build.prop após recompilação" <<< "$large_validation_log"
+if grep -Fq "imagem recompilada vazia" <<< "$large_validation_log"; then
+  echo "[ERRO] romtool rejected a nonempty image larger than 2 GiB." >&2
+  exit 1
+fi
 
 grep -q '^mkfs.erofs ' "$TEST_CALLS"
 grep -q '^mke2fs ' "$TEST_CALLS"

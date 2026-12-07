@@ -284,7 +284,12 @@ class StomoEngine(private val context: Context) {
                     throw IllegalStateException("$partition.img não encontrada no slot _a de super.")
                 }
                 val partitionDir = File(extractedDir, partition.removeSuffix("_a")).apply { mkdirs() }
-                val fsType = unpackWithRomTool(imageFile, partitionDir, onLog)
+                val fsType = unpackWithRomTool(
+                    imageFile,
+                    partitionDir,
+                    partition.removeSuffix("_a"),
+                    onLog
+                )
                 onLog("[FS] $partition.img -> $fsType")
                 if (fsType == FsType.UNKNOWN) {
                     throw IllegalStateException("Tipo de filesystem desconhecido em $partition.img.")
@@ -622,11 +627,12 @@ class StomoEngine(private val context: Context) {
     private fun unpackWithRomTool(
         imageFile: File,
         outputDir: File,
+        mountPoint: String,
         onLog: (String) -> Unit
     ): FsType {
         var filesystem: String? = null
         runRomTool(
-            listOf("unpack", imageFile.absolutePath, outputDir.absolutePath),
+            listOf("unpack", imageFile.absolutePath, outputDir.absolutePath, mountPoint),
             onLog,
             onOutputLine = { line ->
                 if (line.startsWith("ROMTOOL_FS=")) filesystem = line.substringAfter('=')
@@ -813,9 +819,10 @@ class StomoEngine(private val context: Context) {
         for ((partition, source) in partitionTypes) {
             checkBuildCancellation()
             val fsType = source.fsType
-            val partitionDir = File(extractedDir, partition.removeSuffix("_a"))
-            val rawImage = File(imageWorkDir, "$partition.raw.img")
-            val imageName = "${partition.removeSuffix("_a")}.img"
+            val partitionName = partition.removeSuffix("_a")
+            val partitionDir = File(extractedDir, partitionName)
+            val rawImage = File(imageWorkDir, "$partitionName.img")
+            val imageName = "$partitionName.img"
             val sparseImage = File(firmwareDir, imageName)
             rawImage.delete()
             sparseImage.delete()
@@ -836,7 +843,9 @@ class StomoEngine(private val context: Context) {
                 partitionDir.absolutePath,
                 filesystemName,
                 rawImage.absolutePath,
-                "--raw"
+                "--raw",
+                "--mountpoint",
+                partitionName
             )
             if (fsType == FsType.EXT4) packArguments += "--ro"
             if (fsType == FsType.EROFS) {
