@@ -661,55 +661,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             onCheckedChange = { vm.updateOptions(opts.copy(patchReinstallAuto = it)) }
                         )
                         PatchSwitchRow(
-                            title = stringResource(R.string.opt_fw_sig),
-                            desc = stringResource(R.string.opt_fw_sig_desc),
-                            checked = opts.patchFrameworkSignature,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchFrameworkSignature = it)) }
-                        )
-                        PatchTextFieldRow(
-                            title = stringResource(R.string.opt_bypass_packages),
-                            desc = stringResource(R.string.opt_bypass_packages_desc),
-                            value = opts.bypassPackages,
-                            onValueChange = { vm.updateOptions(opts.copy(bypassPackages = it)) }
-                        )
-                        PatchTextFieldRow(
-                            title = stringResource(R.string.opt_capture_exclusions),
-                            desc = stringResource(R.string.opt_capture_exclusions_desc),
-                            value = opts.excludeCapture,
-                            onValueChange = { vm.updateOptions(opts.copy(excludeCapture = it)) }
-                        )
-                        PatchSwitchRow(
-                            title = stringResource(R.string.opt_clean_compiled_cache),
-                            desc = stringResource(R.string.opt_clean_compiled_cache_desc),
-                            checked = opts.cleanCompiledCache,
-                            onCheckedChange = { vm.updateOptions(opts.copy(cleanCompiledCache = it)) }
-                        )
-                        PatchSwitchRow(
-                            title = stringResource(R.string.opt_clean_framework_cache),
-                            desc = stringResource(R.string.opt_clean_framework_cache_desc),
-                            checked = opts.cleanFrameworkCache,
-                            onCheckedChange = { vm.updateOptions(opts.copy(cleanFrameworkCache = it)) }
-                        )
-                        PatchTextFieldRow(
-                            title = stringResource(R.string.opt_services_heap),
-                            desc = stringResource(R.string.opt_services_heap_desc),
-                            value = opts.servicesHeap,
-                            onValueChange = { vm.updateOptions(opts.copy(servicesHeap = it)) }
-                        )
-                        PatchTextFieldRow(
-                            title = stringResource(R.string.opt_framework_heap),
-                            desc = stringResource(R.string.opt_framework_heap_desc),
-                            value = opts.frameworkHeap,
-                            onValueChange = { vm.updateOptions(opts.copy(frameworkHeap = it)) }
-                        )
-                        PatchSwitchRow(
-                            title = stringResource(R.string.opt_patch_check_only),
-                            desc = stringResource(R.string.opt_patch_check_only_desc),
-                            checked = opts.patchCheckOnly,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchCheckOnly = it)) }
-                        )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                        PatchSwitchRow(
                             title = stringResource(R.string.opt_debloater),
                             desc = stringResource(R.string.opt_debloater_desc),
                             checked = opts.enableDebloater,
@@ -745,12 +696,61 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             checked = opts.fixWallpapers,
                             onCheckedChange = { vm.updateOptions(opts.copy(fixWallpapers = it)) }
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_vbmeta),
                             desc = stringResource(R.string.opt_vbmeta_desc),
                             checked = opts.patchVbmeta,
                             onCheckedChange = { vm.updateOptions(opts.copy(patchVbmeta = it)) }
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_fw_sig),
+                            desc = stringResource(R.string.opt_fw_sig_desc),
+                            checked = opts.patchFrameworkSignature,
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchFrameworkSignature = it)) }
+                        )
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_clean_compiled_cache),
+                            desc = stringResource(R.string.opt_clean_compiled_cache_desc),
+                            checked = opts.cleanCompiledCache,
+                            onCheckedChange = { vm.updateOptions(opts.copy(cleanCompiledCache = it)) }
+                        )
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_clean_framework_cache),
+                            desc = stringResource(R.string.opt_clean_framework_cache_desc),
+                            checked = opts.cleanFrameworkCache,
+                            onCheckedChange = { vm.updateOptions(opts.copy(cleanFrameworkCache = it)) }
+                        )
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_patch_check_only),
+                            desc = stringResource(R.string.opt_patch_check_only_desc),
+                            checked = opts.patchCheckOnly,
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchCheckOnly = it)) }
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                        PatchTextFieldRow(
+                            title = stringResource(R.string.opt_bypass_packages),
+                            desc = stringResource(R.string.opt_bypass_packages_desc),
+                            value = opts.bypassPackages,
+                            onValueChange = { vm.updateOptions(opts.copy(bypassPackages = it)) }
+                        )
+                        PatchTextFieldRow(
+                            title = stringResource(R.string.opt_capture_exclusions),
+                            desc = stringResource(R.string.opt_capture_exclusions_desc),
+                            value = opts.excludeCapture,
+                            onValueChange = { vm.updateOptions(opts.copy(excludeCapture = it)) }
+                        )
+                        PatchTextFieldRow(
+                            title = stringResource(R.string.opt_services_heap),
+                            desc = stringResource(R.string.opt_services_heap_desc),
+                            value = opts.servicesHeap,
+                            onValueChange = { vm.updateOptions(opts.copy(servicesHeap = it)) }
+                        )
+                        PatchTextFieldRow(
+                            title = stringResource(R.string.opt_framework_heap),
+                            desc = stringResource(R.string.opt_framework_heap_desc),
+                            value = opts.frameworkHeap,
+                            onValueChange = { vm.updateOptions(opts.copy(frameworkHeap = it)) }
                         )
                     }
                 }
