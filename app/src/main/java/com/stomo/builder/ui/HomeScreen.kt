@@ -355,14 +355,8 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                     enabled = vm.stockUri != null && !vm.isCancellingBuild && !vm.isPreparingAddons,
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (vm.isBuilding) Color(0xFFC62828) else colorScheme.surface,
-                        contentColor = if (vm.isBuilding) Color.White else colorScheme.onSurface,
-                        disabledContainerColor = if (vm.isBuilding) {
-                            Color(0xFFC62828)
-                        } else {
-                            colorScheme.surface
-                        },
-                        disabledContentColor = if (vm.isBuilding) Color.White else colorScheme.onSurface
+                        containerColor = if (vm.isBuilding) Color(0xFFC62828) else Color(0xFF2E7D32),
+                        contentColor = Color.White
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
