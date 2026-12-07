@@ -408,36 +408,10 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(
-                            enabled = consoleLogs.isNotEmpty(),
-                            onClick = {
-                                consoleFollowTail = false
-                                coroutineScope.launch { consoleListState.animateScrollToItem(0) }
-                            }
-                        ) {
-                            Icon(
-                                Icons.Rounded.ArrowUpward,
-                                contentDescription = stringResource(R.string.console_scroll_start)
-                            )
-                        }
-                        IconButton(
-                            enabled = consoleLogs.isNotEmpty(),
-                            onClick = {
-                                consoleFollowTail = true
-                                consoleLogs.lastIndex.takeIf { it >= 0 }?.let { lastIndex ->
-                                    coroutineScope.launch {
-                                        consoleListState.animateScrollToItem(lastIndex)
-                                    }
-                                }
-                            }
-                        ) {
-                            Icon(
-                                Icons.Rounded.ArrowDownward,
-                                contentDescription = stringResource(R.string.console_scroll_end)
-                            )
-                        }
                         TextButton(
                             enabled = vm.logs.isNotEmpty(),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.defaultMinSize(minWidth = 0.dp, minHeight = 0.dp),
                             onClick = {
                                 val payload = buildLogClipboardPayload(
                                     vm.logs,
@@ -460,7 +434,10 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                         ) {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.btn_copy_log))
+                            Text(
+                                text = stringResource(R.string.btn_copy_log),
+                                maxLines = 1
+                            )
                         }
                     }
                     Box(
@@ -732,48 +709,12 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             checked = opts.patchFrameworkSignature,
                             onCheckedChange = { vm.updateOptions(opts.copy(patchFrameworkSignature = it)) }
                         )
-                        PatchSwitchRow(
-                            title = stringResource(R.string.opt_clean_compiled_cache),
-                            desc = stringResource(R.string.opt_clean_compiled_cache_desc),
-                            checked = opts.cleanCompiledCache,
-                            onCheckedChange = { vm.updateOptions(opts.copy(cleanCompiledCache = it)) }
-                        )
-                        PatchSwitchRow(
-                            title = stringResource(R.string.opt_clean_framework_cache),
-                            desc = stringResource(R.string.opt_clean_framework_cache_desc),
-                            checked = opts.cleanFrameworkCache,
-                            onCheckedChange = { vm.updateOptions(opts.copy(cleanFrameworkCache = it)) }
-                        )
-                        PatchSwitchRow(
-                            title = stringResource(R.string.opt_patch_check_only),
-                            desc = stringResource(R.string.opt_patch_check_only_desc),
-                            checked = opts.patchCheckOnly,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchCheckOnly = it)) }
-                        )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                         PatchTextFieldRow(
                             title = stringResource(R.string.opt_bypass_packages),
                             desc = stringResource(R.string.opt_bypass_packages_desc),
                             value = opts.bypassPackages,
                             onValueChange = { vm.updateOptions(opts.copy(bypassPackages = it)) }
-                        )
-                        PatchTextFieldRow(
-                            title = stringResource(R.string.opt_capture_exclusions),
-                            desc = stringResource(R.string.opt_capture_exclusions_desc),
-                            value = opts.excludeCapture,
-                            onValueChange = { vm.updateOptions(opts.copy(excludeCapture = it)) }
-                        )
-                        PatchTextFieldRow(
-                            title = stringResource(R.string.opt_services_heap),
-                            desc = stringResource(R.string.opt_services_heap_desc),
-                            value = opts.servicesHeap,
-                            onValueChange = { vm.updateOptions(opts.copy(servicesHeap = it)) }
-                        )
-                        PatchTextFieldRow(
-                            title = stringResource(R.string.opt_framework_heap),
-                            desc = stringResource(R.string.opt_framework_heap_desc),
-                            value = opts.frameworkHeap,
-                            onValueChange = { vm.updateOptions(opts.copy(frameworkHeap = it)) }
                         )
                     }
                 }

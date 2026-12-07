@@ -205,6 +205,8 @@ make_image() {
 }
 
 printf 'test\n' > "$TEST_ROOT/source/file with space.txt"
+mkdir -p "$TEST_ROOT/source/etc"
+printf 'ro.product.name=stomo\n' > "$TEST_ROOT/source/etc/build.prop"
 
 for filesystem in erofs ext4 f2fs; do
   image="$TEST_ROOT/$filesystem.img"
@@ -227,10 +229,16 @@ for filesystem in erofs ext4 f2fs; do
 done
 
 cp "$TEST_ROOT/packed-erofs.img" "$TEST_ROOT/product_a.img"
-TEST_EXTRACT_ROOT=product TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+TEST_EXTRACT_ROOT=product_a TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
   sh "$ROMTOOL" unpack "$TEST_ROOT/product_a.img" "$TEST_ROOT/unpacked-product" product >/dev/null
 test -f "$TEST_ROOT/unpacked-product/file with space.txt"
-test ! -e "$TEST_ROOT/unpacked-product/product"
+test -f "$TEST_ROOT/unpacked-product/etc/build.prop"
+test ! -e "$TEST_ROOT/unpacked-product/product_a"
+
+TEST_EXTRACT_ROOT=product TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" unpack "$TEST_ROOT/product_a.img" "$TEST_ROOT/unpacked-product-logical" product >/dev/null
+test -f "$TEST_ROOT/unpacked-product-logical/etc/build.prop"
+test ! -e "$TEST_ROOT/unpacked-product-logical/product"
 
 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
   sh "$ROMTOOL" pack "$TEST_ROOT/source" erofs "$TEST_ROOT/product.img" \

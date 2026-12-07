@@ -7,8 +7,8 @@ internal object PatchScriptConfigurator {
     fun configure(source: String, options: BuildOptions, baseDir: File): String {
         val values = linkedMapOf(
             "BASE_DIR" to baseDir.absolutePath,
-            "HEAP_SERVICES" to validateHeap(options.servicesHeap, "services.jar"),
-            "HEAP_FRAMEWORK" to validateHeap(options.frameworkHeap, "framework.jar"),
+            "HEAP_SERVICES" to "-Xmx512m",
+            "HEAP_FRAMEWORK" to "-Xmx768m",
             "PATCH_CAPTURA_TELA" to flag(options.patchScreenCapture),
             "PATCH_GAMES_SPOOF" to flag(options.patchGamesSpoof),
             "PATCH_DOWNGRADE" to flag(options.patchDowngrade),
@@ -21,14 +21,10 @@ internal object PatchScriptConfigurator {
                 Regex("[A-Za-z0-9_.-]+")
             ),
             "PATCH_REINSTALL_SIG_AUTO" to flag(options.patchReinstallAuto),
-            "LIMPAR_CACHE_COMPILADA" to flag(options.cleanCompiledCache),
-            "LIMPAR_CACHE_FRAMEWORK" to flag(options.cleanFrameworkCache),
-            "EXCLUDE_CAPTURA" to validateList(
-                options.excludeCapture,
-                "EXCLUDE_CAPTURA",
-                Regex("[A-Za-z0-9_./-]+")
-            ),
-            "MODO_CHECK" to flag(options.patchCheckOnly)
+            "LIMPAR_CACHE_COMPILADA" to "0",
+            "LIMPAR_CACHE_FRAMEWORK" to "0",
+            "EXCLUDE_CAPTURA" to "motorola/wrap/",
+            "MODO_CHECK" to "0"
         )
 
         var configured = source
@@ -46,14 +42,6 @@ internal object PatchScriptConfigurator {
     }
 
     private fun flag(enabled: Boolean): String = if (enabled) "1" else "0"
-
-    private fun validateHeap(value: String, target: String): String {
-        val heap = value.trim()
-        require(Regex("-Xmx[1-9][0-9]*[kKmMgG]?").matches(heap)) {
-            "Heap inválido para $target. Use, por exemplo, -Xmx512m."
-        }
-        return heap
-    }
 
     private fun validateList(value: String, name: String, tokenPattern: Regex): String {
         val tokens = value.trim().split(Regex("\\s+")).filter(String::isNotEmpty)
