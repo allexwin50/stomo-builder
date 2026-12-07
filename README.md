@@ -22,7 +22,7 @@ O ícone do app é adaptativo e inclui uma camada monocromática para ícones te
 
 O app usa o `extras/00-patch_stomo_unificado.sh` enviado, sem editar o arquivo original; a cópia nos assets é byte a byte idêntica. Como as configurações desse script são declarações fixas, cada build cria uma cópia temporária e substitui somente os valores dessas declarações conforme as opções selecionadas. O script original e seus métodos permanecem intactos.
 
-As opções incluem os patches de captura de tela, Games Spoof v5, downgrade, assinatura e confiança runtime, além da lista `BYPASS_PACKAGES`, exclusões da busca, heaps de cada JAR, modo de verificação e limpeza de caches `.odex`/`.vdex`/`.art`/`.fsv_meta`. Os valores padrão correspondem aos valores do script: os métodos originalmente ativos continuam ativos e as duas limpezas e o bypass avançado de SigningDetails continuam desativados.
+As opções incluem os patches de captura de tela, Games Spoof v5, downgrade, assinatura e confiança runtime, além da lista `BYPASS_PACKAGES`, exclusões da busca, heaps de cada JAR, modo de verificação e limpeza de caches `.odex`/`.vdex`/`.art`/`.fsv_meta`. Para evitar alterações destrutivas em uma primeira build, os patches, debloat, otimizações, wallpapers e patch de VBMeta começam desativados por padrão. Conteúdo explícito dos pacotes Stomo Base/Devices continua sendo aplicado normalmente.
 O app disponibiliza applets do BusyBox já empacotado no `PATH` do patch para suprir comandos que faltem na ROM; o `dalvikvm` vem do Android, e Apktool/ZIP são fornecidos pelo próprio app.
 
 ## Pacotes Stomo Base e Stomo Devices
@@ -33,7 +33,7 @@ Depois de selecionar os dois ZIPs, o app os extrai e abre uma janela para escolh
 
 ## Formato da saída
 
-As imagens recompiladas são dimensionadas pelo conteúdo e pelos requisitos do filesystem, sem limite baseado no tamanho original da partição. Os scripts Fastboot gerados apagam e recriam as partições lógicas `_a` e `_b` no `fastbootd` com o tamanho das novas imagens antes de gravá-las. O aparelho ainda precisa ter espaço físico disponível nos grupos de partições de `super`; o app não pode aumentar a capacidade física desse armazenamento.
+As imagens recompiladas são dimensionadas pelo conteúdo e pelos requisitos do filesystem, sem limite baseado no tamanho original da partição. Antes de liberar o ZIP, o app valida o filesystem, o alinhamento de 4096 bytes e os arquivos essenciais de inicialização. Os scripts Fastboot gerados apagam e recriam as partições lógicas `_a` e `_b` no `fastbootd` com tamanho `1` antes de gravar as imagens; o Fastboot ajusta o tamanho ao conteúdo durante o flash. O aparelho ainda precisa ter espaço físico disponível nos grupos de partições de `super`; o app não pode aumentar a capacidade física desse armazenamento.
 
 Na opção **Stock ROM**, selecione um ZIP ou uma pasta da Stock já extraída. Ao usar uma pasta, o app copia sua estrutura e encaminha `super.img`/sparsechunks para a etapa de mesclagem.
 

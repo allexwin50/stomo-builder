@@ -851,6 +851,7 @@ class StomoEngine(private val context: Context) {
             if (FilesystemDetector.detect(rawImage) != fsType) {
                 throw IllegalStateException("A validação do filesystem recompilado de $partition falhou.")
             }
+            validateRebuiltBootPartition(partitionDir, fsType, rawImage, onLog)
             runRootProcess(
                 listOf(img2simgBin, rawImage.absolutePath, sparseImage.absolutePath),
                 emptyMap(),
@@ -998,6 +999,57 @@ class StomoEngine(private val context: Context) {
         }
         onLog("[SELINUX] ${contextFiles.size} arquivos de contextos preparados para recriar as imagens.")
         return combinedFile
+    }
+
+    private fun validateRebuiltBootPartition(
+        partitionDir: File,
+        fsType: FsType,
+        rawImage: File,
+        onLog: (String) -> Unit
+    ) {
+        if (!partitionDir.isDirectory || partitionDir.listFiles().isNullOrEmpty()) {
+            throw IllegalStateException("A partição recompilada ${partitionDir.name} está vazia.")
+        }
+
+        val partitionName = partitionDir.name
+        if (partitionName == "system") {
+            val initFile = listOf(
+                File(partitionDir, "bin/init"),
+                File(partitionDir, "system/bin/init")
+            ).firstOrNull(File::isFile)
+            val buildProp = listOf(
+                File(partitionDir, "build.prop"),
+                File(partitionDir, "system/build.prop")
+            ).firstOrNull(File::isFile)
+            if (initFile == null) {
+                throw IllegalStateException("Validação de boot falhou: system/bin/init não encontrado.")
+            }
+            if (buildProp == null) {
+                throw IllegalStateException("Validação de boot falhou: build.prop da partição system não encontrado.")
+            }
+        }
+        if (partitionName == "product") {
+            val buildProp = listOf(
+                File(partitionDir, "etc/build.prop"),
+                File(partitionDir, "build.prop")
+            ).firstOrNull(File::isFile)
+            if (buildProp == null) {
+                throw IllegalStateException("Validação de boot falhou: build.prop da partição product não encontrado.")
+            }
+        }
+
+        val filesystemName = when (fsType) {
+            FsType.EROFS -> "erofs"
+            FsType.EXT4 -> "ext4"
+            FsType.F2FS -> "f2fs"
+            FsType.UNKNOWN -> throw IllegalStateException(
+                "Filesystem desconhecido na validação da partição $partitionName."
+            )
+        }
+        runRomTool(
+            listOf("validate", partitionDir.absolutePath, filesystemName, rawImage.absolutePath),
+            onLog
+        )
     }
 
     private fun isAndroidSparseImage(image: File): Boolean {

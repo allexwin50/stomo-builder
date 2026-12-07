@@ -11,7 +11,7 @@ internal data class MotorolaFlashStep(
     val variable: String?
 )
 
-private data class MotorolaFlashPlan(
+internal data class MotorolaFlashPlan(
     val steps: List<MotorolaFlashStep>
 )
 
@@ -70,7 +70,7 @@ object MotorolaFlashScripts {
         onLog: (String) -> Unit
     ): String = "#!/bin/sh\nset -e\n" + renderCommands(plan.steps, partitionSizes, onLog)
 
-    private fun renderBatch(
+    internal fun renderBatch(
         plan: MotorolaFlashPlan,
         partitionSizes: Map<String, Long>,
         onLog: (String) -> Unit
@@ -106,9 +106,9 @@ object MotorolaFlashScripts {
                 appendLine("fastboot delete-logical-partition ${partition}_$slot")
             }
         }
-        partitionSizesBySlot.forEach { (partition, size) ->
+        partitionSizesBySlot.forEach { (partition, _) ->
             slots.forEach { slot ->
-                appendLine("fastboot create-logical-partition ${partition}_$slot $size")
+                appendLine("fastboot create-logical-partition ${partition}_$slot 1")
             }
         }
         partitionSizesBySlot.forEach { (partition, _) ->

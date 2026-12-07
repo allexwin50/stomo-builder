@@ -5,6 +5,29 @@ import org.junit.Test
 
 class MotorolaFlashScriptsTest {
     @Test
+    fun createsMinimalLogicalPartitionsAndStopsBatchOnFastbootFailure() {
+        val plan = MotorolaFlashPlan(
+            listOf(MotorolaFlashStep("flash", "boot", "boot.img", null))
+        )
+        val commands = MotorolaFlashScripts.renderBatch(
+            plan,
+            mapOf(
+                "product" to 4_096_000_000L,
+                "system" to 819_200_000L,
+                "system_ext" to 704_000_000L,
+                "vendor" to 602_112_000L
+            )
+        ) {}
+
+        assertEquals(
+            "fastboot create-logical-partition product_a 1",
+            commands.lineSequence()
+                .firstOrNull { it.contains("create-logical-partition product_a") }
+        )
+        assert(commands.lineSequence().count { it == "if errorlevel 1 exit /b 1" } > 0)
+    }
+
+    @Test
     fun replacesSuperSparseChunkFlashesWithUnsuffixedRebuiltPartitionFlashes() {
         val steps = listOf(
             MotorolaFlashStep("flash", "boot", "boot.img", null),
@@ -37,14 +60,14 @@ class MotorolaFlashScriptsTest {
                 "fastboot delete-logical-partition system_ext_b",
                 "fastboot delete-logical-partition vendor_a",
                 "fastboot delete-logical-partition vendor_b",
-                "fastboot create-logical-partition product_a 4096000000",
-                "fastboot create-logical-partition product_b 4096000000",
-                "fastboot create-logical-partition system_a 819200000",
-                "fastboot create-logical-partition system_b 819200000",
-                "fastboot create-logical-partition system_ext_a 704000000",
-                "fastboot create-logical-partition system_ext_b 704000000",
-                "fastboot create-logical-partition vendor_a 602112000",
-                "fastboot create-logical-partition vendor_b 602112000",
+                "fastboot create-logical-partition product_a 1",
+                "fastboot create-logical-partition product_b 1",
+                "fastboot create-logical-partition system_a 1",
+                "fastboot create-logical-partition system_b 1",
+                "fastboot create-logical-partition system_ext_a 1",
+                "fastboot create-logical-partition system_ext_b 1",
+                "fastboot create-logical-partition vendor_a 1",
+                "fastboot create-logical-partition vendor_b 1",
                 "fastboot flash product product.img",
                 "fastboot flash system system.img",
                 "fastboot flash system_ext system_ext.img",

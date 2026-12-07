@@ -14,6 +14,7 @@
 #   romtool.sh pack   <pasta> <erofs|ext4|f2fs> <saida.img> [opções]
 #   romtool.sh vbmeta <verity|verification|both> <vbmeta.img>...
 #   romtool.sh detect <img>
+#   romtool.sh validate <pasta> <erofs|ext4|f2fs> <imagem>
 #
 # Opções do pack:
 #   --raw | --sparse           formato da saída (padrão: raw)
@@ -130,6 +131,35 @@ do_unpack() {
   info "extraído em: $OUT"
 }
 
+# ---------- validação de boot ---------------------------------------------
+do_validate_boot() {
+  DIR="$1"; FS="$2"; IMG="$3"
+  [ -d "$DIR" ] || die "diretório de boot inválido: $DIR"
+  [ -f "$IMG" ] || die "imagem recompilada não encontrada: $IMG"
+  [ "$(detect_fs "$IMG")" = "$FS" ] || die "filesystem recompilado não corresponde a $FS"
+  [ "$(stat -c '%s' "$IMG" 2>/dev/null || echo 0)" -gt 0 ] || die "imagem recompilada vazia"
+  [ $(( $(stat -c '%s' "$IMG") % 4096 )) -eq 0 ] || die "imagem recompilada não está alinhada a 4096 bytes"
+
+  case "$(basename "$DIR")" in
+    system)
+      if [ ! -e "$DIR/bin/init" ] && [ ! -e "$DIR/system/bin/init" ]; then
+        die "partição system recompilada não contém bin/init"
+      fi
+      if [ ! -e "$DIR/build.prop" ] && [ ! -e "$DIR/system/build.prop" ]; then
+        die "partição system recompilada não contém build.prop"
+      fi ;;
+    product)
+      if [ ! -e "$DIR/etc/build.prop" ] && [ ! -e "$DIR/build.prop" ]; then
+        die "partição product recompilada não contém build.prop"
+      fi ;;
+  esac
+
+  COUNT="$(find "$DIR" -mindepth 1 -print | wc -l | tr -d ' ')"
+  [ "$COUNT" -gt 0 ] || die "partição $(basename "$DIR") recompilada está vazia"
+  printf 'ROMTOOL_VALIDATE=OK\n'
+  info "validação de boot concluída: $(basename "$DIR") ($FS, $COUNT entradas)"
+}
+
 # ---------- PACK -----------------------------------------------------------
 do_pack() {
   SRC="$1"; FST="$2"; OUTIMG="$3"; shift 3
@@ -225,6 +255,7 @@ CMD="$1"; [ $# -gt 0 ] && shift
 case "$CMD" in
   unpack) [ $# -ge 1 ] || die "uso: unpack <img> [saida]"; do_unpack "$@";;
   pack)   [ $# -ge 3 ] || die "uso: pack <pasta> <erofs|ext4|f2fs> <saida.img> [opções]"; do_pack "$@";;
+  validate) [ $# -ge 3 ] || die "uso: validate <pasta> <erofs|ext4|f2fs> <imagem>"; do_validate_boot "$@";;
   vbmeta) [ $# -ge 2 ] || die "uso: vbmeta <verity|verification|both> <img>..."; do_vbmeta "$@";;
   detect) R="$(to_raw "$1")"; detect_fs "$R";;
   *) sed -n '2,25p' "$0"; exit 1;;

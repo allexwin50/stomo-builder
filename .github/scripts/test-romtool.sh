@@ -23,6 +23,7 @@ case "$FORMAT" in
   f2fs) printf '\020\040\365\362' | dd of="$IMAGE" bs=1 seek=1024 conv=notrunc 2>/dev/null ;;
   *) exit 1 ;;
 esac
+truncate -s 4096 "$IMAGE"
 SH
 
 cat > "$TOOLS/id" <<'SH'
@@ -143,6 +144,9 @@ for filesystem in erofs ext4 f2fs; do
       --raw >/dev/null
   packed_type="$(TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" sh "$ROMTOOL" detect "$TEST_ROOT/packed-$filesystem.img")"
   test "$packed_type" = "$filesystem"
+  validate_log="$(TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+    sh "$ROMTOOL" validate "$TEST_ROOT/source" "$filesystem" "$TEST_ROOT/packed-$filesystem.img")"
+  grep -Fxq "ROMTOOL_VALIDATE=OK" <<< "$validate_log"
 done
 
 sparse_image="$TEST_ROOT/sparse.img"
