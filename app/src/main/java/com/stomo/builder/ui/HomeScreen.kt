@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -36,6 +38,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Velocity
@@ -46,7 +50,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.stomo.builder.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+private val errorLogPattern = Regex(
+    """(?i)\[ERRO(?:R)?(?:\s[^\]]*)?]|\bERROR\b|\bEXCEPTION\b|\bFAILED\b|\bFATAL\b|^\s*E:"""
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -106,7 +115,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     val basePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         vm.onSelectStomoBase(uri)
     }
-
     LaunchedEffect(vm.logs.size) {
         if (vm.logs.isNotEmpty() && consoleFollowTail && !consolePointerPressed) {
             consoleListState.animateScrollToItem(vm.logs.lastIndex)
@@ -309,7 +317,9 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         bottomBar = {
             Surface(
                 tonalElevation = 3.dp,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
             ) {
                 Button(
                     onClick = {
@@ -321,17 +331,20 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                     },
                     enabled = vm.stockUri != null && !vm.isCancellingBuild && !vm.isPreparingAddons,
                     shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (vm.isBuilding) Color(0xFFC62828) else Color(0xFF2E7D32),
+                        contentColor = Color.White
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 10.dp)
-                        .padding(bottom = 20.dp)
                         .height(56.dp)
                 ) {
                     if (vm.isBuilding) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(22.dp),
                             strokeWidth = 2.5.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
+                            color = Color.White
                         )
                         Spacer(Modifier.width(12.dp))
                         Text(
@@ -372,12 +385,53 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.weight(1f)
                         )
+                        IconButton(
+                            enabled = vm.logs.isNotEmpty(),
+                            onClick = {
+                                consoleFollowTail = false
+                                coroutineScope.launch { consoleListState.animateScrollToItem(0) }
+                            }
+                        ) {
+                            Icon(
+                                Icons.Rounded.ArrowUpward,
+                                contentDescription = stringResource(R.string.console_scroll_start)
+                            )
+                        }
+                        IconButton(
+                            enabled = vm.logs.isNotEmpty(),
+                            onClick = {
+                                consoleFollowTail = true
+                                vm.logs.lastIndex.takeIf { it >= 0 }?.let { lastIndex ->
+                                    coroutineScope.launch {
+                                        consoleListState.animateScrollToItem(lastIndex)
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                Icons.Rounded.ArrowDownward,
+                                contentDescription = stringResource(R.string.console_scroll_end)
+                            )
+                        }
                         TextButton(
                             enabled = vm.logs.isNotEmpty(),
                             onClick = {
-                                clipboardManager.setText(AnnotatedString(vm.logs.joinToString("\n")))
+                                val payload = buildLogClipboardPayload(
+                                    vm.logs,
+                                    context.getString(R.string.console_truncated_header)
+                                )
+                                val message = try {
+                                    clipboardManager.setText(AnnotatedString(payload.text))
+                                    if (payload.truncated) {
+                                        context.getString(R.string.console_copied_truncated)
+                                    } else {
+                                        copiedMessage
+                                    }
+                                } catch (_: RuntimeException) {
+                                    context.getString(R.string.console_copy_failed)
+                                }
                                 coroutineScope.launch {
-                                    snackbarHostState.showSnackbar(copiedMessage)
+                                    snackbarHostState.showSnackbar(message)
                                 }
                             }
                         ) {
@@ -434,7 +488,13 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             } else {
                                 itemsIndexed(vm.logs) { _, logLine ->
                                     Text(
-                                        text = logLine,
+                                        text = buildAnnotatedString {
+                                            if (isErrorLogLine(logLine)) {
+                                                pushStyle(SpanStyle(color = MaterialTheme.colorScheme.error))
+                                            }
+                                            append(logLine)
+                                            if (isErrorLogLine(logLine)) pop()
+                                        },
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 11.sp,
                                         lineHeight = 14.sp,
@@ -443,6 +503,24 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                 }
                             }
                         }
+                    }
+                    FilledTonalButton(
+                        onClick = vm::toggleBuildPause,
+                        enabled = vm.isBuilding && !vm.isCancellingBuild,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            if (vm.isBuildPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                            contentDescription = null
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            stringResource(
+                                if (vm.isBuildPaused) R.string.btn_resume_build
+                                else R.string.btn_pause_build
+                            ),
+                            maxLines = 1
+                        )
                     }
                 }
             }
@@ -574,15 +652,14 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             title = stringResource(R.string.opt_runtime_trust),
                             desc = stringResource(R.string.opt_runtime_trust_desc),
                             checked = opts.patchRuntimeTrust,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchRuntimeTrust = it, patchReinstallAuto = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchRuntimeTrust = it)) }
                         )
                         PatchSwitchRow(
-                            title = stringResource(R.string.opt_fw_sig),
-                            desc = stringResource(R.string.opt_fw_sig_desc),
-                            checked = opts.patchFrameworkSignature,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchFrameworkSignature = it)) }
+                            title = stringResource(R.string.opt_reinstall_auto),
+                            desc = stringResource(R.string.opt_reinstall_auto_desc),
+                            checked = opts.patchReinstallAuto,
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchReinstallAuto = it)) }
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_debloater),
                             desc = stringResource(R.string.opt_debloater_desc),
@@ -619,12 +696,61 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             checked = opts.fixWallpapers,
                             onCheckedChange = { vm.updateOptions(opts.copy(fixWallpapers = it)) }
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_vbmeta),
                             desc = stringResource(R.string.opt_vbmeta_desc),
                             checked = opts.patchVbmeta,
                             onCheckedChange = { vm.updateOptions(opts.copy(patchVbmeta = it)) }
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_fw_sig),
+                            desc = stringResource(R.string.opt_fw_sig_desc),
+                            checked = opts.patchFrameworkSignature,
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchFrameworkSignature = it)) }
+                        )
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_clean_compiled_cache),
+                            desc = stringResource(R.string.opt_clean_compiled_cache_desc),
+                            checked = opts.cleanCompiledCache,
+                            onCheckedChange = { vm.updateOptions(opts.copy(cleanCompiledCache = it)) }
+                        )
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_clean_framework_cache),
+                            desc = stringResource(R.string.opt_clean_framework_cache_desc),
+                            checked = opts.cleanFrameworkCache,
+                            onCheckedChange = { vm.updateOptions(opts.copy(cleanFrameworkCache = it)) }
+                        )
+                        PatchSwitchRow(
+                            title = stringResource(R.string.opt_patch_check_only),
+                            desc = stringResource(R.string.opt_patch_check_only_desc),
+                            checked = opts.patchCheckOnly,
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchCheckOnly = it)) }
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                        PatchTextFieldRow(
+                            title = stringResource(R.string.opt_bypass_packages),
+                            desc = stringResource(R.string.opt_bypass_packages_desc),
+                            value = opts.bypassPackages,
+                            onValueChange = { vm.updateOptions(opts.copy(bypassPackages = it)) }
+                        )
+                        PatchTextFieldRow(
+                            title = stringResource(R.string.opt_capture_exclusions),
+                            desc = stringResource(R.string.opt_capture_exclusions_desc),
+                            value = opts.excludeCapture,
+                            onValueChange = { vm.updateOptions(opts.copy(excludeCapture = it)) }
+                        )
+                        PatchTextFieldRow(
+                            title = stringResource(R.string.opt_services_heap),
+                            desc = stringResource(R.string.opt_services_heap_desc),
+                            value = opts.servicesHeap,
+                            onValueChange = { vm.updateOptions(opts.copy(servicesHeap = it)) }
+                        )
+                        PatchTextFieldRow(
+                            title = stringResource(R.string.opt_framework_heap),
+                            desc = stringResource(R.string.opt_framework_heap_desc),
+                            value = opts.frameworkHeap,
+                            onValueChange = { vm.updateOptions(opts.copy(frameworkHeap = it)) }
                         )
                     }
                 }
@@ -710,6 +836,8 @@ private fun ZipSelectorCard(
     }
 }
 
+private fun isErrorLogLine(line: String): Boolean = errorLogPattern.containsMatchIn(line)
+
 @Composable
 private fun PatchSwitchRow(
     title: String,
@@ -736,5 +864,36 @@ private fun PatchSwitchRow(
             )
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun PatchTextFieldRow(
+    title: String,
+    desc: String,
+    value: String,
+    onValueChange: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium
+        )
+        Text(
+            text = desc,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true
+        )
     }
 }

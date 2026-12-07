@@ -17,14 +17,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class BuildForegroundService : Service() {
     companion object {
         const val ACTION_START = "com.stomo.builder.action.START_BUILD"
         const val ACTION_CANCEL = "com.stomo.builder.action.CANCEL_BUILD"
+        const val ACTION_TOGGLE_PAUSE = "com.stomo.builder.action.TOGGLE_PAUSE"
         const val EXTRA_STOCK_URI = "stock_uri"
         const val EXTRA_BASE_URI = "base_uri"
         const val EXTRA_DEVICES_URI = "devices_uri"
@@ -41,14 +44,29 @@ class BuildForegroundService : Service() {
     private var engine: StomoEngine? = null
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile
+    private var pauseRequested = false
+    @Volatile
     private var cancellationRequested = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         return when (intent?.action) {
             ACTION_CANCEL -> {
                 cancellationRequested = true
+                pauseRequested = false
                 BuildRuntime.requestCancellation()
                 engine?.cancelBuild()
+                START_NOT_STICKY
+            }
+            ACTION_TOGGLE_PAUSE -> {
+                val shouldPause = !BuildRuntime.progress.value.isPaused
+                if (BuildRuntime.setPaused(shouldPause)) {
+                    pauseRequested = shouldPause
+                    engine?.setBuildPaused(shouldPause)
+                    BuildRuntime.appendLog(
+                        if (shouldPause) "[INFO] Build pausada no próximo ponto seguro."
+                        else "[INFO] Build retomada."
+                    )
+                }
                 START_NOT_STICKY
             }
             ACTION_START -> {
@@ -67,6 +85,7 @@ class BuildForegroundService : Service() {
     private fun startBuild(intent: Intent) {
         if (buildJob?.isActive == true) return
         cancellationRequested = false
+        pauseRequested = false
 
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification(getString(R.string.notification_build_running), true))
@@ -76,6 +95,7 @@ class BuildForegroundService : Service() {
         buildJob = serviceScope.launch {
             val activeEngine = StomoEngine(applicationContext)
             activeEngine.resetBuildCancellation()
+            activeEngine.setBuildPaused(pauseRequested)
             engine = activeEngine
             try {
                 if (cancellationRequested) throw CancellationException("Build cancelada pelo usuário.")
@@ -103,6 +123,17 @@ class BuildForegroundService : Service() {
                 onBuildLog("[RESULTADO] Build não concluída.")
                 showCompletionNotification(getString(R.string.notification_build_failed), false)
             } finally {
+                withContext(NonCancellable) {
+                    try {
+                        val logFile = activeEngine.persistBuildLog(
+                            BuildRuntime.logFileName(),
+                            BuildRuntime.logsSnapshot()
+                        )
+                        BuildRuntime.appendLog("[LOG] Registro da build salvo em ${logFile.absolutePath}")
+                    } catch (e: Exception) {
+                        BuildRuntime.appendLog("[ERRO] Não foi possível salvar o registro da build: ${e.message}")
+                    }
+                }
                 engine = null
                 releaseWakeLock()
                 BuildRuntime.finish()

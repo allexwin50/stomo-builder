@@ -1,0 +1,20 @@
+Third-party native tools bundled with Stomo Builder
+
+The following tools are distributed under their respective upstream licenses:
+
+* BusyBox: GPL-2.0-only. https://busybox.net/
+* e2fsprogs (mke2fs, e2fsdroid, e2fsck, debugfs, resize2fs): GPL-2.0-only.
+  https://git.kernel.org/pub/scm/fs/ext2/e2fsprogs.git
+* erofs-utils (mkfs.erofs, extract.erofs): GPL-2.0-only.
+  https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.git
+* f2fs-tools (mkfs.f2fs, extract.f2fs, sload_f2fs): GPL-2.0-only.
+  https://git.kernel.org/pub/scm/linux/kernel/git/jaegeuk/f2fs-tools.git
+* Android platform tools (img2simg, simg2img, lpmake, lpunpack): Apache-2.0.
+  https://android.googlesource.com/platform/system/core/
+
+License texts are provided in GPL-2.0.txt and Apache-2.0.txt.
+
+The binary uploads do not identify their exact source revisions or provide the
+corresponding source and build scripts. Obtain and publish the matching source
+for each binary when distributing the APK; these notices and license texts do
+not replace that requirement.

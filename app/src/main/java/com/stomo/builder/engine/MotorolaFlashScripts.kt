@@ -11,20 +11,31 @@ internal data class MotorolaFlashStep(
     val variable: String?
 )
 
-private data class MotorolaFlashPlan(
+internal data class MotorolaFlashPlan(
     val steps: List<MotorolaFlashStep>
 )
 
 object MotorolaFlashScripts {
-    private val rebuiltPartitions = listOf("product_a", "system_a", "system_ext_a", "vendor_a")
+    private val rebuiltPartitions = listOf("product", "system", "system_ext", "vendor")
 
-    fun generate(xmlFiles: List<File>, outputDir: File, onLog: (String) -> Unit) {
+    fun generate(
+        xmlFiles: List<File>,
+        outputDir: File,
+        partitionSizes: Map<String, Long>,
+        onLog: (String) -> Unit
+    ) {
         require(xmlFiles.isNotEmpty()) { "Nenhum XML Motorola foi informado." }
         val plans = xmlFiles.map { it to parse(it) }
         plans.forEach { (xmlFile, plan) ->
             val name = xmlFile.nameWithoutExtension
-            writeScript(File(outputDir, "$name.sh"), renderShell(plan, onLog))
-            writeScript(File(outputDir, "$name.bat"), renderBatch(plan, onLog))
+            writeScript(
+                File(outputDir, "$name.sh"),
+                renderShell(plan, partitionSizes, onLog)
+            )
+            writeScript(
+                File(outputDir, "$name.bat"),
+                renderBatch(plan, partitionSizes, onLog)
+            )
         }
     }
 
@@ -55,27 +66,59 @@ object MotorolaFlashScripts {
 
     private fun renderShell(
         plan: MotorolaFlashPlan,
+        partitionSizes: Map<String, Long>,
         onLog: (String) -> Unit
-    ): String = renderCommands(plan.steps, onLog)
+    ): String = "#!/bin/sh\nset -e\n" + renderCommands(plan.steps, partitionSizes, onLog)
 
-    private fun renderBatch(
+    internal fun renderBatch(
         plan: MotorolaFlashPlan,
+        partitionSizes: Map<String, Long>,
         onLog: (String) -> Unit
-    ): String = renderCommands(plan.steps, onLog)
+    ): String = buildString {
+        appendLine("@echo off")
+        renderCommands(plan.steps, partitionSizes, onLog)
+            .lineSequence()
+            .filter(String::isNotBlank)
+            .forEach { command ->
+                appendLine(command)
+                appendLine("if errorlevel 1 exit /b 1")
+            }
+    }
 
     internal fun renderCommands(
         steps: List<MotorolaFlashStep>,
+        partitionSizes: Map<String, Long>,
         onLog: (String) -> Unit
     ): String = buildString {
         steps.filterNot(::isSuperFlash).forEach { appendCommand(this, it, onLog) }
         appendLine("fastboot reboot fastboot")
-        rebuiltPartitions.forEach { partition ->
+        val partitionSizesBySlot = rebuiltPartitions.map { partition ->
+            val size = partitionSizes[partition]
+                ?: throw IllegalArgumentException("Tamanho da imagem rebuilt/$partition.img ausente.")
+            require(size > 0L && size % 4096L == 0L) {
+                "Tamanho inválido para a imagem rebuilt/$partition.img: $size bytes."
+            }
+            partition to size
+        }
+        val slots = listOf("a", "b")
+        partitionSizesBySlot.forEach { (partition, _) ->
+            slots.forEach { slot ->
+                appendLine("fastboot delete-logical-partition ${partition}_$slot")
+            }
+        }
+        partitionSizesBySlot.forEach { (partition, _) ->
+            slots.forEach { slot ->
+                appendLine("fastboot create-logical-partition ${partition}_$slot 1")
+            }
+        }
+        partitionSizesBySlot.forEach { (partition, _) ->
             appendCommand(
                 this,
                 MotorolaFlashStep("flash", partition, "$partition.img", null),
                 onLog
             )
         }
+        appendLine("fastboot reboot")
     }
 
     private fun isSuperFlash(step: MotorolaFlashStep): Boolean =

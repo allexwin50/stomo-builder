@@ -51,6 +51,33 @@ class RomArchiveNamingTest {
         }
     }
 
+    @Test
+    fun findsBuildPropWhenErofsPreservesPartitionName() {
+        val root = kotlin.io.path.createTempDirectory("product-layout").toFile()
+        try {
+            val nestedBuildProp = File(root, "product_a/etc/build.prop")
+            nestedBuildProp.parentFile.mkdirs()
+            nestedBuildProp.writeText(
+                """
+                    ro.product.product.model=XT2401/1
+                    ro.product.product.name=edge+24
+                    ro.product.build.version.release=15
+                    ro.product.build.id=T1TRS33.12-45-6
+                """.trimIndent()
+            )
+
+            val filename = RomArchiveNaming.createFilename(
+                File(root, "etc/build.prop"),
+                listOf(FsType.EROFS),
+                "20261204_212000"
+            )
+
+            assertTrue(filename.contains("Stomo-XT2401_1-edge+24-15-build-tip-EROFS"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun withBuildProp(block: (File) -> Unit) =
         withBuildProp(
             """

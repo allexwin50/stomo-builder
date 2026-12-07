@@ -15,11 +15,20 @@ internal object RomArchiveNaming {
         filesystemTypes: Iterable<FsType>,
         timestamp: String
     ): String {
-        if (!buildPropFile.isFile) {
+        val resolvedBuildProp = if (buildPropFile.isFile) {
+            buildPropFile
+        } else {
+            buildPropFile.parentFile?.parentFile?.let { productDir ->
+                productDir.walkTopDown()
+                    .filter { it.isFile && it.name == "build.prop" }
+                    .firstOrNull { it.absolutePath.endsWith("/etc/build.prop") }
+            } ?: buildPropFile
+        }
+        if (!resolvedBuildProp.isFile) {
             throw IllegalStateException("build.prop não encontrado na partição product: ${buildPropFile.absolutePath}")
         }
         val properties = Properties()
-        buildPropFile.bufferedReader(Charsets.UTF_8).use { properties.load(it) }
+        resolvedBuildProp.bufferedReader(Charsets.UTF_8).use { properties.load(it) }
 
         fun requiredProperty(key: String): String {
             val value = properties.getProperty(key)?.trim().orEmpty()

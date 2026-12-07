@@ -31,20 +31,3 @@ object FilesystemDetector {
         return FsType.UNKNOWN
     }
 }
-
-object VbmetaPatcher {
-    fun patch(vbmetaFile: File): Boolean {
-        if (!vbmetaFile.exists() || vbmetaFile.length() < 256) return false
-        RandomAccessFile(vbmetaFile, "rw").use { raf ->
-            val magic = ByteArray(4)
-            raf.readFully(magic)
-            if (String(magic) != "AVB0") return false
-
-            raf.seek(123)
-            val currentFlag = raf.read()
-            raf.seek(123)
-            raf.write(currentFlag or 0x03)
-        }
-        return true
-    }
-}

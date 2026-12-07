@@ -1,0 +1,262 @@
+#!/system/bin/sh
+# romtool.sh - desempacotar/empacotar EroFS, Ext4, F2FS e patch de vbmeta
+# Compatível com mksh/ash do Android (terminal, Termux, MT Manager).
+#
+# Dependências (binários ARM64 estáticos em $TOOLS):
+#   busybox        (od, dd, stat, find, du, awk, tr)
+#   simg2img       (libsparse)   img2simg
+#   mkfs.erofs     extract.erofs (ou fsck.erofs)   -> erofs-utils
+#   mke2fs  e2fsck  resize2fs  debugfs  e2fsdroid  -> e2fsprogs + AOSP
+#   mkfs.f2fs  sload_f2fs  extract.f2fs (ou dump.f2fs) -> f2fs-tools
+#
+# Uso:
+#   romtool.sh unpack <img> [pasta_saida]
+#   romtool.sh pack   <pasta> <erofs|ext4|f2fs> <saida.img> [opções]
+#   romtool.sh vbmeta <verity|verification|both> <vbmeta.img>...
+#   romtool.sh detect <img>
+#   romtool.sh validate <pasta> <erofs|ext4|f2fs> <imagem>
+#
+# Opções do pack:
+#   --raw | --sparse           formato da saída (padrão: raw)
+#   --rw | --ro                ext4: leitura/escrita ou somente leitura (padrão: ro)
+#   --size <bytes>             tamanho ext4/f2fs; sem isso, dimensiona pelo conteúdo
+#   --shrink                   ext4: reduz a imagem ao mínimo (resize2fs -M)
+#   --comp <lz4hc|lz4|lzma>    erofs: algoritmo (padrão: lz4hc)
+#   --level <0-9>              erofs: nível de compressão (padrão: 9)
+#   --fsconfig <arquivo>       fs_config (uid gid modo) já pronto
+#   --contexts <arquivo>       file_contexts para rótulos SELinux
+#   --mountpoint <nome>        nome da partição (padrão: nome do arquivo de saída)
+#   --ts <epoch>               timestamp fixo (padrão: 1230768000)
+
+TOOLS="${TOOLS:-$(cd "$(dirname "$0")" && pwd)/tools}"
+export PATH="$TOOLS:$PATH"
+TMP="${TMPDIR:-/data/local/tmp}/romtool.$$"
+mkdir -p "$TMP" || { echo "Sem permissão para criar $TMP"; exit 1; }
+trap 'rm -rf "$TMP"' EXIT INT TERM
+
+die()  { echo "ERRO: $*" >&2; exit 1; }
+info() { echo "- $*"; }
+need() { for t in "$@"; do command -v "$t" >/dev/null 2>&1 || die "ferramenta ausente: $t (coloque em $TOOLS)"; done; }
+
+# ---------- detecção -------------------------------------------------------
+# bytes em decimal a partir de um offset
+bytes_at() { od -An -tu1 -j"$2" -N"$3" "$1" 2>/dev/null | tr -s ' \n' ' ' | sed 's/^ //;s/ $//'; }
+
+is_sparse() { [ "$(bytes_at "$1" 0 4)" = "58 255 38 237" ]; }   # 3a ff 26 ed
+
+detect_fs() {  # imagem RAW
+  if   [ "$(bytes_at "$1" 1024 4)" = "226 225 245 224" ]; then echo erofs   # E0F5E1E2 (LE)
+  elif [ "$(bytes_at "$1" 1080 2)" = "83 239" ];          then echo ext4    # EF53
+  elif [ "$(bytes_at "$1" 1024 4)" = "16 32 245 242" ];   then echo f2fs    # F2F52010 (LE)
+  else echo unknown; fi
+}
+
+to_raw() {  # imprime o caminho da imagem raw (converte se for sparse)
+  if is_sparse "$1"; then
+    need simg2img
+    simg2img "$1" "$TMP/raw.img" >/dev/null || die "simg2img falhou"
+    echo "$TMP/raw.img"
+  else echo "$1"; fi
+}
+
+# ---------- fs_config a partir de uma árvore -------------------------------
+# formato: caminho uid gid modo   (como o fs_config do AOSP)
+gen_fsconfig() {  # <pasta> <nome_particao> <saida>
+  source_dir="$1"
+  partition="$2"
+  ( cd "$source_dir" || exit 1
+    printf '/ 0 0 0755\n'
+    printf '/%s 0 0 0755\n' "$partition"
+    find . -mindepth 1 -print | sed 's|^\./||' | while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      set -f
+      stat_values="$(stat -c '%u %g %a' "$p" 2>/dev/null)" || stat_values="0 0 755"
+      set -- $stat_values
+      uid="${1:-0}"
+      gid="${2:-0}"
+      mode="${3:-755}"
+      case "$mode" in
+        755|775|777|700|750|711|555|444|000) mode="0$mode" ;;
+        *[!0-9]*) mode="0755" ;;
+        *) mode="0$mode" ;;
+      esac
+      printf '/%s/%s %s %s %s\n' "$partition" "$p" "$uid" "$gid" "$mode"
+    done ) > "$3"
+}
+
+# ---------- UNPACK ---------------------------------------------------------
+do_unpack() {
+  IMG="$1"; [ -f "$IMG" ] || die "arquivo não encontrado: $IMG"
+  NAME="$(basename "$IMG")"; NAME="${NAME%.img}"
+  OUT="${2:-$(dirname "$IMG")/$NAME}"
+  RAW="$(to_raw "$IMG")"
+  FS="$(detect_fs "$RAW")"
+  info "$NAME: sistema de arquivos detectado = $FS"
+  printf 'ROMTOOL_FS=%s\n' "$FS"
+  mkdir -p "$OUT"
+
+  case "$FS" in
+    erofs)
+      if command -v extract.erofs >/dev/null 2>&1; then
+        extract.erofs -i "$RAW" -x -o "$OUT" || die "extract.erofs falhou"
+      else
+        need fsck.erofs
+        fsck.erofs --extract="$OUT" "$RAW" || die "fsck.erofs falhou"
+      fi ;;
+    ext4)
+      if [ "$(id -u)" = 0 ] && [ -e /dev/loop-control -o -d /dev/block/loop0 ]; then
+        mkdir -p "$TMP/mnt"
+        mount -t ext4 -o loop,ro "$RAW" "$TMP/mnt" || die "mount falhou"
+        cp -a "$TMP/mnt/." "$OUT/"; umount "$TMP/mnt"
+      else
+        need debugfs      # sem root: rdump (perde uid/gid/xattr/rótulos)
+        debugfs -R "rdump / $OUT" "$RAW" >/dev/null 2>&1 || die "debugfs rdump falhou"
+      fi ;;
+    f2fs)
+      if command -v extract.f2fs >/dev/null 2>&1; then
+        extract.f2fs -o "$OUT" "$RAW" || die "extract.f2fs falhou"
+      elif command -v dump.f2fs >/dev/null 2>&1; then
+        dump.f2fs -r -o "$OUT" "$RAW" || die "dump.f2fs falhou"
+      else die "precisa de extract.f2fs ou dump.f2fs"; fi ;;
+    *) die "formato não reconhecido (pode ser boot/vbmeta/super: use lpunpack para super)";;
+  esac
+
+    # O extract.erofs pode preservar o nome da partição (ex.: product_a)
+    # como diretório raiz da extração. A árvore precisa começar em etc/, app/
+    # etc., igual ao mountpoint real da partição.
+    if [ -d "$OUT/$NAME" ]; then
+      cp -a "$OUT/$NAME"/. "$OUT"/ || die "falha ao normalizar a raiz extraída"
+      rm -rf "$OUT/$NAME"
+    fi
+  info "extraído em: $OUT"
+}
+
+# ---------- validação de boot ---------------------------------------------
+do_validate_boot() {
+  DIR="$1"; FS="$2"; IMG="$3"
+  [ -d "$DIR" ] || die "diretório de boot inválido: $DIR"
+  [ -f "$IMG" ] || die "imagem recompilada não encontrada: $IMG"
+  [ "$(detect_fs "$IMG")" = "$FS" ] || die "filesystem recompilado não corresponde a $FS"
+  [ "$(stat -c '%s' "$IMG" 2>/dev/null || echo 0)" -gt 0 ] || die "imagem recompilada vazia"
+  [ $(( $(stat -c '%s' "$IMG") % 4096 )) -eq 0 ] || die "imagem recompilada não está alinhada a 4096 bytes"
+
+  case "$(basename "$DIR")" in
+    system)
+      if [ ! -e "$DIR/bin/init" ] && [ ! -e "$DIR/system/bin/init" ]; then
+        die "partição system recompilada não contém bin/init"
+      fi
+      if [ ! -e "$DIR/build.prop" ] && [ ! -e "$DIR/system/build.prop" ]; then
+        die "partição system recompilada não contém build.prop"
+      fi ;;
+    product)
+      if [ ! -e "$DIR/etc/build.prop" ] && [ ! -e "$DIR/build.prop" ]; then
+        die "partição product recompilada não contém build.prop"
+      fi ;;
+  esac
+
+  COUNT="$(find "$DIR" -mindepth 1 -print | wc -l | tr -d ' ')"
+  [ "$COUNT" -gt 0 ] || die "partição $(basename "$DIR") recompilada está vazia"
+  printf 'ROMTOOL_VALIDATE=OK\n'
+  info "validação de boot concluída: $(basename "$DIR") ($FS, $COUNT entradas)"
+}
+
+# ---------- PACK -----------------------------------------------------------
+do_pack() {
+  SRC="$1"; FST="$2"; OUTIMG="$3"; shift 3
+  [ -d "$SRC" ] || die "pasta não encontrada: $SRC"
+  FORMAT=raw; MODE=ro; SIZE=""; SHRINK=0; COMP=lz4hc; LEVEL=9
+  FSCONF=""; CTX=""; TS=1230768000
+  PART="$(basename "$OUTIMG")"; PART="${PART%.img}"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --raw) FORMAT=raw;; --sparse) FORMAT=sparse;;
+      --rw) MODE=rw;; --ro) MODE=ro;;
+      --size) SIZE="$2"; shift;; --shrink) SHRINK=1;;
+      --comp) COMP="$2"; shift;; --level) LEVEL="$2"; shift;;
+      --fsconfig) FSCONF="$2"; shift;; --contexts) CTX="$2"; shift;;
+      --mountpoint) PART="$2"; shift;; --ts) TS="$2"; shift;;
+      *) die "opção desconhecida: $1";;
+    esac; shift
+  done
+
+  [ -n "$FSCONF" ] || { FSCONF="$TMP/fs_config"; info "gerando fs_config"; gen_fsconfig "$SRC" "$PART" "$FSCONF"; }
+  USED=$(du -sb "$SRC" | awk '{print $1}')
+  RAWOUT="$TMP/out.img"
+
+  case "$FST" in
+    erofs)
+      need mkfs.erofs
+      EXTRA=""
+      [ -f "$CTX" ] && EXTRA="$EXTRA --file-contexts=$CTX"
+      mkfs.erofs -z"$COMP,$LEVEL" -T "$TS" --mount-point="/$PART" \
+        --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou" ;;
+
+    ext4)
+      need mke2fs e2fsdroid
+      if [ -z "$SIZE" ]; then   # +8% de folga + 16 MiB para metadados/inodes
+        SIZE=$(( USED + USED/12 + 16*1024*1024 ))
+      fi
+      BLOCKS=$(( (SIZE + 4095) / 4096 ))
+      INODES=$(( $(find "$SRC" | wc -l) + 512 ))
+      if [ "$MODE" = ro ]; then FEAT="^has_journal,shared_blocks"; SHR="-s"; else FEAT="^has_journal"; SHR=""; fi
+      mke2fs -t ext4 -b 4096 -m 0 -N "$INODES" -O "$FEAT" -L "$PART" -M "/$PART" \
+        "$RAWOUT" "$BLOCKS" >/dev/null 2>&1 || die "mke2fs falhou"
+      CT=""; [ -f "$CTX" ] && CT="-S $CTX"
+      e2fsdroid -e -T "$TS" -C "$FSCONF" $CT $SHR -f "$SRC" -a "/$PART" "$RAWOUT" \
+        || die "e2fsdroid falhou"
+      command -v e2fsck >/dev/null 2>&1 && e2fsck -fy "$RAWOUT" >/dev/null 2>&1
+      if [ "$SHRINK" = 1 ]; then need resize2fs; resize2fs -M "$RAWOUT" >/dev/null 2>&1; fi ;;
+
+    f2fs)
+      need mkfs.f2fs sload_f2fs
+      [ -n "$SIZE" ] || SIZE=$(( USED + USED/4 + 96*1024*1024 ))  # f2fs exige mais folga
+      SIZE=$(( (SIZE + 4095) / 4096 * 4096 ))
+      : > "$RAWOUT"; dd if=/dev/zero of="$RAWOUT" bs=1 count=0 seek="$SIZE" 2>/dev/null
+      mkfs.f2fs -f -l "$PART" -O extra_attr,inode_checksum,sb_checksum,project_quota,compression \
+        "$RAWOUT" >/dev/null 2>&1 || die "mkfs.f2fs falhou"
+      CT=""; [ -f "$CTX" ] && CT="-s $CTX"
+      sload_f2fs -f "$SRC" -C "$FSCONF" $CT -T "$TS" -t "/$PART" "$RAWOUT" \
+        || die "sload_f2fs falhou" ;;
+
+    *) die "tipo inválido: $FST (use erofs, ext4 ou f2fs)";;
+  esac
+
+  if [ "$FORMAT" = sparse ]; then
+    need img2simg; img2simg "$RAWOUT" "$OUTIMG" || die "img2simg falhou"
+  else mv "$RAWOUT" "$OUTIMG"; fi
+  info "gerado: $OUTIMG ($(du -h "$OUTIMG" | awk '{print $1}'))"
+}
+
+# ---------- VBMETA ---------------------------------------------------------
+# Cabeçalho AVB: "AVB0" no início; campo "flags" (uint32 big-endian) em 120..123.
+#   bit0 (0x01) = HASHTREE_DISABLED     -> desativa dm-verity
+#   bit1 (0x02) = VERIFICATION_DISABLED -> desativa a verificação
+do_vbmeta() {
+  KIND="$1"; shift
+  case "$KIND" in verity) ADD=1;; verification) ADD=2;; both) ADD=3;; *) die "use verity|verification|both";; esac
+  for F in "$@"; do
+    [ -f "$F" ] || { echo "ignorado (não existe): $F"; continue; }
+    [ "$(stat -c '%s' "$F")" -ge 256 ] || { echo "ignorado (vbmeta incompleto): $F"; continue; }
+    [ "$(bytes_at "$F" 0 4)" = "65 86 66 48" ] || { echo "ignorado (não é vbmeta AVB0): $F"; continue; }
+    BACKUP=""
+    if [ "${ROMTOOL_NO_BACKUP:-0}" != 1 ]; then
+      cp "$F" "$F.bak"
+      BACKUP=" (backup: $F.bak)"
+    fi
+    CUR=$(bytes_at "$F" 123 1)
+    NEW=$(( CUR | ADD ))
+    printf "$(printf '\\%03o' "$NEW")" | dd of="$F" bs=1 seek=123 count=1 conv=notrunc 2>/dev/null
+    info "$F: flags $CUR -> $NEW$BACKUP"
+  done
+}
+
+# ---------- main -----------------------------------------------------------
+CMD="$1"; [ $# -gt 0 ] && shift
+case "$CMD" in
+  unpack) [ $# -ge 1 ] || die "uso: unpack <img> [saida]"; do_unpack "$@";;
+  pack)   [ $# -ge 3 ] || die "uso: pack <pasta> <erofs|ext4|f2fs> <saida.img> [opções]"; do_pack "$@";;
+  validate) [ $# -ge 3 ] || die "uso: validate <pasta> <erofs|ext4|f2fs> <imagem>"; do_validate_boot "$@";;
+  vbmeta) [ $# -ge 2 ] || die "uso: vbmeta <verity|verification|both> <img>..."; do_vbmeta "$@";;
+  detect) R="$(to_raw "$1")"; detect_fs "$R";;
+  *) sed -n '2,25p' "$0"; exit 1;;
+esac

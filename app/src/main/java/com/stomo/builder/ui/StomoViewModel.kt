@@ -16,6 +16,7 @@ import com.stomo.builder.engine.StomoEngine
 import com.stomo.builder.model.BuildOptions
 import com.stomo.builder.service.BuildRuntime
 import com.stomo.builder.service.BuildForegroundService
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -39,7 +40,17 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     var isBuilding by mutableStateOf(false)
     var isCancellingBuild by mutableStateOf(false)
         private set
+    var isBuildPaused by mutableStateOf(false)
+        private set
     val logs = mutableStateListOf<String>()
+    val buildOutputDir: File
+        get() = engine.buildOutputDir
+    val projectDir: File
+        get() = engine.projectDir
+
+    suspend fun openDirectory(path: String) {
+        engine.openDirectory(path)
+    }
 
     var addonCatalog by mutableStateOf<AddonPackageCatalog?>(null)
         private set
@@ -73,6 +84,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
                 wasBuilding = progress.isBuilding
                 isBuilding = progress.isBuilding
                 isCancellingBuild = progress.isCancelling
+                isBuildPaused = progress.isPaused
                 if (observedLogVersion != progress.logVersion) {
                     logs.clear()
                     logs.addAll(BuildRuntime.logsSnapshot())
@@ -137,6 +149,14 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         getApplication<Application>().startService(
             Intent(getApplication(), BuildForegroundService::class.java)
                 .setAction(BuildForegroundService.ACTION_CANCEL)
+        )
+    }
+
+    fun toggleBuildPause() {
+        if (!isBuilding || isCancellingBuild) return
+        getApplication<Application>().startService(
+            Intent(getApplication(), BuildForegroundService::class.java)
+                .setAction(BuildForegroundService.ACTION_TOGGLE_PAUSE)
         )
     }
 
@@ -236,7 +256,21 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun reportServiceStartFailure(error: Exception) {
         BuildRuntime.appendLog("[ERRO FATAL] Não foi possível iniciar o serviço: ${error.message}")
-        BuildRuntime.finish()
+        viewModelScope.launch {
+            try {
+                val logFile = engine.persistBuildLog(
+                    BuildRuntime.logFileName(),
+                    BuildRuntime.logsSnapshot()
+                )
+                BuildRuntime.appendLog("[LOG] Registro da build salvo em ${logFile.absolutePath}")
+            } catch (saveError: Exception) {
+                BuildRuntime.appendLog(
+                    "[ERRO] Não foi possível salvar o registro da build: ${saveError.message}"
+                )
+            } finally {
+                BuildRuntime.finish()
+            }
+        }
     }
 
     private fun persistReadPermission(uri: Uri) {
