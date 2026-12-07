@@ -10,6 +10,7 @@ TOOLS="$TEST_ROOT/tools"
 mkdir -p "$TOOLS" "$TEST_ROOT/tmp" "$TEST_ROOT/source"
 export TEST_TOOLS="$TOOLS"
 export TEST_CALLS="$TEST_ROOT/calls"
+export TEST_REAL_STAT="$(command -v stat)"
 touch "$TEST_CALLS"
 
 cat > "$TOOLS/write-signature" <<'SH'
@@ -31,6 +32,18 @@ cat > "$TOOLS/id" <<'SH'
 printf '1001\n'
 SH
 
+cat > "$TOOLS/stat" <<'SH'
+#!/bin/sh
+if [ "$1" = "-c" ] && [ "$2" = "%s" ] && [ -f "$3" ]; then
+  image_size="$(wc -c < "$3" | tr -d '[:space:]')"
+  if [ "$image_size" -gt 2147483647 ]; then
+    printf '0\n'
+    exit 0
+  fi
+fi
+exec "$TEST_REAL_STAT" "$@"
+SH
+
 cat > "$TOOLS/store-tree" <<'SH'
 #!/bin/sh
 image="$1"
@@ -46,9 +59,9 @@ cat > "$TOOLS/extract-tree" <<'SH'
 #!/bin/sh
 image="$1"
 output="$2"
-if [ "$(stat -c '%s' "$image")" -gt 4096 ]; then
+if [ -s "$image" ] && [ "$(dd if="$image" bs=4096 skip=1 count=1 2>/dev/null | wc -c)" -gt 0 ]; then
   mkdir -p "$output"
-  dd if="$image" bs=4096 skip=1 2>/dev/null | tar -xf - -C "$output"
+  dd if="$image" bs=4096 skip=1 count=16 2>/dev/null | tar -xpf - -C "$output"
 fi
 SH
 
@@ -244,6 +257,21 @@ printf '\072\377\046\355' > "$sparse_image"
 sparse_type="$(TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" sh "$ROMTOOL" detect "$sparse_image")"
 test "$sparse_type" = erofs
 grep -q '^simg2img$' "$TEST_CALLS"
+
+large_image="$TEST_ROOT/large-erofs.img"
+cp "$TEST_ROOT/packed-erofs.img" "$large_image"
+truncate -s 3221225472 "$large_image"
+mkdir -p "$TEST_ROOT/large-source/product"
+if large_validation_log="$(TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" validate "$TEST_ROOT/large-source/product" erofs "$large_image" 2>&1)"; then
+  echo "[ERRO] romtool validate accepted a product tree without build.prop." >&2
+  exit 1
+fi
+grep -Fq "partição product não contém build.prop após recompilação" <<< "$large_validation_log"
+if grep -Fq "imagem recompilada vazia" <<< "$large_validation_log"; then
+  echo "[ERRO] romtool rejected a nonempty image larger than 2 GiB." >&2
+  exit 1
+fi
 
 grep -q '^mkfs.erofs ' "$TEST_CALLS"
 grep -q '^mke2fs ' "$TEST_CALLS"

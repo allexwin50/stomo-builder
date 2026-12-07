@@ -137,8 +137,13 @@ do_validate_boot() {
   [ -d "$DIR" ] || die "diretório de boot inválido: $DIR"
   [ -f "$IMG" ] || die "imagem recompilada não encontrada: $IMG"
   [ "$(detect_fs "$IMG")" = "$FS" ] || die "filesystem recompilado não corresponde a $FS"
-  [ "$(stat -c '%s' "$IMG" 2>/dev/null || echo 0)" -gt 0 ] || die "imagem recompilada vazia"
-  [ $(( $(stat -c '%s' "$IMG") % 4096 )) -eq 0 ] || die "imagem recompilada não está alinhada a 4096 bytes"
+  [ -s "$IMG" ] || die "imagem recompilada vazia"
+  IMAGE_SIZE="$(wc -c < "$IMG")" || die "não foi possível ler o tamanho da imagem recompilada"
+  IMAGE_SIZE="$(printf '%s' "$IMAGE_SIZE" | tr -d '[:space:]')"
+  case "$IMAGE_SIZE" in
+    ''|*[!0-9]*) die "tamanho inválido para a imagem recompilada" ;;
+  esac
+  [ $((IMAGE_SIZE % 4096)) -eq 0 ] || die "imagem recompilada não está alinhada a 4096 bytes"
 
   VERIFY="$TMP/validate-$(basename "$DIR")"
   rm -rf "$VERIFY"
@@ -182,8 +187,10 @@ do_validate_boot() {
       [ "$(stat -c '%F' "$SOURCE")" = "$(stat -c '%F' "$IMAGE_ENTRY")" ] ||
         die "tipo de arquivo alterado após recompilação: $ENTRY"
     fi
-    [ "$(stat -c '%u:%g:%a' "$SOURCE")" = "$(stat -c '%u:%g:%a' "$IMAGE_ENTRY")" ] ||
-      die "proprietário ou permissões alterados após recompilação: $ENTRY"
+    SOURCE_META="$(stat -c '%u:%g:%a' "$SOURCE")"
+    IMAGE_META="$(stat -c '%u:%g:%a' "$IMAGE_ENTRY")"
+    [ "$SOURCE_META" = "$IMAGE_META" ] ||
+      die "proprietário ou permissões alterados após recompilação: $ENTRY ($SOURCE_META != $IMAGE_META)"
   done < "$TMP/source.manifest"
 
   COUNT="$(wc -l < "$TMP/source.manifest" | tr -d ' ')"
