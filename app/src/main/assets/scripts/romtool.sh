@@ -125,6 +125,22 @@ do_unpack() {
     # EROFS tools can wrap the extracted tree in either the logical mountpoint
     # or the image's physical partition name (for example, product_a).
     if [ "$FS" = "erofs" ]; then
+      # Keep extractor-generated filesystem metadata outside the partition tree.
+      META_DIR="${OUT%/}.romtool-metadata"
+      MOVED_METADATA=0
+      for META_TYPE in file_contexts fs_config fs_options; do
+        META_FILE="$OUT/config/${NAME}_${META_TYPE}"
+        if [ -f "$META_FILE" ]; then
+          mkdir -p "$META_DIR" || die "falha ao criar diretório de metadados EROFS"
+          mv -f "$META_FILE" "$META_DIR/" || die "falha ao preservar metadados EROFS"
+          MOVED_METADATA=1
+        fi
+      done
+      if [ "$MOVED_METADATA" = 1 ] && [ -d "$OUT/config" ] &&
+        [ -z "$(find "$OUT/config" -mindepth 1 -print -quit)" ]; then
+        rmdir "$OUT/config" || die "falha ao remover diretório de metadados EROFS vazio"
+      fi
+
       WRAPPED_ROOT=""
       if [ -d "$OUT/$MOUNT_POINT" ]; then
         WRAPPED_ROOT="$OUT/$MOUNT_POINT"

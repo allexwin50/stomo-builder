@@ -83,6 +83,14 @@ if [ -n "${TEST_EXTRACT_ROOT:-}" ]; then
 else
   "$TEST_TOOLS/extract-tree" "$image" "$output"
 fi
+if [ "${TEST_EXTRACT_METADATA:-0}" = 1 ]; then
+  image_name="${image##*/}"
+  image_name="${image_name%.img}"
+  mkdir -p "$output/config"
+  printf 'contexts\n' > "$output/config/${image_name}_file_contexts"
+  printf 'fs config\n' > "$output/config/${image_name}_fs_config"
+  printf 'fs options\n' > "$output/config/${image_name}_fs_options"
+fi
 if [ "${TEST_DROP_EMPTY_DIRS:-0}" = 1 ]; then
   find "$output" -depth -type d -empty -delete
 fi
@@ -277,6 +285,18 @@ if TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
   exit 1
 fi
 grep -Fq "caminho ausente na imagem: ./not-in-image" "$TEST_ROOT/wrong-source.log"
+
+metadata_output="$TEST_ROOT/unpacked-erofs-metadata"
+TEST_EXTRACT_METADATA=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" unpack "$TEST_ROOT/erofs.img" "$metadata_output" product >/dev/null
+test -f "$metadata_output.romtool-metadata/erofs_file_contexts"
+test -f "$metadata_output.romtool-metadata/erofs_fs_config"
+test -f "$metadata_output.romtool-metadata/erofs_fs_options"
+test ! -e "$metadata_output/config"
+TEST_EXTRACT_METADATA=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" validate "$TEST_ROOT/source" erofs "$TEST_ROOT/packed-erofs.img" \
+    >"$TEST_ROOT/metadata-validation.log" 2>&1
+grep -Fxq "ROMTOOL_VALIDATE=OK" "$TEST_ROOT/metadata-validation.log"
 
 chmod 0600 "$TEST_ROOT/source/file with space.txt"
 if TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
