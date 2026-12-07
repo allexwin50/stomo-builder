@@ -702,20 +702,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             checked = opts.patchVbmeta,
                             onCheckedChange = { vm.updateOptions(opts.copy(patchVbmeta = it)) }
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                        PatchSwitchRow(
-                            title = stringResource(R.string.opt_fw_sig),
-                            desc = stringResource(R.string.opt_fw_sig_desc),
-                            checked = opts.patchFrameworkSignature,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchFrameworkSignature = it)) }
-                        )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                        PatchTextFieldRow(
-                            title = stringResource(R.string.opt_bypass_packages),
-                            desc = stringResource(R.string.opt_bypass_packages_desc),
-                            value = opts.bypassPackages,
-                            onValueChange = { vm.updateOptions(opts.copy(bypassPackages = it)) }
-                        )
                     }
                 }
             }
@@ -861,36 +847,5 @@ private fun PatchSwitchRow(
             )
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
-@Composable
-private fun PatchTextFieldRow(
-    title: String,
-    desc: String,
-    value: String,
-    onValueChange: (String) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Medium
-        )
-        Text(
-            text = desc,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
     }
 }

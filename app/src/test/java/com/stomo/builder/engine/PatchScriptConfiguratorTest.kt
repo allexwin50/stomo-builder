@@ -52,14 +52,13 @@ class PatchScriptConfiguratorTest {
     }
 
     @Test
-    fun mapsIndependentOptionsAndValues() {
+    fun keepsInactivePatchOptionsDisabled() {
         val configured = PatchScriptConfigurator.configure(
             source,
             BuildOptions(
                 patchRuntimeTrust = false,
                 patchReinstallAuto = true,
-                patchGamesSpoof = false,
-                bypassPackages = "com.example.first com.example.second"
+                patchGamesSpoof = false
             ),
             File("/data/work/rom")
         )
@@ -67,7 +66,8 @@ class PatchScriptConfiguratorTest {
         assertTrue(configured.contains("PATCH_GAMES_SPOOF='0'"))
         assertTrue(configured.contains("PATCH_CONFIANCA_RUNTIME='0'"))
         assertTrue(configured.contains("PATCH_REINSTALL_SIG_AUTO='1'"))
-        assertTrue(configured.contains("BYPASS_PACKAGES='com.example.first com.example.second'"))
+        assertTrue(configured.contains("PATCH_ASSINATURA_FRAMEWORK='0'"))
+        assertTrue(configured.contains("BYPASS_PACKAGES=''"))
         assertTrue(configured.contains("LIMPAR_CACHE_COMPILADA='0'"))
         assertTrue(configured.contains("LIMPAR_CACHE_FRAMEWORK='0'"))
         assertTrue(configured.contains("EXCLUDE_CAPTURA='motorola/wrap/'"))

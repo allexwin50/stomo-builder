@@ -38,10 +38,6 @@
     <string name="opt_runtime_trust_desc">Aplica el bypass de runtime solo a los paquetes indicados y afecta sharedUserId</string>
     <string name="opt_reinstall_auto">Bypass Automático al Reinstalar</string>
     <string name="opt_reinstall_auto_desc">Permite reinstalar apps no del sistema sin sharedUserId; requiere confianza de runtime</string>
-    <string name="opt_fw_sig">Bypass SigningDetails en Framework (Avanzado)</string>
-    <string name="opt_fw_sig_desc">Aviso: Puede afectar sharedUserId de Google</string>
-    <string name="opt_bypass_packages">Paquetes para bypass de confianza</string>
-    <string name="opt_bypass_packages_desc">Nombres separados por espacios. No incluya paquetes de Google ni Motorola.</string>
     <string name="opt_debloater">Debloater Recursivo Motorola</string>
     <string name="opt_debloater_desc">Elimina bloatware y carpetas de operadoras</string>
     <string name="opt_build_prop">Tweaks de UI, Blur y Gboard (build.prop)</string>

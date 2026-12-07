@@ -319,8 +319,7 @@ class StomoEngine(private val context: Context) {
                 options.patchGamesSpoof ||
                 options.patchDowngrade ||
                 options.patchSignatureInstall ||
-                options.patchRuntimeTrust ||
-                options.patchFrameworkSignature
+                options.patchRuntimeTrust
             if (hasJarPatches) {
                 runPatchScript(options, scriptEnv, onLog)
             } else {
@@ -588,7 +587,7 @@ class StomoEngine(private val context: Context) {
             }
             val busybox = File(romToolDir, "busybox").absolutePath
             listOf(
-                "awk", "basename", "cat", "cp", "date", "dd", "dirname", "du",
+                "awk", "basename", "cat", "comm", "cp", "date", "dd", "dirname", "du",
                 "find", "grep", "head", "md5sum", "mkdir", "mv", "od", "rm",
                 "sed", "sort", "stat", "tail", "touch", "tr", "unzip", "wc", "xargs"
             )

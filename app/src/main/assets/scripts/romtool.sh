@@ -173,11 +173,28 @@ do_validate_boot() {
     esac
   done
 
-  ( cd "$DIR" && find . -mindepth 1 -print | sort ) > "$TMP/source.manifest"
-  ( cd "$VERIFY" && find . -mindepth 1 -print | sort ) > "$TMP/image.manifest"
+  ( cd "$DIR" && find . -mindepth 1 ! -type d -print | LC_ALL=C sort ) > "$TMP/source.manifest"
+  ( cd "$VERIFY" && find . -mindepth 1 ! -type d -print | LC_ALL=C sort ) > "$TMP/image.manifest"
   if ! cmp -s "$TMP/source.manifest" "$TMP/image.manifest"; then
-    die "conteúdo da imagem $(basename "$IMG") difere da árvore de origem"
+    MISSING_COUNT="$(LC_ALL=C comm -23 "$TMP/source.manifest" "$TMP/image.manifest" | wc -l | tr -d ' ')"
+    EXTRA_COUNT="$(LC_ALL=C comm -13 "$TMP/source.manifest" "$TMP/image.manifest" | wc -l | tr -d ' ')"
+    LC_ALL=C comm -23 "$TMP/source.manifest" "$TMP/image.manifest" | head -n 10 |
+      while IFS= read -r ENTRY; do echo "ERRO: caminho ausente na imagem: $ENTRY" >&2; done
+    LC_ALL=C comm -13 "$TMP/source.manifest" "$TMP/image.manifest" | head -n 10 |
+      while IFS= read -r ENTRY; do echo "ERRO: caminho extra na imagem: $ENTRY" >&2; done
+    die "conteúdo da imagem $(basename "$IMG") difere da árvore de origem ($MISSING_COUNT ausente(s), $EXTRA_COUNT extra(s))"
   fi
+
+  ( cd "$DIR" && find . -mindepth 1 -type d -print | LC_ALL=C sort ) > "$TMP/source.directories"
+  while IFS= read -r ENTRY; do
+    SOURCE="$DIR/$ENTRY"
+    IMAGE_ENTRY="$VERIFY/$ENTRY"
+    [ -d "$IMAGE_ENTRY" ] || continue
+    SOURCE_META="$(stat -c '%u:%g:%a' "$SOURCE")"
+    IMAGE_META="$(stat -c '%u:%g:%a' "$IMAGE_ENTRY")"
+    [ "$SOURCE_META" = "$IMAGE_META" ] ||
+      die "proprietário ou permissões alterados após recompilação: $ENTRY ($SOURCE_META != $IMAGE_META)"
+  done < "$TMP/source.directories"
 
   while IFS= read -r ENTRY; do
     SOURCE="$DIR/$ENTRY"

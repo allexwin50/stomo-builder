@@ -83,6 +83,9 @@ if [ -n "${TEST_EXTRACT_ROOT:-}" ]; then
 else
   "$TEST_TOOLS/extract-tree" "$image" "$output"
 fi
+if [ "${TEST_DROP_EMPTY_DIRS:-0}" = 1 ]; then
+  find "$output" -depth -type d -empty -delete
+fi
 SH
 
 cat > "$TOOLS/extract.f2fs" <<'SH'
@@ -206,6 +209,7 @@ make_image() {
 
 printf 'test\n' > "$TEST_ROOT/source/file with space.txt"
 mkdir -p "$TEST_ROOT/source/etc"
+mkdir -p "$TEST_ROOT/source/empty/nested"
 printf 'ro.product.name=stomo\n' > "$TEST_ROOT/source/etc/build.prop"
 
 for filesystem in erofs ext4 f2fs; do
@@ -223,7 +227,8 @@ for filesystem in erofs ext4 f2fs; do
       --raw >/dev/null
   packed_type="$(TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" sh "$ROMTOOL" detect "$TEST_ROOT/packed-$filesystem.img")"
   test "$packed_type" = "$filesystem"
-  validate_log="$(TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  validate_log="$(TEST_DROP_EMPTY_DIRS="$([ "$filesystem" = erofs ] && echo 1 || echo 0)" \
+    TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
     sh "$ROMTOOL" validate "$TEST_ROOT/source" "$filesystem" "$TEST_ROOT/packed-$filesystem.img")"
   grep -Fxq "ROMTOOL_VALIDATE=OK" <<< "$validate_log"
 done
@@ -266,10 +271,12 @@ fi
 mkdir "$TEST_ROOT/wrong-source"
 printf 'different\n' > "$TEST_ROOT/wrong-source/not-in-image"
 if TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
-  sh "$ROMTOOL" validate "$TEST_ROOT/wrong-source" erofs "$TEST_ROOT/packed-erofs.img" >/dev/null 2>&1; then
+  sh "$ROMTOOL" validate "$TEST_ROOT/wrong-source" erofs "$TEST_ROOT/packed-erofs.img" \
+    >"$TEST_ROOT/wrong-source.log" 2>&1; then
   echo "[ERRO] romtool validate accepted a tree that differs from the packed image." >&2
   exit 1
 fi
+grep -Fq "caminho ausente na imagem: ./not-in-image" "$TEST_ROOT/wrong-source.log"
 
 chmod 0600 "$TEST_ROOT/source/file with space.txt"
 if TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
