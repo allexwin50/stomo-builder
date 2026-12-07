@@ -145,7 +145,7 @@ SH
 
 cat > "$TOOLS/e2fsck" <<'SH'
 #!/bin/sh
-exit 0
+exit "${TEST_E2FSCK_EXIT:-0}"
 SH
 
 cat > "$TOOLS/mkfs.f2fs" <<'SH'
@@ -204,6 +204,24 @@ for filesystem in erofs ext4 f2fs; do
     sh "$ROMTOOL" validate "$TEST_ROOT/source" "$filesystem" "$TEST_ROOT/packed-$filesystem.img")"
   grep -Fxq "ROMTOOL_VALIDATE=OK" <<< "$validate_log"
 done
+
+if grep -q '^mke2fs .*shared_blocks' "$TEST_CALLS" ||
+  grep -q '^e2fsdroid .* -s ' "$TEST_CALLS"; then
+  echo "[ERRO] romtool enabled ext4 shared-block features by default." >&2
+  exit 1
+fi
+if grep -q '^mkfs.f2fs .*compression' "$TEST_CALLS"; then
+  echo "[ERRO] romtool enabled the optional F2FS compression feature by default." >&2
+  exit 1
+fi
+
+TEST_E2FSCK_EXIT=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" pack "$TEST_ROOT/source" ext4 "$TEST_ROOT/ext4-fsck-corrected.img" --raw >/dev/null
+if TEST_E2FSCK_EXIT=4 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" pack "$TEST_ROOT/source" ext4 "$TEST_ROOT/ext4-fsck-failed.img" --raw >/dev/null 2>&1; then
+  echo "[ERRO] romtool accepted an ext4 filesystem check with uncorrected errors." >&2
+  exit 1
+fi
 
 mkdir "$TEST_ROOT/wrong-source"
 printf 'different\n' > "$TEST_ROOT/wrong-source/not-in-image"

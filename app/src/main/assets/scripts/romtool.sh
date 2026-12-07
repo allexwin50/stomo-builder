@@ -224,19 +224,22 @@ do_pack() {
         --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou" ;;
 
     ext4)
-      need mke2fs e2fsdroid
+      need mke2fs e2fsdroid e2fsck
       if [ -z "$SIZE" ]; then   # +8% de folga + 16 MiB para metadados/inodes
         SIZE=$(( USED + USED/12 + 16*1024*1024 ))
       fi
       BLOCKS=$(( (SIZE + 4095) / 4096 ))
       INODES=$(( $(find "$SRC" | wc -l) + 512 ))
-      if [ "$MODE" = ro ]; then FEAT="^has_journal,shared_blocks"; SHR="-s"; else FEAT="^has_journal"; SHR=""; fi
-      mke2fs -t ext4 -b 4096 -m 0 -N "$INODES" -O "$FEAT" -L "$PART" -M "/$PART" \
+      MKE2FS_FEATURES=""
+      [ "$MODE" = ro ] && MKE2FS_FEATURES="-O ^has_journal"
+      mke2fs -t ext4 -b 4096 -m 0 -N "$INODES" $MKE2FS_FEATURES -L "$PART" -M "/$PART" \
         "$RAWOUT" "$BLOCKS" >/dev/null 2>&1 || die "mke2fs falhou"
       CT=""; [ -f "$CTX" ] && CT="-S $CTX"
-      e2fsdroid -e -T "$TS" -C "$FSCONF" $CT $SHR -f "$SRC" -a "/$PART" "$RAWOUT" \
+      e2fsdroid -e -T "$TS" -C "$FSCONF" $CT -f "$SRC" -a "/$PART" "$RAWOUT" \
         || die "e2fsdroid falhou"
-      command -v e2fsck >/dev/null 2>&1 && e2fsck -fy "$RAWOUT" >/dev/null 2>&1
+      e2fsck -fy "$RAWOUT" >/dev/null 2>&1
+      FSCK_STATUS=$?
+      [ "$FSCK_STATUS" -le 3 ] || die "e2fsck falhou com código $FSCK_STATUS"
       if [ "$SHRINK" = 1 ]; then need resize2fs; resize2fs -M "$RAWOUT" >/dev/null 2>&1; fi ;;
 
     f2fs)
@@ -244,7 +247,7 @@ do_pack() {
       [ -n "$SIZE" ] || SIZE=$(( USED + USED/4 + 96*1024*1024 ))  # f2fs exige mais folga
       SIZE=$(( (SIZE + 4095) / 4096 * 4096 ))
       : > "$RAWOUT"; dd if=/dev/zero of="$RAWOUT" bs=1 count=0 seek="$SIZE" 2>/dev/null
-      mkfs.f2fs -f -l "$PART" -O extra_attr,inode_checksum,sb_checksum,project_quota,compression \
+      mkfs.f2fs -f -l "$PART" -O extra_attr,inode_checksum,sb_checksum,project_quota \
         "$RAWOUT" >/dev/null 2>&1 || die "mkfs.f2fs falhou"
       CT=""; [ -f "$CTX" ] && CT="-s $CTX"
       sload_f2fs -f "$SRC" -C "$FSCONF" $CT -T "$TS" -t "/$PART" "$RAWOUT" \
