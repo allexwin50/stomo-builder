@@ -320,9 +320,7 @@ class StomoEngine(private val context: Context) {
                 options.patchDowngrade ||
                 options.patchSignatureInstall ||
                 options.patchRuntimeTrust ||
-                options.patchFrameworkSignature ||
-                options.cleanCompiledCache ||
-                options.cleanFrameworkCache
+                options.patchFrameworkSignature
             if (hasJarPatches) {
                 runPatchScript(options, scriptEnv, onLog)
             } else {

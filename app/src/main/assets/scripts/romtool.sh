@@ -122,10 +122,19 @@ do_unpack() {
     *) die "formato não reconhecido (pode ser boot/vbmeta/super: use lpunpack para super)";;
   esac
 
-    # O extract.erofs pode criar a pasta do mountpoint ao redor da raiz extraída.
-    if [ "$FS" = "erofs" ] && [ -d "$OUT/$MOUNT_POINT" ]; then
-      cp -a "$OUT/$MOUNT_POINT"/. "$OUT"/ || die "falha ao normalizar a raiz extraída"
-      rm -rf "$OUT/$MOUNT_POINT"
+    # EROFS tools can wrap the extracted tree in either the logical mountpoint
+    # or the image's physical partition name (for example, product_a).
+    if [ "$FS" = "erofs" ]; then
+      WRAPPED_ROOT=""
+      if [ -d "$OUT/$MOUNT_POINT" ]; then
+        WRAPPED_ROOT="$OUT/$MOUNT_POINT"
+      elif [ "$NAME" != "$MOUNT_POINT" ] && [ -d "$OUT/$NAME" ]; then
+        WRAPPED_ROOT="$OUT/$NAME"
+      fi
+      if [ -n "$WRAPPED_ROOT" ]; then
+        cp -a "$WRAPPED_ROOT"/. "$OUT"/ || die "falha ao normalizar a raiz extraída"
+        rm -rf "$WRAPPED_ROOT"
+      fi
     fi
   info "extraído em: $OUT"
 }

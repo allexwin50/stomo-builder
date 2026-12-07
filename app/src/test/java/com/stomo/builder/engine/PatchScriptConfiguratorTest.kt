@@ -2,7 +2,6 @@ package com.stomo.builder.engine
 
 import com.stomo.builder.model.BuildOptions
 import java.io.File
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -60,13 +59,7 @@ class PatchScriptConfiguratorTest {
                 patchRuntimeTrust = false,
                 patchReinstallAuto = true,
                 patchGamesSpoof = false,
-                bypassPackages = "com.example.first com.example.second",
-                cleanCompiledCache = true,
-                cleanFrameworkCache = true,
-                excludeCapture = "vendor/ignored/ system/ignored/",
-                servicesHeap = "-Xmx1g",
-                frameworkHeap = "-Xmx2g",
-                patchCheckOnly = true
+                bypassPackages = "com.example.first com.example.second"
             ),
             File("/data/work/rom")
         )
@@ -75,12 +68,12 @@ class PatchScriptConfiguratorTest {
         assertTrue(configured.contains("PATCH_CONFIANCA_RUNTIME='0'"))
         assertTrue(configured.contains("PATCH_REINSTALL_SIG_AUTO='1'"))
         assertTrue(configured.contains("BYPASS_PACKAGES='com.example.first com.example.second'"))
-        assertTrue(configured.contains("LIMPAR_CACHE_COMPILADA='1'"))
-        assertTrue(configured.contains("LIMPAR_CACHE_FRAMEWORK='1'"))
-        assertTrue(configured.contains("EXCLUDE_CAPTURA='vendor/ignored/ system/ignored/'"))
-        assertTrue(configured.contains("HEAP_SERVICES='-Xmx1g'"))
-        assertTrue(configured.contains("HEAP_FRAMEWORK='-Xmx2g'"))
-        assertTrue(configured.contains("MODO_CHECK='1'"))
+        assertTrue(configured.contains("LIMPAR_CACHE_COMPILADA='0'"))
+        assertTrue(configured.contains("LIMPAR_CACHE_FRAMEWORK='0'"))
+        assertTrue(configured.contains("EXCLUDE_CAPTURA='motorola/wrap/'"))
+        assertTrue(configured.contains("HEAP_SERVICES='-Xmx512m'"))
+        assertTrue(configured.contains("HEAP_FRAMEWORK='-Xmx768m'"))
+        assertTrue(configured.contains("MODO_CHECK='0'"))
     }
 
     @Test
@@ -102,16 +95,5 @@ class PatchScriptConfiguratorTest {
         assertTrue(configured.contains("PATCH_GAMES_SPOOF='0'"))
         assertTrue(configured.contains("GamesPropsUtils;->setProps"))
         assertTrue(configured.contains("GamesPropsConfig"))
-    }
-
-    @Test
-    fun rejectsInvalidHeapValues() {
-        assertThrows(IllegalArgumentException::class.java) {
-            PatchScriptConfigurator.configure(
-                source,
-                BuildOptions(servicesHeap = "512m; echo unsafe"),
-                File("/data/work/rom")
-            )
-        }
     }
 }

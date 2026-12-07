@@ -42,18 +42,6 @@
     <string name="opt_fw_sig_desc">Warning: May affect Google sharedUserId reconciliation</string>
     <string name="opt_bypass_packages">Trust bypass packages</string>
     <string name="opt_bypass_packages_desc">Space-separated package names. Do not include Google or Motorola packages.</string>
-    <string name="opt_capture_exclusions">Screen-capture exclusions</string>
-    <string name="opt_capture_exclusions_desc">Space-separated path fragments to skip when searching for methods.</string>
-    <string name="opt_clean_compiled_cache">Clear patched JAR cache</string>
-    <string name="opt_clean_compiled_cache_desc">Removes .odex, .vdex, .art and .fsv_meta for a JAR after patching.</string>
-    <string name="opt_clean_framework_cache">Clear framework and boot cache</string>
-    <string name="opt_clean_framework_cache_desc">Removes framework.jar caches and boot-framework images after execution.</string>
-    <string name="opt_services_heap">services.jar heap</string>
-    <string name="opt_services_heap_desc">-Xmx value, for example -Xmx512m.</string>
-    <string name="opt_framework_heap">framework.jar heap</string>
-    <string name="opt_framework_heap_desc">-Xmx value, for example -Xmx768m.</string>
-    <string name="opt_patch_check_only">Check patches only</string>
-    <string name="opt_patch_check_only_desc">Checks patch state without writing changes to JARs.</string>
     <string name="opt_debloater">Motorola Recursive Debloater</string>
     <string name="opt_debloater_desc">Removes bloatware apps and carrier folders</string>
     <string name="opt_build_prop">UI, Blur &amp; Gboard Tweaks (build.prop)</string>
@@ -84,8 +72,6 @@
     <string name="section_console">Live Build Terminal</string>
     <string name="console_idle">Ready. Select Stock ROM and configure patches to begin.</string>
     <string name="btn_copy_log">Copy log</string>
-    <string name="console_scroll_start">Go to the beginning of the log</string>
-    <string name="console_scroll_end">Go to the end of the log</string>
     <string name="directory_open_error">No file manager could open %1$s.</string>
     <string name="console_copied">Full log copied to clipboard.</string>
     <string name="console_truncated_header">[INFO] Log too large to copy in full; showing the final portion.</string>
