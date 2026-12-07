@@ -140,24 +140,56 @@ do_validate_boot() {
   [ "$(stat -c '%s' "$IMG" 2>/dev/null || echo 0)" -gt 0 ] || die "imagem recompilada vazia"
   [ $(( $(stat -c '%s' "$IMG") % 4096 )) -eq 0 ] || die "imagem recompilada não está alinhada a 4096 bytes"
 
-  case "$(basename "$DIR")" in
-    system)
-      if [ ! -e "$DIR/bin/init" ] && [ ! -e "$DIR/system/bin/init" ]; then
-        die "partição system recompilada não contém bin/init"
-      fi
-      if [ ! -e "$DIR/build.prop" ] && [ ! -e "$DIR/system/build.prop" ]; then
-        die "partição system recompilada não contém build.prop"
-      fi ;;
-    product)
-      if [ ! -e "$DIR/etc/build.prop" ] && [ ! -e "$DIR/build.prop" ]; then
-        die "partição product recompilada não contém build.prop"
-      fi ;;
-  esac
+  VERIFY="$TMP/validate-$(basename "$DIR")"
+  rm -rf "$VERIFY"
+  do_unpack "$IMG" "$VERIFY" >/dev/null
 
-  COUNT="$(find "$DIR" -mindepth 1 -print | wc -l | tr -d ' ')"
+  for ROOT in "$DIR" "$VERIFY"; do
+    case "$(basename "$DIR")" in
+      system)
+        if [ ! -x "$ROOT/bin/init" ] && [ ! -x "$ROOT/system/bin/init" ]; then
+          die "partição system não contém init executável após recompilação"
+        fi
+        if [ ! -f "$ROOT/build.prop" ] && [ ! -f "$ROOT/system/build.prop" ]; then
+          die "partição system não contém build.prop após recompilação"
+        fi ;;
+      product)
+        if [ ! -f "$ROOT/etc/build.prop" ] && [ ! -f "$ROOT/build.prop" ]; then
+          die "partição product não contém build.prop após recompilação"
+        fi ;;
+    esac
+  done
+
+  ( cd "$DIR" && find . -mindepth 1 -print | sort ) > "$TMP/source.manifest"
+  ( cd "$VERIFY" && find . -mindepth 1 -print | sort ) > "$TMP/image.manifest"
+  if ! cmp -s "$TMP/source.manifest" "$TMP/image.manifest"; then
+    die "conteúdo da imagem $(basename "$IMG") difere da árvore de origem"
+  fi
+
+  while IFS= read -r ENTRY; do
+    SOURCE="$DIR/$ENTRY"
+    IMAGE_ENTRY="$VERIFY/$ENTRY"
+    if [ -L "$SOURCE" ]; then
+      [ -L "$IMAGE_ENTRY" ] || die "link simbólico ausente após recompilação: $ENTRY"
+      [ "$(readlink "$SOURCE")" = "$(readlink "$IMAGE_ENTRY")" ] ||
+        die "destino de link simbólico alterado após recompilação: $ENTRY"
+    elif [ -f "$SOURCE" ]; then
+      [ -f "$IMAGE_ENTRY" ] || die "arquivo ausente após recompilação: $ENTRY"
+      cmp -s "$SOURCE" "$IMAGE_ENTRY" || die "conteúdo alterado após recompilação: $ENTRY"
+    elif [ -d "$SOURCE" ]; then
+      [ -d "$IMAGE_ENTRY" ] || die "diretório ausente após recompilação: $ENTRY"
+    else
+      [ "$(stat -c '%F' "$SOURCE")" = "$(stat -c '%F' "$IMAGE_ENTRY")" ] ||
+        die "tipo de arquivo alterado após recompilação: $ENTRY"
+    fi
+    [ "$(stat -c '%u:%g:%a' "$SOURCE")" = "$(stat -c '%u:%g:%a' "$IMAGE_ENTRY")" ] ||
+      die "proprietário ou permissões alterados após recompilação: $ENTRY"
+  done < "$TMP/source.manifest"
+
+  COUNT="$(wc -l < "$TMP/source.manifest" | tr -d ' ')"
   [ "$COUNT" -gt 0 ] || die "partição $(basename "$DIR") recompilada está vazia"
   printf 'ROMTOOL_VALIDATE=OK\n'
-  info "validação de boot concluída: $(basename "$DIR") ($FS, $COUNT entradas)"
+  info "imagem $(basename "$IMG") reextraída e validada: $FS, $COUNT entradas"
 }
 
 # ---------- PACK -----------------------------------------------------------

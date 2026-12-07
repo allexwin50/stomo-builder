@@ -31,19 +31,57 @@ cat > "$TOOLS/id" <<'SH'
 printf '1001\n'
 SH
 
+cat > "$TOOLS/store-tree" <<'SH'
+#!/bin/sh
+image="$1"
+source="$2"
+tar -cf "$image.payload" -C "$source" .
+cat "$image.payload" >> "$image"
+rm -f "$image.payload"
+size="$(stat -c '%s' "$image")"
+truncate -s "$(( (size + 4095) / 4096 * 4096 ))" "$image"
+SH
+
+cat > "$TOOLS/extract-tree" <<'SH'
+#!/bin/sh
+image="$1"
+output="$2"
+if [ "$(stat -c '%s' "$image")" -gt 4096 ]; then
+  mkdir -p "$output"
+  dd if="$image" bs=4096 skip=1 2>/dev/null | tar -xf - -C "$output"
+fi
+SH
+
 cat > "$TOOLS/extract.erofs" <<'SH'
 #!/bin/sh
 printf 'extract.erofs\n' >> "$TEST_CALLS"
+image=""
+output=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -i) image="$2"; shift ;;
+    -o) output="$2"; shift ;;
+  esac
+  shift
+done
+"$TEST_TOOLS/extract-tree" "$image" "$output"
 SH
 
 cat > "$TOOLS/extract.f2fs" <<'SH'
 #!/bin/sh
 printf 'extract.f2fs\n' >> "$TEST_CALLS"
+output="$2"
+image="$3"
+"$TEST_TOOLS/extract-tree" "$image" "$output"
 SH
 
 cat > "$TOOLS/debugfs" <<'SH'
 #!/bin/sh
 printf 'debugfs\n' >> "$TEST_CALLS"
+request="$2"
+image="$3"
+output="${request##* }"
+"$TEST_TOOLS/extract-tree" "$image" "$output"
 SH
 
 cat > "$TOOLS/simg2img" <<'SH'
@@ -57,7 +95,6 @@ cat > "$TOOLS/mkfs.erofs" <<'SH'
 previous=""
 last=""
 fsconfig=""
-source=""
 for arg do
   previous="$last"
   last="$arg"
@@ -72,6 +109,7 @@ grep -Fxq '/ 0 0 0755' "$fsconfig"
 grep -Fxq '/packed-erofs 0 0 0755' "$fsconfig"
 grep -Eq '^/packed-erofs/file with space\.txt [0-9]+ [0-9]+ 0644$' "$fsconfig"
 "$TEST_TOOLS/write-signature" erofs "$previous"
+"$TEST_TOOLS/store-tree" "$previous" "$last"
 SH
 
 cat > "$TOOLS/mke2fs" <<'SH'
@@ -94,6 +132,15 @@ for arg do
 done
 grep -Fxq '/ 0 0 0755' "$fsconfig"
 grep -Fxq '/packed-ext4 0 0 0755' "$fsconfig"
+source=""
+image=""
+previous=""
+for arg do
+  [ "$previous" = -f ] && source="$arg"
+  previous="$arg"
+  image="$arg"
+done
+"$TEST_TOOLS/store-tree" "$image" "$source"
 SH
 
 cat > "$TOOLS/e2fsck" <<'SH'
@@ -119,6 +166,15 @@ for arg do
 done
 grep -Fxq '/ 0 0 0755' "$fsconfig"
 grep -Fxq '/packed-f2fs 0 0 0755' "$fsconfig"
+source=""
+image=""
+previous=""
+for arg do
+  [ "$previous" = -f ] && source="$arg"
+  previous="$arg"
+  image="$arg"
+done
+"$TEST_TOOLS/store-tree" "$image" "$source"
 SH
 
 chmod +x "$TOOLS"/*
@@ -148,6 +204,22 @@ for filesystem in erofs ext4 f2fs; do
     sh "$ROMTOOL" validate "$TEST_ROOT/source" "$filesystem" "$TEST_ROOT/packed-$filesystem.img")"
   grep -Fxq "ROMTOOL_VALIDATE=OK" <<< "$validate_log"
 done
+
+mkdir "$TEST_ROOT/wrong-source"
+printf 'different\n' > "$TEST_ROOT/wrong-source/not-in-image"
+if TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" validate "$TEST_ROOT/wrong-source" erofs "$TEST_ROOT/packed-erofs.img" >/dev/null 2>&1; then
+  echo "[ERRO] romtool validate accepted a tree that differs from the packed image." >&2
+  exit 1
+fi
+
+chmod 0600 "$TEST_ROOT/source/file with space.txt"
+if TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" validate "$TEST_ROOT/source" erofs "$TEST_ROOT/packed-erofs.img" >/dev/null 2>&1; then
+  echo "[ERRO] romtool validate accepted permissions that differ from the packed image." >&2
+  exit 1
+fi
+chmod 0644 "$TEST_ROOT/source/file with space.txt"
 
 sparse_image="$TEST_ROOT/sparse.img"
 printf '\072\377\046\355' > "$sparse_image"

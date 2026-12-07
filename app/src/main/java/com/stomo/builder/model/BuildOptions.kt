@@ -3,12 +3,12 @@ package com.stomo.builder.model
 import java.io.Serializable
 
 data class BuildOptions(
-    val patchScreenCapture: Boolean = false,
-    val patchGamesSpoof: Boolean = false,
-    val patchDowngrade: Boolean = false,
-    val patchSignatureInstall: Boolean = false,
-    val patchRuntimeTrust: Boolean = false,
-    val patchReinstallAuto: Boolean = false,
+    val patchScreenCapture: Boolean = true,
+    val patchGamesSpoof: Boolean = true,
+    val patchDowngrade: Boolean = true,
+    val patchSignatureInstall: Boolean = true,
+    val patchRuntimeTrust: Boolean = true,
+    val patchReinstallAuto: Boolean = true,
     val patchFrameworkSignature: Boolean = false,
     val bypassPackages: String = "",
     val cleanCompiledCache: Boolean = false,
@@ -17,14 +17,14 @@ data class BuildOptions(
     val servicesHeap: String = "-Xmx512m",
     val frameworkHeap: String = "-Xmx768m",
     val patchCheckOnly: Boolean = false,
-    val enableDebloater: Boolean = false,
-    val debloatCarrier: Boolean = false,
-    val optBuildProp: Boolean = false,
-    val optSysconfig: Boolean = false,
-    val optXmlGames: Boolean = false,
-    val optRemoveOemCrypto: Boolean = false,
-    val fixWallpapers: Boolean = false,
-    val patchVbmeta: Boolean = false
+    val enableDebloater: Boolean = true,
+    val debloatCarrier: Boolean = true,
+    val optBuildProp: Boolean = true,
+    val optSysconfig: Boolean = true,
+    val optXmlGames: Boolean = true,
+    val optRemoveOemCrypto: Boolean = true,
+    val fixWallpapers: Boolean = true,
+    val patchVbmeta: Boolean = true
 ) : Serializable {
     fun toEnvironmentMap(): Map<String, String> = mapOf(
         "PATCH_CAPTURA_TELA" to if (patchScreenCapture) "1" else "0",
