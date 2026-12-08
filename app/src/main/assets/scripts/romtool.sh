@@ -132,7 +132,12 @@ do_unpack() {
         WRAPPED_ROOT="$OUT/$NAME"
       fi
       if [ -n "$WRAPPED_ROOT" ]; then
-        cp -a "$WRAPPED_ROOT"/. "$OUT"/ || die "falha ao normalizar a raiz extraída"
+        # Copy entries individually instead of "$WRAPPED_ROOT"/. so BusyBox cp
+        # cannot interpret the wrapper as the source directory itself.
+        for ENTRY in "$WRAPPED_ROOT"/* "$WRAPPED_ROOT"/.[!.]* "$WRAPPED_ROOT"/..?*; do
+          [ -e "$ENTRY" ] || [ -L "$ENTRY" ] || continue
+          cp -a "$ENTRY" "$OUT"/ || die "falha ao normalizar a raiz extraída"
+        done
         rm -rf "$WRAPPED_ROOT"
       fi
     fi
