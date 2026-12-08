@@ -17,8 +17,8 @@ internal object PatchScriptConfigurator {
             "PATCH_CONFIANCA_RUNTIME" to flag(options.patchRuntimeTrust),
             "BYPASS_PACKAGES" to "",
             "PATCH_REINSTALL_SIG_AUTO" to flag(options.patchReinstallAuto),
-            "LIMPAR_CACHE_COMPILADA" to "1",
-            "LIMPAR_CACHE_FRAMEWORK" to "1",
+            "LIMPAR_CACHE_COMPILADA" to "0",
+            "LIMPAR_CACHE_FRAMEWORK" to "0",
             "EXCLUDE_CAPTURA" to "motorola/wrap/",
             "MODO_CHECK" to "0"
         )
