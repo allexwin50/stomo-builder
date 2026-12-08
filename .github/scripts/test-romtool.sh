@@ -276,7 +276,7 @@ test -d "$system_output/product"
 test -d "$system_output/system_ext"
 test -d "$system_output/system_dlkm"
 test -d "$system_output/vendor"
-if ! TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+if ! TEST_EXTRACT_ROOT=system TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
   sh "$ROMTOOL" validate "$TEST_ROOT/system-source" erofs "$TEST_ROOT/system.img" \
     >"$TEST_ROOT/system-validation.log" 2>&1; then
   cat "$TEST_ROOT/system-validation.log" >&2

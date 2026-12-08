@@ -107,6 +107,7 @@ do_unpack() {
   NAME="$(basename "$IMG")"; NAME="${NAME%.img}"
   MOUNT_POINT="${3:-$NAME}"
   OUT="${2:-$(dirname "$IMG")/$NAME}"
+  while [ "$OUT" != "/" ] && [ "${OUT%/}" != "$OUT" ]; do OUT="${OUT%/}"; done
   RAW="$(to_raw "$IMG")"
   FS="$(detect_fs "$RAW")"
   info "$NAME: sistema de arquivos detectado = $FS"
@@ -167,8 +168,15 @@ do_unpack() {
       if [ -n "$WRAPPED_ROOT" ]; then
         OTHER_ENTRY="$(find "$OUT" -mindepth 1 -maxdepth 1 ! -path "$WRAPPED_ROOT" -print -quit)"
         if [ -z "$OTHER_ENTRY" ]; then
-          cp -a "$WRAPPED_ROOT"/. "$OUT"/ || die "falha ao normalizar a raiz extraída"
-          rm -rf "$WRAPPED_ROOT" || die "falha ao remover raiz EROFS duplicada"
+          STAGED_ROOT="${OUT%/}.romtool-root.$$"
+          if [ -e "$STAGED_ROOT" ] || [ -L "$STAGED_ROOT" ]; then
+            die "caminho temporário de normalização já existe: $STAGED_ROOT"
+          fi
+          mv "$WRAPPED_ROOT" "$STAGED_ROOT" ||
+            die "falha ao preparar a raiz EROFS para normalização"
+          cp -a "$STAGED_ROOT"/. "$OUT"/ ||
+            die "falha ao normalizar a raiz extraída; conteúdo preservado em $STAGED_ROOT"
+          rm -rf "$STAGED_ROOT" || die "falha ao remover raiz EROFS temporária"
         else
           info "mantendo diretório $WRAPPED_ROOT: a extração também contém conteúdo na raiz"
         fi
