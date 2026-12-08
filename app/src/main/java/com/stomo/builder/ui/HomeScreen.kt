@@ -653,18 +653,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
-                            OutlinedTextField(
-                                value = opts.maintainer,
-                                onValueChange = vm::updateMaintainer,
-                                enabled = !vm.isBuilding && !vm.isPreparingAddons,
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text(stringResource(R.string.maintainer_label)) },
-                                supportingText = {
-                                    Text(stringResource(R.string.maintainer_restrictions))
-                                },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii)
-                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -722,6 +710,24 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                 text = stringResource(R.string.output_filesystem_description),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = stringResource(R.string.maintainer_label),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            OutlinedTextField(
+                                value = opts.maintainer,
+                                onValueChange = vm::updateMaintainer,
+                                enabled = !vm.isBuilding && !vm.isPreparingAddons,
+                                modifier = Modifier.fillMaxWidth(),
+                                supportingText = {
+                                    Text(stringResource(R.string.maintainer_restrictions))
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii)
                             )
                         }
                         HorizontalDivider()
