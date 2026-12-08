@@ -18,10 +18,11 @@ internal data class MotorolaFlashPlan(
 object MotorolaFlashScripts {
     private val rebuiltPartitions = listOf("product", "system", "system_ext", "vendor")
 
-    fun generate(
+    internal fun generate(
         xmlFiles: List<File>,
         outputDir: File,
         partitionSizes: Map<String, Long>,
+        identity: RomBuildIdentity,
         onLog: (String) -> Unit
     ) {
         require(xmlFiles.isNotEmpty()) { "Nenhum XML Motorola foi informado." }
@@ -30,11 +31,11 @@ object MotorolaFlashScripts {
             val name = xmlFile.nameWithoutExtension
             writeScript(
                 File(outputDir, "$name.sh"),
-                renderShell(plan, partitionSizes, onLog)
+                renderShell(plan, partitionSizes, identity, onLog)
             )
             writeScript(
                 File(outputDir, "$name.bat"),
-                renderBatch(plan, partitionSizes, onLog)
+                renderBatch(plan, partitionSizes, identity, onLog)
             )
         }
     }
@@ -64,26 +65,57 @@ object MotorolaFlashScripts {
         return MotorolaFlashPlan(steps)
     }
 
-    private fun renderShell(
+    internal fun renderShell(
         plan: MotorolaFlashPlan,
         partitionSizes: Map<String, Long>,
+        identity: RomBuildIdentity,
         onLog: (String) -> Unit
-    ): String = "#!/bin/sh\nset -e\n" + renderCommands(plan.steps, partitionSizes, onLog)
+    ): String = buildString {
+        appendLine("#!/bin/sh")
+        appendInstallerHeader(identity, batch = false)
+        append(renderCommands(plan.steps, partitionSizes, onLog))
+    }
 
     internal fun renderBatch(
         plan: MotorolaFlashPlan,
         partitionSizes: Map<String, Long>,
+        identity: RomBuildIdentity,
         onLog: (String) -> Unit
     ): String = buildString {
         appendLine("@echo off")
+        appendInstallerHeader(identity, batch = true)
         renderCommands(plan.steps, partitionSizes, onLog)
             .lineSequence()
             .filter(String::isNotBlank)
-            .forEach { command ->
-                appendLine(command)
-                appendLine("if errorlevel 1 exit /b 1")
-            }
+            .forEach(::appendLine)
     }
+
+    private fun StringBuilder.appendInstallerHeader(identity: RomBuildIdentity, batch: Boolean) {
+        val lines = listOf(
+            "STOMO OS",
+            "Android version: ${identity.androidVersion}",
+            "Device name: ${identity.deviceName}",
+            "Device codename: ${identity.deviceCodename}",
+            "Maintainer: ${identity.maintainer.ifEmpty { "Not specified" }}"
+        ).map(::safeHeaderText)
+        if (batch) {
+            lines.forEach { appendLine("@echo $it") }
+            appendLine("@echo.")
+        } else {
+            lines.forEach { appendLine("printf '%s\\n' '${shellQuote(it)}'") }
+        }
+    }
+
+    private fun safeHeaderText(value: String): String = value.map { character ->
+        if (character in 'A'..'Z' || character in 'a'..'z' || character in '0'..'9' ||
+            character in " ._+-:") {
+            character
+        } else {
+            '_'
+        }
+    }.joinToString("")
+
+    private fun shellQuote(value: String): String = value.replace("'", "'\\''")
 
     internal fun renderCommands(
         steps: List<MotorolaFlashStep>,

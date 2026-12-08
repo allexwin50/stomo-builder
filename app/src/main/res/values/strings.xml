@@ -64,6 +64,8 @@
     <string name="output_filesystem_erofs">EROFS</string>
     <string name="output_filesystem_ext4">EXT4</string>
     <string name="output_filesystem_f2fs">F2FS</string>
+    <string name="maintainer_label">Maintainer</string>
+    <string name="maintainer_restrictions">Use unaccented letters, numbers, hyphens, and underscores only. Accents and special characters are not supported.</string>
     <string name="btn_open_project">Project folder</string>
     <string name="btn_open_build_folder">Compiled ROM</string>
     <string name="confirm_start_build_title">Start ROM build?</string>

@@ -376,13 +376,15 @@ class StomoEngine(private val context: Context) {
                 onLog
             )
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val finalFilename = RomArchiveNaming.createFilename(
+            val archiveMetadata = RomArchiveNaming.createMetadata(
                 buildPropFile = File(extractedDir, "product/etc/build.prop"),
                 filesystemTypes = partitionTypes.values.map {
                     resolveOutputFilesystem(it.fsType, options.outputFilesystem)
                 },
-                timestamp = timestamp
+                timestamp = timestamp,
+                maintainer = options.maintainer
             )
+            val finalFilename = archiveMetadata.filename
             onLog("[INFO] Nome da ROM definido com o build.prop e filesystem(s) de saída: $finalFilename")
             deleteWorkspacePath(extractedDir, onLog)
             deleteWorkspacePath(imageWorkDir, onLog)
@@ -411,6 +413,7 @@ class StomoEngine(private val context: Context) {
                 listOf(flashXml, serviceXml),
                 firmwareDir,
                 rebuiltPartitionSizes,
+                archiveMetadata.identity,
                 onLog
             )
 

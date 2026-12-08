@@ -50,6 +50,8 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,10 +64,6 @@ import com.stomo.builder.R
 import com.stomo.builder.model.OutputFilesystem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-
-private val errorLogPattern = Regex(
-    """(?i)\[ERRO(?:R)?(?:\s[^\]]*)?]|\bERRO\b|\bERROR\b|\bEXCEPTION\b|\bFAILED\b|\bFATAL\b|^\s*E:"""
-)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -147,7 +145,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         }
     }
 
-    if (showStartBuildConfirmation) {
+    if (showStartBuildConfirmation && !vm.isBuilding) {
         AlertDialog(
             onDismissRequest = { showStartBuildConfirmation = false },
             title = { DialogTitle(stringResource(R.string.confirm_start_build_title)) },
@@ -168,7 +166,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         )
     }
 
-    if (showCancelBuildConfirmation) {
+    if (showCancelBuildConfirmation && vm.isBuilding) {
         AlertDialog(
             onDismissRequest = { showCancelBuildConfirmation = false },
             title = { DialogTitle(stringResource(R.string.confirm_cancel_build_title)) },
@@ -189,7 +187,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         )
     }
 
-    if (showStockSourceDialog) {
+    if (showStockSourceDialog && !vm.isBuilding) {
         AlertDialog(
             onDismissRequest = { showStockSourceDialog = false },
             title = { DialogTitle(stringResource(R.string.stock_select_source_title)) },
@@ -225,7 +223,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
             },
             confirmButton = {}
         )
-    } else if (vm.addonPreparationError != null) {
+    } else if (vm.addonPreparationError != null && !vm.isBuilding) {
         AlertDialog(
             onDismissRequest = vm::dismissAddonPreparationError,
             title = { DialogTitle(stringResource(R.string.addon_error_title)) },
@@ -236,7 +234,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                 }
             }
         )
-    } else if (vm.showAddonSelectionDialog) {
+    } else if (vm.showAddonSelectionDialog && !vm.isBuilding) {
         vm.addonCatalog?.let { catalog ->
             AlertDialog(
                 onDismissRequest = vm::cancelAddonSelection,
@@ -265,12 +263,14 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             AddonRadioOption(
                                 label = stringResource(R.string.addon_no_version),
                                 selected = vm.selectedBaseVersion == null,
+                                enabled = !vm.isBuilding,
                                 onClick = { vm.selectBaseVersion(null) }
                             )
                             catalog.androidVersions.forEach { version ->
                                 AddonRadioOption(
                                     label = version,
                                     selected = vm.selectedBaseVersion == version,
+                                    enabled = !vm.isBuilding,
                                     onClick = { vm.selectBaseVersion(version) }
                                 )
                             }
@@ -292,12 +292,14 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             AddonRadioOption(
                                 label = stringResource(R.string.addon_no_device),
                                 selected = vm.selectedDeviceVariant == null,
+                                enabled = !vm.isBuilding,
                                 onClick = { vm.selectDeviceVariant(null) }
                             )
                             catalog.deviceVariants.forEach { variant ->
                                 AddonRadioOption(
                                     label = variant,
                                     selected = vm.selectedDeviceVariant == variant,
+                                    enabled = !vm.isBuilding,
                                     onClick = { vm.selectDeviceVariant(variant) }
                                 )
                             }
@@ -356,7 +358,11 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             showStartBuildConfirmation = true
                         }
                     },
-                    enabled = vm.stockUri != null && !vm.isCancellingBuild && !vm.isPreparingAddons,
+                    enabled = if (vm.isBuilding) {
+                        !vm.isCancellingBuild
+                    } else {
+                        vm.stockUri != null && !vm.isPreparingAddons
+                    },
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (vm.isBuilding) Color(0xFFC62828) else Color(0xFF2E7D32),
@@ -493,11 +499,16 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                 itemsIndexed(consoleLogs) { _, logLine ->
                                     Text(
                                         text = buildAnnotatedString {
-                                            if (isErrorLogLine(logLine)) {
-                                                pushStyle(SpanStyle(color = MaterialTheme.colorScheme.error))
+                                            if (isErrorBuildLogLine(logLine)) {
+                                                pushStyle(
+                                                    SpanStyle(
+                                                        color = Color(0xFFFF1744),
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                )
                                             }
                                             append(logLine)
-                                            if (isErrorLogLine(logLine)) pop()
+                                            if (isErrorBuildLogLine(logLine)) pop()
                                         },
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 11.sp,
@@ -554,7 +565,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                     Uri.parse("package:${context.packageName}")
                                 )
                                 context.startActivity(intent)
-                            }) {
+                            }, enabled = !vm.isBuilding) {
                                 Text(stringResource(R.string.btn_grant))
                             }
                         }
@@ -584,6 +595,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                     } ?: stringResource(R.string.not_selected),
                     icon = Icons.Rounded.SystemUpdate,
                     isSelected = vm.stockUri != null,
+                    enabled = !vm.isBuilding && !vm.isPreparingAddons,
                     onClick = { showStockSourceDialog = true }
                 )
             }
@@ -594,6 +606,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                     subtitle = vm.stomoDevicesName ?: stringResource(R.string.optional_not_selected),
                     icon = Icons.Rounded.Smartphone,
                     isSelected = vm.stomoDevicesUri != null,
+                    enabled = !vm.isBuilding && !vm.isPreparingAddons,
                     onClick = { devicesPicker.launch(arrayOf("application/zip", "application/octet-stream")) }
                 )
             }
@@ -604,6 +617,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                     subtitle = vm.stomoBaseName ?: stringResource(R.string.optional_not_selected),
                     icon = Icons.Rounded.Layers,
                     isSelected = vm.stomoBaseUri != null,
+                    enabled = !vm.isBuilding && !vm.isPreparingAddons,
                     onClick = { basePicker.launch(arrayOf("application/zip", "application/octet-stream")) }
                 )
             }
@@ -638,6 +652,18 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                 text = stringResource(R.string.output_filesystem_title),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
+                            )
+                            OutlinedTextField(
+                                value = opts.maintainer,
+                                onValueChange = vm::updateMaintainer,
+                                enabled = !vm.isBuilding && !vm.isPreparingAddons,
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text(stringResource(R.string.maintainer_label)) },
+                                supportingText = {
+                                    Text(stringResource(R.string.maintainer_restrictions))
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii)
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -703,79 +729,92 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             title = stringResource(R.string.opt_screen_capture),
                             desc = stringResource(R.string.opt_screen_capture_desc),
                             checked = opts.patchScreenCapture,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchScreenCapture = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchScreenCapture = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_games_spoof),
                             desc = stringResource(R.string.opt_games_spoof_desc),
                             checked = opts.patchGamesSpoof,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchGamesSpoof = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchGamesSpoof = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_downgrade),
                             desc = stringResource(R.string.opt_downgrade_desc),
                             checked = opts.patchDowngrade,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchDowngrade = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchDowngrade = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_sig_install),
                             desc = stringResource(R.string.opt_sig_install_desc),
                             checked = opts.patchSignatureInstall,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchSignatureInstall = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchSignatureInstall = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_runtime_trust),
                             desc = stringResource(R.string.opt_runtime_trust_desc),
                             checked = opts.patchRuntimeTrust,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchRuntimeTrust = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchRuntimeTrust = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_reinstall_auto),
                             desc = stringResource(R.string.opt_reinstall_auto_desc),
                             checked = opts.patchReinstallAuto,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchReinstallAuto = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchReinstallAuto = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_debloater),
                             desc = stringResource(R.string.opt_debloater_desc),
                             checked = opts.enableDebloater,
-                            onCheckedChange = { vm.updateOptions(opts.copy(enableDebloater = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(enableDebloater = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_build_prop),
                             desc = stringResource(R.string.opt_build_prop_desc),
                             checked = opts.optBuildProp,
-                            onCheckedChange = { vm.updateOptions(opts.copy(optBuildProp = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(optBuildProp = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_sysconfig),
                             desc = stringResource(R.string.opt_sysconfig_desc),
                             checked = opts.optSysconfig,
-                            onCheckedChange = { vm.updateOptions(opts.copy(optSysconfig = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(optSysconfig = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_xml_games),
                             desc = stringResource(R.string.opt_xml_games_desc),
                             checked = opts.optXmlGames,
-                            onCheckedChange = { vm.updateOptions(opts.copy(optXmlGames = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(optXmlGames = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_drm_fix),
                             desc = stringResource(R.string.opt_drm_fix_desc),
                             checked = opts.optRemoveOemCrypto,
-                            onCheckedChange = { vm.updateOptions(opts.copy(optRemoveOemCrypto = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(optRemoveOemCrypto = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_wallpapers),
                             desc = stringResource(R.string.opt_wallpapers_desc),
                             checked = opts.fixWallpapers,
-                            onCheckedChange = { vm.updateOptions(opts.copy(fixWallpapers = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(fixWallpapers = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_vbmeta),
                             desc = stringResource(R.string.opt_vbmeta_desc),
                             checked = opts.patchVbmeta,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchVbmeta = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchVbmeta = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                     }
                 }
@@ -789,16 +828,17 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
 private fun AddonRadioOption(
     label: String,
     selected: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        RadioButton(selected = selected, onClick = onClick)
+        RadioButton(selected = selected, onClick = onClick, enabled = enabled)
         Text(label, style = MaterialTheme.typography.bodyMedium)
     }
 }
@@ -809,10 +849,12 @@ private fun ZipSelectorCard(
     subtitle: String,
     icon: ImageVector,
     isSelected: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit
 ) {
     ElevatedCard(
         onClick = onClick,
+        enabled = enabled,
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.elevatedCardColors(
             containerColor = if (isSelected)
@@ -861,8 +903,6 @@ private fun ZipSelectorCard(
     }
 }
 
-private fun isErrorLogLine(line: String): Boolean = errorLogPattern.containsMatchIn(line)
-
 @Composable
 private fun DialogTitle(text: String) {
     DialogBlurBehind()
@@ -901,7 +941,8 @@ private fun PatchSwitchRow(
     title: String,
     desc: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean
 ) {
     Row(
         modifier = Modifier
@@ -921,6 +962,6 @@ private fun PatchSwitchRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
 }

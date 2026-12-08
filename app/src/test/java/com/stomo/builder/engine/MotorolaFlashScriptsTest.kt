@@ -1,30 +1,44 @@
 package com.stomo.builder.engine
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MotorolaFlashScriptsTest {
     @Test
-    fun createsMinimalLogicalPartitionsAndStopsBatchOnFastbootFailure() {
+    fun createsMinimalLogicalPartitionsWithoutStoppingOnFastbootFailure() {
         val plan = MotorolaFlashPlan(
             listOf(MotorolaFlashStep("flash", "boot", "boot.img", null))
         )
+        val identity = RomBuildIdentity("15", "Motorola Edge 50 Ultra", "A171UVM", "allexwin50")
+        val sizes = mapOf(
+            "product" to 4_096_000_000L,
+            "system" to 819_200_000L,
+            "system_ext" to 704_000_000L,
+            "vendor" to 602_112_000L
+        )
         val commands = MotorolaFlashScripts.renderBatch(
             plan,
-            mapOf(
-                "product" to 4_096_000_000L,
-                "system" to 819_200_000L,
-                "system_ext" to 704_000_000L,
-                "vendor" to 602_112_000L
-            )
+            sizes,
+            identity
         ) {}
+        val shell = MotorolaFlashScripts.renderShell(plan, sizes, identity) {}
 
         assertEquals(
             "fastboot create-logical-partition product_a 1",
             commands.lineSequence()
                 .firstOrNull { it.contains("create-logical-partition product_a") }
         )
-        assert(commands.lineSequence().count { it == "if errorlevel 1 exit /b 1" } > 0)
+        assertTrue(commands.contains("@echo STOMO OS"))
+        assertTrue(commands.contains("@echo Android version: 15"))
+        assertTrue(commands.contains("@echo Device name: Motorola Edge 50 Ultra"))
+        assertTrue(commands.contains("@echo Device codename: A171UVM"))
+        assertTrue(commands.contains("@echo Maintainer: allexwin50"))
+        assertFalse(commands.contains("errorlevel"))
+        assertFalse(shell.contains("set -e"))
+        assertTrue(shell.contains("printf '%s\\n' 'STOMO OS'"))
+        assertTrue(shell.contains("Maintainer: allexwin50"))
     }
 
     @Test

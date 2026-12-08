@@ -9,8 +9,12 @@ enum class OutputFilesystem {
     F2FS
 }
 
+internal fun sanitizeMaintainerName(value: String): String =
+    value.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }
+
 data class BuildOptions(
     val outputFilesystem: OutputFilesystem = OutputFilesystem.AUTOMATIC,
+    val maintainer: String = "",
     val patchScreenCapture: Boolean = true,
     val patchGamesSpoof: Boolean = true,
     val patchDowngrade: Boolean = true,

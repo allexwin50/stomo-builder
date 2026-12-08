@@ -15,6 +15,7 @@ import com.stomo.builder.engine.AddonPackageCatalog
 import com.stomo.builder.engine.StomoEngine
 import com.stomo.builder.model.BuildOptions
 import com.stomo.builder.model.OutputFilesystem
+import com.stomo.builder.model.sanitizeMaintainerName
 import com.stomo.builder.service.BuildRuntime
 import com.stomo.builder.service.BuildForegroundService
 import java.io.File
@@ -44,7 +45,8 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
                 ?.let { stored ->
                     OutputFilesystem.entries.firstOrNull { it.name == stored }
                 }
-                ?: OutputFilesystem.AUTOMATIC
+                ?: OutputFilesystem.AUTOMATIC,
+            maintainer = sanitizeMaintainerName(preferences.getString(PREF_MAINTAINER, "").orEmpty())
         )
     )
     var isBuilding by mutableStateOf(false)
@@ -105,7 +107,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onSelectStock(uri: Uri?) {
-        if (uri == null) return
+        if (uri == null || buildLocked) return
         persistReadPermission(uri)
         stockUri = uri
         stockIsFolder = DocumentsContract.isTreeUri(uri)
@@ -113,7 +115,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onSelectStomoDevices(uri: Uri?) {
-        if (uri == null) return
+        if (uri == null || buildLocked) return
         persistReadPermission(uri)
         stomoDevicesUri = uri
         stomoDevicesName = resolveDisplayName(uri)
@@ -121,7 +123,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onSelectStomoBase(uri: Uri?) {
-        if (uri == null) return
+        if (uri == null || buildLocked) return
         persistReadPermission(uri)
         stomoBaseUri = uri
         stomoBaseName = resolveDisplayName(uri)
@@ -129,17 +131,26 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateOptions(newOptions: BuildOptions) {
-        options = newOptions
+        if (buildLocked) return
+        options = newOptions.copy(maintainer = sanitizeMaintainerName(newOptions.maintainer))
     }
 
     fun selectOutputFilesystem(filesystem: OutputFilesystem) {
+        if (buildLocked) return
         options = options.copy(outputFilesystem = filesystem)
         preferences.edit().putString(PREF_OUTPUT_FILESYSTEM, filesystem.name).apply()
     }
 
+    fun updateMaintainer(value: String) {
+        if (buildLocked) return
+        val maintainer = sanitizeMaintainerName(value)
+        options = options.copy(maintainer = maintainer)
+        preferences.edit().putString(PREF_MAINTAINER, maintainer).apply()
+    }
+
     fun startBuild() {
         val currentStock = stockUri ?: return
-        if (isBuilding) return
+        if (buildLocked) return
 
         if (stomoBaseUri != null || stomoDevicesUri != null) {
             val selectedUris = stomoBaseUri to stomoDevicesUri
@@ -176,6 +187,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun confirmAddonSelection() {
+        if (buildLocked) return
         addonSelectionConfirmed = true
         showAddonSelectionDialog = false
         if (pendingBuildAfterSelection) {
@@ -185,6 +197,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelAddonSelection() {
+        if (buildLocked) return
         showAddonSelectionDialog = false
         pendingBuildAfterSelection = false
     }
@@ -194,10 +207,12 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectBaseVersion(version: String?) {
+        if (buildLocked) return
         selectedBaseVersion = version
     }
 
     fun selectDeviceVariant(variant: String?) {
+        if (buildLocked) return
         selectedDeviceVariant = variant
     }
 
@@ -290,7 +305,11 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
 
     private companion object {
         const val PREF_OUTPUT_FILESYSTEM = "output_filesystem"
+        const val PREF_MAINTAINER = "maintainer"
     }
+
+    private val buildLocked: Boolean
+        get() = isBuilding || BuildRuntime.progress.value.isBuilding
 
     private fun persistReadPermission(uri: Uri) {
         try {

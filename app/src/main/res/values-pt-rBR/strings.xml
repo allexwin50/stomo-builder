@@ -64,6 +64,8 @@
     <string name="output_filesystem_erofs">EROFS</string>
     <string name="output_filesystem_ext4">EXT4</string>
     <string name="output_filesystem_f2fs">F2FS</string>
+    <string name="maintainer_label">Mantenedor</string>
+    <string name="maintainer_restrictions">Use somente letras sem acento, números, hífen e sublinhado. Acentos e caracteres especiais não são suportados.</string>
     <string name="btn_open_project">Pasta do projeto</string>
     <string name="btn_open_build_folder">ROM compilada</string>
     <string name="confirm_start_build_title">Iniciar compilação da ROM?</string>
