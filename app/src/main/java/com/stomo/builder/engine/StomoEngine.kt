@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import com.stomo.builder.model.BuildOptions
+import com.stomo.builder.model.ImageContainerFormat
+import com.stomo.builder.model.ImageSizeMode
 import com.stomo.builder.model.OutputFilesystem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -27,7 +29,9 @@ data class AddonPackageCatalog(
 )
 
 private data class PartitionSourceInfo(
-    val fsType: FsType
+    val fsType: FsType,
+    val erofsUuid: String?,
+    val imageSizeBytes: Long
 )
 
 class StomoEngine(private val context: Context) {
@@ -295,7 +299,16 @@ class StomoEngine(private val context: Context) {
                 if (fsType == FsType.UNKNOWN) {
                     throw IllegalStateException("Tipo de filesystem desconhecido em $partition.img.")
                 }
-                partitionTypes[partition] = PartitionSourceInfo(fsType)
+                val erofsUuid = if (fsType == FsType.EROFS) {
+                    FilesystemDetector.readErofsUuid(imageFile)
+                } else {
+                    null
+                }
+                partitionTypes[partition] = PartitionSourceInfo(
+                    fsType = fsType,
+                    erofsUuid = erofsUuid,
+                    imageSizeBytes = imageFile.length()
+                )
                 deleteWorkspacePath(imageFile, onLog)
             }
             deleteWorkspacePath(superWorkDir, onLog)
@@ -367,13 +380,13 @@ class StomoEngine(private val context: Context) {
             }
             val firmwareDir = flashXml.parentFile
 
-            onLog(">>> [9/11] Recompilando as quatro imagens como sparse...")
+            onLog(">>> [9/11] Recompilando as quatro imagens nos formatos selecionados...")
             val rebuiltPartitionSizes = compilePartitionImages(
-                partitionTypes,
-                options.outputFilesystem,
-                firmwareDir,
-                fileContexts,
-                onLog
+                partitionTypes = partitionTypes,
+                options = options,
+                firmwareDir = firmwareDir,
+                fileContexts = fileContexts,
+                onLog = onLog
             )
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val archiveMetadata = RomArchiveNaming.createMetadata(
@@ -397,7 +410,7 @@ class StomoEngine(private val context: Context) {
                     .toList()
                 if (vbmetaFiles.isNotEmpty()) {
                     runRomTool(
-                        listOf("vbmeta", "both") + vbmetaFiles,
+                        listOf("vbmeta", options.vbmetaPatchMode.romtoolValue) + vbmetaFiles,
                         onLog,
                         noVbmetaBackup = true
                     )
@@ -825,7 +838,7 @@ class StomoEngine(private val context: Context) {
 
     private fun compilePartitionImages(
         partitionTypes: Map<String, PartitionSourceInfo>,
-        outputFilesystem: OutputFilesystem,
+        options: BuildOptions,
         firmwareDir: File,
         fileContexts: File?,
         onLog: (String) -> Unit
@@ -833,14 +846,14 @@ class StomoEngine(private val context: Context) {
         val imageSizes = linkedMapOf<String, Long>()
         for ((partition, source) in partitionTypes) {
             checkBuildCancellation()
-            val fsType = resolveOutputFilesystem(source.fsType, outputFilesystem)
+            val fsType = resolveOutputFilesystem(source.fsType, options.outputFilesystem)
             val partitionName = partition.removeSuffix("_a")
             val partitionDir = File(extractedDir, partitionName)
             val rawImage = File(imageWorkDir, "$partitionName.img")
             val imageName = "$partitionName.img"
-            val sparseImage = File(firmwareDir, imageName)
+            val outputImage = File(firmwareDir, imageName)
             rawImage.delete()
-            sparseImage.delete()
+            outputImage.delete()
 
             val filesystemName = when (fsType) {
                 FsType.EROFS -> "erofs"
@@ -863,9 +876,25 @@ class StomoEngine(private val context: Context) {
                 partitionName
             )
             onLog("[FS] $partition: origem ${source.fsType}; saída $fsType.")
-            if (fsType == FsType.EXT4) packArguments += "--ro"
+            if (options.imageSizeMode == ImageSizeMode.ORIGINAL &&
+                (fsType == FsType.EXT4 || fsType == FsType.F2FS)
+            ) {
+                packArguments += listOf("--size", source.imageSizeBytes.toString())
+            }
+            if (fsType == FsType.EXT4) {
+                packArguments += if (options.ext4ReadOnly) "--ro" else "--rw"
+                if (options.ext4Shrink && options.imageSizeMode == ImageSizeMode.AUTOMATIC) {
+                    packArguments += "--shrink"
+                }
+            }
             if (fsType == FsType.EROFS) {
-                packArguments += listOf("--comp", "lz4hc", "--level", "9")
+                packArguments += listOf(
+                    "--comp",
+                    options.erofsCompression.romtoolValue,
+                    "--level",
+                    options.erofsLevel.toString()
+                )
+                source.erofsUuid?.let { packArguments += listOf("--uuid", it) }
             }
             fileContexts?.let { packArguments += listOf("--contexts", it.absolutePath) }
             runRomTool(packArguments, onLog)
@@ -877,19 +906,35 @@ class StomoEngine(private val context: Context) {
                 throw IllegalStateException("A validação do filesystem recompilado de $partition falhou.")
             }
             validateRebuiltBootPartition(partitionDir, fsType, rawImage, onLog)
-            runRootProcess(
-                listOf(img2simgBin, rawImage.absolutePath, sparseImage.absolutePath),
-                emptyMap(),
-                onLog
-            )
-            if (!sparseImage.isFile || sparseImage.length() == 0L) {
-                throw IllegalStateException("A imagem sparse recompilada de $partition não foi gerada.")
-            }
-            if (!isAndroidSparseImage(sparseImage)) {
-                throw IllegalStateException("${sparseImage.name} não contém um cabeçalho Android sparse válido.")
+            if (options.imageContainerFormat == ImageContainerFormat.SPARSE) {
+                runRootProcess(
+                    listOf(img2simgBin, rawImage.absolutePath, outputImage.absolutePath),
+                    emptyMap(),
+                    onLog
+                )
+                if (!outputImage.isFile || outputImage.length() == 0L) {
+                    throw IllegalStateException("A imagem sparse recompilada de $partition não foi gerada.")
+                }
+                if (!isAndroidSparseImage(outputImage)) {
+                    throw IllegalStateException("${outputImage.name} não contém um cabeçalho Android sparse válido.")
+                }
+            } else {
+                runRootProcess(
+                    listOf(
+                        File(romToolDir, "cp").absolutePath,
+                        rawImage.absolutePath,
+                        outputImage.absolutePath
+                    ),
+                    emptyMap(),
+                    onLog
+                )
+                if (!outputImage.isFile || outputImage.length() != rawImage.length()) {
+                    throw IllegalStateException("A imagem raw recompilada de $partition não foi copiada corretamente.")
+                }
             }
             imageSizes[partition.removeSuffix("_a")] = rawImage.length()
-            onLog("[OK] ${sparseImage.name} gerada (${sparseImage.length()} bytes sparse).")
+            val formatLabel = if (options.imageContainerFormat == ImageContainerFormat.SPARSE) "sparse" else "raw"
+            onLog("[OK] ${outputImage.name} gerada como $formatLabel (${outputImage.length()} bytes).")
             deleteWorkspacePath(rawImage, onLog)
             // product/etc/build.prop is read after all images are rebuilt to name the final ZIP.
             if (partition != "product_a") {

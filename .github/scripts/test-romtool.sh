@@ -156,6 +156,17 @@ printf 'mke2fs %s\n' "$*" >> "$TEST_CALLS"
 "$TEST_TOOLS/write-signature" ext4 "$previous"
 SH
 
+cat > "$TOOLS/img2simg" <<'SH'
+#!/bin/sh
+printf 'img2simg %s\n' "$*" >> "$TEST_CALLS"
+cp "$1" "$2"
+SH
+
+cat > "$TOOLS/resize2fs" <<'SH'
+#!/bin/sh
+printf 'resize2fs %s\n' "$*" >> "$TEST_CALLS"
+SH
+
 cat > "$TOOLS/e2fsdroid" <<'SH'
 #!/bin/sh
 printf 'e2fsdroid %s\n' "$*" >> "$TEST_CALLS"
@@ -288,6 +299,48 @@ TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
   sh "$ROMTOOL" pack "$TEST_ROOT/source" erofs "$TEST_ROOT/product.img" \
     --raw --mountpoint product >/dev/null
 grep -q '^mkfs.erofs .*--mount-point=/product ' "$TEST_CALLS"
+
+erofs_uuid="6ba9d6bf-a19e-5366-a66d-6f12f49f99eb"
+TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" pack "$TEST_ROOT/source" erofs "$TEST_ROOT/erofs-options.img" \
+    --raw --comp lz4 --level 4 --uuid "$erofs_uuid" >/dev/null
+grep -Fq "mkfs.erofs" "$TEST_CALLS"
+grep -Fq -- "-zlz4,4" "$TEST_CALLS"
+grep -Fq -- "-U $erofs_uuid" "$TEST_CALLS"
+
+TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" pack "$TEST_ROOT/source" ext4 "$TEST_ROOT/ext4-rw.img" \
+    --raw --rw --size 8192 --mountpoint packed-ext4 >/dev/null
+rw_mke2fs_call="$(grep '^mke2fs .* -L packed-ext4 ' "$TEST_CALLS" | tail -n 1)"
+if grep -Fq -- "-O ^has_journal" <<< "$rw_mke2fs_call"; then
+  echo "[ERRO] romtool applied read-only ext4 features in read/write mode." >&2
+  exit 1
+fi
+grep -Eq '[[:space:]]2$' <<< "$rw_mke2fs_call"
+
+TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" pack "$TEST_ROOT/source" ext4 "$TEST_ROOT/ext4-shrink.img" \
+    --raw --shrink --mountpoint packed-ext4 >/dev/null
+grep -Fq 'resize2fs -M ' "$TEST_CALLS"
+
+TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" pack "$TEST_ROOT/source" erofs "$TEST_ROOT/erofs-sparse.img" --sparse >/dev/null
+grep -Fq 'img2simg ' "$TEST_CALLS"
+test -s "$TEST_ROOT/erofs-sparse.img"
+
+for vbmeta_case in "verity 1" "verification 2" "both 3"; do
+  set -- $vbmeta_case
+  vbmeta_mode="$1"
+  expected_flags="$2"
+  vbmeta_image="$TEST_ROOT/vbmeta-$vbmeta_mode.img"
+  printf 'AVB0' > "$vbmeta_image"
+  truncate -s 256 "$vbmeta_image"
+  printf '\000' | dd of="$vbmeta_image" bs=1 seek=123 conv=notrunc 2>/dev/null
+  ROMTOOL_NO_BACKUP=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+    sh "$ROMTOOL" vbmeta "$vbmeta_mode" "$vbmeta_image" >/dev/null
+  actual_flags="$(od -An -tu1 -j123 -N1 "$vbmeta_image" | tr -d '[:space:]')"
+  test "$actual_flags" = "$expected_flags"
+done
 
 if grep -q '^mke2fs .*shared_blocks' "$TEST_CALLS" ||
   grep -q '^e2fsdroid .* -s ' "$TEST_CALLS"; then

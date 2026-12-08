@@ -3,6 +3,9 @@ package com.stomo.builder.engine
 import com.stomo.builder.model.OutputFilesystem
 import java.io.File
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.UUID
 
 enum class FsType { EROFS, EXT4, F2FS, UNKNOWN }
 
@@ -19,6 +22,9 @@ internal fun resolveOutputFilesystem(source: FsType, selection: OutputFilesystem
     }
 
 object FilesystemDetector {
+    private const val EROFS_SUPERBLOCK_OFFSET = 0x400L
+    private const val EROFS_UUID_OFFSET = EROFS_SUPERBLOCK_OFFSET + 48
+
     fun detect(imageFile: File): FsType {
         if (!imageFile.exists() || imageFile.length() < 2048) return FsType.UNKNOWN
         RandomAccessFile(imageFile, "r").use { raf ->
@@ -42,5 +48,18 @@ object FilesystemDetector {
             }
         }
         return FsType.UNKNOWN
+    }
+
+    fun readErofsUuid(imageFile: File): String {
+        require(detect(imageFile) == FsType.EROFS) {
+            "Não é possível ler o UUID EROFS de uma imagem que não seja EROFS."
+        }
+        return RandomAccessFile(imageFile, "r").use { raf ->
+            val uuidBytes = ByteArray(16)
+            raf.seek(EROFS_UUID_OFFSET)
+            raf.readFully(uuidBytes)
+            val uuid = ByteBuffer.wrap(uuidBytes).order(ByteOrder.BIG_ENDIAN)
+            UUID(uuid.long, uuid.long).toString()
+        }
     }
 }

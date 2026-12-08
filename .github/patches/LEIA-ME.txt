@@ -6,7 +6,7 @@ privado antes de usar romtool.sh, localizado em:
 
 Comandos suportados pelo script:
   romtool.sh unpack system.img [pasta]
-  romtool.sh pack pasta erofs system.img --comp lz4hc --level 9 [--sparse]
+  romtool.sh pack pasta erofs system.img --comp lz4hc --level 8 [--sparse]
   romtool.sh pack pasta ext4 vendor.img --ro --shrink
   romtool.sh pack pasta f2fs userdata.img
   romtool.sh vbmeta both vbmeta.img

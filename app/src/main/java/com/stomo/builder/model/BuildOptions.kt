@@ -9,11 +9,39 @@ enum class OutputFilesystem {
     F2FS
 }
 
+enum class ErofsCompression(val romtoolValue: String) {
+    LZ4HC("lz4hc"),
+    LZ4("lz4"),
+    LZMA("lzma")
+}
+
+enum class ImageContainerFormat {
+    RAW,
+    SPARSE
+}
+
+enum class ImageSizeMode {
+    AUTOMATIC,
+    ORIGINAL
+}
+
+enum class VbmetaPatchMode(val romtoolValue: String) {
+    VERITY("verity"),
+    VERIFICATION("verification"),
+    BOTH("both")
+}
+
 internal fun sanitizeMaintainerName(value: String): String =
     value.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }
 
 data class BuildOptions(
     val outputFilesystem: OutputFilesystem = OutputFilesystem.AUTOMATIC,
+    val erofsCompression: ErofsCompression = ErofsCompression.LZ4HC,
+    val erofsLevel: Int = 8,
+    val imageContainerFormat: ImageContainerFormat = ImageContainerFormat.SPARSE,
+    val imageSizeMode: ImageSizeMode = ImageSizeMode.AUTOMATIC,
+    val ext4ReadOnly: Boolean = true,
+    val ext4Shrink: Boolean = false,
     val maintainer: String = "",
     val patchScreenCapture: Boolean = true,
     val patchGamesSpoof: Boolean = true,
@@ -28,8 +56,13 @@ data class BuildOptions(
     val optXmlGames: Boolean = true,
     val optRemoveOemCrypto: Boolean = true,
     val fixWallpapers: Boolean = true,
-    val patchVbmeta: Boolean = true
+    val patchVbmeta: Boolean = true,
+    val vbmetaPatchMode: VbmetaPatchMode = VbmetaPatchMode.BOTH
 ) : Serializable {
+    init {
+        require(erofsLevel in 0..9) { "EROFS compression level must be between 0 and 9." }
+    }
+
     fun toEnvironmentMap(): Map<String, String> = mapOf(
         "PATCH_CAPTURA_TELA" to if (patchScreenCapture) "1" else "0",
         "PATCH_GAMES_SPOOF" to if (patchGamesSpoof) "1" else "0",

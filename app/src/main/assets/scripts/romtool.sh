@@ -22,9 +22,10 @@
 #   --size <bytes>             tamanho ext4/f2fs; sem isso, dimensiona pelo conteúdo
 #   --shrink                   ext4: reduz a imagem ao mínimo (resize2fs -M)
 #   --comp <lz4hc|lz4|lzma>    erofs: algoritmo (padrão: lz4hc)
-#   --level <0-9>              erofs: nível de compressão (padrão: 9)
+#   --level <0-9>              erofs: nível de compressão (padrão: 8)
 #   --fsconfig <arquivo>       fs_config (uid gid modo) já pronto
 #   --contexts <arquivo>       file_contexts para rótulos SELinux
+#   --uuid <uuid>              erofs: UUID da imagem de origem
 #   --mountpoint <nome>        nome da partição (padrão: nome do arquivo de saída)
 #   --ts <epoch>               timestamp fixo (padrão: 1230768000)
 
@@ -274,8 +275,8 @@ do_validate_boot() {
 do_pack() {
   SRC="$1"; FST="$2"; OUTIMG="$3"; shift 3
   [ -d "$SRC" ] || die "pasta não encontrada: $SRC"
-  FORMAT=raw; MODE=ro; SIZE=""; SHRINK=0; COMP=lz4hc; LEVEL=9
-  FSCONF=""; CTX=""; TS=1230768000
+  FORMAT=raw; MODE=ro; SIZE=""; SHRINK=0; COMP=lz4hc; LEVEL=8
+  FSCONF=""; CTX=""; UUID=""; TS=1230768000
   PART="$(basename "$OUTIMG")"; PART="${PART%.img}"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -284,10 +285,22 @@ do_pack() {
       --size) SIZE="$2"; shift;; --shrink) SHRINK=1;;
       --comp) COMP="$2"; shift;; --level) LEVEL="$2"; shift;;
       --fsconfig) FSCONF="$2"; shift;; --contexts) CTX="$2"; shift;;
+      --uuid) UUID="$2"; shift;;
       --mountpoint) PART="$2"; shift;; --ts) TS="$2"; shift;;
       *) die "opção desconhecida: $1";;
     esac; shift
   done
+  if [ -n "$UUID" ]; then
+    case "$UUID" in
+      ????????-????-????-????-????????????) ;;
+      *) die "UUID EROFS inválido: $UUID" ;;
+    esac
+    UUID_HEX="$(printf '%s' "$UUID" | tr -d '-')"
+    [ "${#UUID_HEX}" -eq 32 ] || die "UUID EROFS inválido: $UUID"
+    case "$UUID_HEX" in
+      *[!0-9a-fA-F]*) die "UUID EROFS inválido: $UUID" ;;
+    esac
+  fi
 
   [ -n "$FSCONF" ] || {
     FSCONF="$TMP/fs_config"
@@ -300,10 +313,18 @@ do_pack() {
   case "$FST" in
     erofs)
       need mkfs.erofs
+      case "$COMP" in lz4hc|lz4|lzma) ;; *) die "compressor EROFS inválido: $COMP";; esac
+      case "$LEVEL" in ''|*[!0-9]*) die "nível EROFS inválido: $LEVEL";; esac
+      [ "$LEVEL" -le 9 ] || die "nível EROFS fora do intervalo 0..9: $LEVEL"
       EXTRA=""
       [ -f "$CTX" ] && EXTRA="$EXTRA --file-contexts=$CTX"
-      mkfs.erofs -z"$COMP,$LEVEL" -T "$TS" --mount-point="/$PART" \
-        --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou" ;;
+      if [ -n "$UUID" ]; then
+        mkfs.erofs -z"$COMP,$LEVEL" -T "$TS" -U "$UUID" --mount-point="/$PART" \
+          --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou"
+      else
+        mkfs.erofs -z"$COMP,$LEVEL" -T "$TS" --mount-point="/$PART" \
+          --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou"
+      fi ;;
 
     ext4)
       need mke2fs e2fsdroid e2fsck
