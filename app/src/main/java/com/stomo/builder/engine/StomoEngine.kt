@@ -633,6 +633,9 @@ class StomoEngine(private val context: Context) {
             checkBuildCancellation()
             val (originalSize, fsType) = source
             val partitionDir = File(extractedDir, partition.removeSuffix("_a"))
+            if (partition == "system_a") {
+                normalizeSystemPartitionRoot(partitionDir, onLog)
+            }
             val rawImage = File(imageWorkDir, "$partition.raw.img")
             val sparseImage = File(firmwareDir, "$partition.img")
             rawImage.delete()
@@ -723,6 +726,20 @@ class StomoEngine(private val context: Context) {
                 deleteWorkspacePath(partitionDir, onLog)
             }
         }
+    }
+
+    private fun normalizeSystemPartitionRoot(partitionDir: File, onLog: (String) -> Unit) {
+        val root = shellQuote(partitionDir.absolutePath)
+        val script = """
+            mkdir -p $root
+            rm -rf $root/system
+            for alias in product system_ext vendor odm system_dlkm; do
+                rm -rf "$root/${'$'}alias"
+                ln -s "/${'$'}alias" "$root/${'$'}alias"
+            done
+        """.trimIndent()
+        runRootProcess(listOf("/system/bin/sh", "-c", script), emptyMap(), onLog)
+        onLog("[OK] Raiz do system normalizada sem diretórios aninhados.")
     }
 
     private fun deleteWorkspacePath(path: File, onLog: (String) -> Unit) {

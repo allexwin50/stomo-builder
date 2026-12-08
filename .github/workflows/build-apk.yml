@@ -43,7 +43,7 @@ jobs:
           path: |
             app/src/main/assets/bin
             app/src/main/jniLibs/arm64-v8a
-          key: stomo-native-bins-v8
+          key: stomo-native-bins-v9
 
       - name: Set up Android NDK for EROFS tools
         if: steps.cache-bins.outputs.cache-hit != 'true'
@@ -221,10 +221,10 @@ jobs:
             echo "[OK] Installed $DEST_NAME"
           }
 
-          copy_termux_tool "simg2img" "libsimg2img.so"
-          copy_termux_tool "img2simg" "libimg2simg.so"
+          cp "$GITHUB_WORKSPACE/.github/patches/simg2img" "$JNIDIR/libsimg2img.so"
+          cp "$GITHUB_WORKSPACE/.github/patches/img2simg" "$JNIDIR/libimg2simg.so"
           copy_termux_tool "lpunpack" "liblpunpack.so"
-          copy_termux_tool "mke2fs" "libmke2fs.so"
+          cp "$GITHUB_WORKSPACE/.github/patches/mke2fs" "$JNIDIR/libmke2fs.so"
           copy_termux_tool "zip" "libzip.so"
 
           # Build mkfs.erofs and fsck.erofs for Android ARM64, with LZ4 support.
