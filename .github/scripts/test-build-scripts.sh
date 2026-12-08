@@ -14,6 +14,46 @@ cmp "$ROOT_DIR/extras/00-patch_stomo_unificado.sh" \
 sh -n "$SCRIPTS_DIR/00-patch_stomo_unificado.sh"
 sh -n "$SCRIPTS_DIR/romtool.sh"
 
+CACHE_TEST="$TEST_ROOT/cache-test"
+FRAMEWORK_DIR="$CACHE_TEST/system/system/framework"
+mkdir -p \
+  "$FRAMEWORK_DIR/oat/arm64" \
+  "$FRAMEWORK_DIR/arm64"
+touch \
+  "$FRAMEWORK_DIR/services.jar" \
+  "$FRAMEWORK_DIR/services.jar.fsv_meta" \
+  "$FRAMEWORK_DIR/oat/arm64/services.odex" \
+  "$FRAMEWORK_DIR/oat/arm64/services.odex.fsv_meta" \
+  "$FRAMEWORK_DIR/oat/arm64/services.vdex" \
+  "$FRAMEWORK_DIR/oat/arm64/services.art" \
+  "$FRAMEWORK_DIR/oat/arm64/unrelated.odex" \
+  "$FRAMEWORK_DIR/framework.jar" \
+  "$FRAMEWORK_DIR/framework.jar.fsv_meta" \
+  "$FRAMEWORK_DIR/arm64/boot-framework.oat" \
+  "$FRAMEWORK_DIR/arm64/boot-framework.vdex.fsv_meta" \
+  "$FRAMEWORK_DIR/arm64/boot-framework-adservices.art" \
+  "$FRAMEWORK_DIR/arm64/boot-core-libart.oat"
+awk '
+  /^limpar_cache_compilada\(\) \{/ { capture = 1 }
+  /^process_jar\(\) \{/ { capture = 0 }
+  capture { print }
+' "$SCRIPTS_DIR/00-patch_stomo_unificado.sh" > "$TEST_ROOT/cache-functions.sh"
+BASE_DIR="$CACHE_TEST" WORK="$CACHE_TEST/TMP_PATCH" DIR="$TEST_ROOT" \
+  LIMPAR_CACHE_COMPILADA=1 LIMPAR_CACHE_FRAMEWORK=1 \
+  sh -c '. "$1"; limpar_cache_compilada "$2"; limpar_cache_framework' \
+  sh "$TEST_ROOT/cache-functions.sh" "$FRAMEWORK_DIR/services.jar"
+test ! -e "$FRAMEWORK_DIR/services.jar.fsv_meta"
+test ! -e "$FRAMEWORK_DIR/oat/arm64/services.odex"
+test ! -e "$FRAMEWORK_DIR/oat/arm64/services.odex.fsv_meta"
+test ! -e "$FRAMEWORK_DIR/oat/arm64/services.vdex"
+test ! -e "$FRAMEWORK_DIR/oat/arm64/services.art"
+test -e "$FRAMEWORK_DIR/oat/arm64/unrelated.odex"
+test ! -e "$FRAMEWORK_DIR/framework.jar.fsv_meta"
+test ! -e "$FRAMEWORK_DIR/arm64/boot-framework.oat"
+test ! -e "$FRAMEWORK_DIR/arm64/boot-framework.vdex.fsv_meta"
+test ! -e "$FRAMEWORK_DIR/arm64/boot-framework-adservices.art"
+test -e "$FRAMEWORK_DIR/arm64/boot-core-libart.oat"
+
 WORK_DIR="$TEST_ROOT/extracted"
 mkdir -p \
   "$WORK_DIR/product/app/TestDebloat" \

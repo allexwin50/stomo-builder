@@ -91,10 +91,10 @@ PATCH_REINSTALL_SIG_AUTO=1   # 1 = libera REINSTALAR um app com assinatura difer
                               #     automatico, sem precisar listar pacote em BYPASS_PACKAGES.
                               #     So' tem efeito quando PATCH_CONFIANCA_RUNTIME=1 (ver acima).
 
-LIMPAR_CACHE_COMPILADA=0  # 1 = depois de gravar um jar patchado, apaga o .odex/.vdex/.art
+LIMPAR_CACHE_COMPILADA=1  # 1 = depois de gravar um jar patchado, apaga o .odex/.vdex/.art
                            #     (e os .fsv_meta, incluindo o do proprio .jar) desse jar em
                            #     qualquer lugar da ROM, pra forcar o Android a reotimizar.
-LIMPAR_CACHE_FRAMEWORK=0  # 1 = tambem limpa framework.odex/.vdex/.art e as imagens de boot
+LIMPAR_CACHE_FRAMEWORK=1  # 1 = tambem limpa framework.odex/.vdex/.art e as imagens de boot
                            #     boot-framework*.oat/.vdex/.art/.odex (+ .fsv_meta).
 
 # Falsos-positivos conhecidos para os metodos de captura de tela (mesmo nome,
@@ -2039,7 +2039,7 @@ _services_on=0
 _framework_on=0
 [ "$PATCH_GAMES_SPOOF" = "1" ] || [ "$PATCH_ASSINATURA_FRAMEWORK" = "1" ] && _framework_on=1
 
-OK=0; FAIL=0
+OK=0; FAIL=0; FRAMEWORK_OK=0
 while read -r found_jar <&3; do
     [ -n "$found_jar" ] || continue
     jar_name=$(basename "$found_jar")
@@ -2054,13 +2054,16 @@ while read -r found_jar <&3; do
     esac
     if process_jar "$found_jar" "$label" "$type"; then
         OK=$((OK + 1))
+        [ "$type" != "framework" ] || FRAMEWORK_OK=1
     else
         FAIL=$((FAIL + 1))
     fi
 done 3< "$JAR_LIST"
 rm -f "$JAR_LIST"
 
-[ "$MODO_CHECK" = "1" ] || limpar_cache_framework
+if [ "$MODO_CHECK" != "1" ] && [ "$FRAMEWORK_OK" = "1" ]; then
+    limpar_cache_framework
+fi
 
 echo "=================================================="
 echo " Concluido: $OK ok, $FAIL pulado(s)/com erro."
