@@ -711,24 +711,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = stringResource(R.string.maintainer_label),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            OutlinedTextField(
-                                value = opts.maintainer,
-                                onValueChange = vm::updateMaintainer,
-                                enabled = !vm.isBuilding && !vm.isPreparingAddons,
-                                modifier = Modifier.fillMaxWidth(),
-                                supportingText = {
-                                    Text(stringResource(R.string.maintainer_restrictions))
-                                },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii)
-                            )
                         }
                         HorizontalDivider()
                         PatchSwitchRow(
@@ -823,6 +805,40 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                     }
+                }
+            }
+
+            item {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.maintainer_label),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            item {
+                val opts = vm.options
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    )
+                ) {
+                    OutlinedTextField(
+                        value = opts.maintainer,
+                        onValueChange = vm::updateMaintainer,
+                        enabled = !vm.isBuilding && !vm.isPreparingAddons,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        supportingText = {
+                            Text(stringResource(R.string.maintainer_restrictions))
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii)
+                    )
                 }
             }
 
