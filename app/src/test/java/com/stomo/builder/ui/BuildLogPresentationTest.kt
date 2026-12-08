@@ -30,4 +30,12 @@ class BuildLogPresentationTest {
         }
         assertFalse(isErrorBuildLogLine("[AVISO] Nenhum vbmeta encontrado."))
     }
+
+    @Test
+    fun keepsSuccessfulBuildActionSummaryVisibleWithoutErrorStyling() {
+        val line = "Concluido: 2 ok, 0 pulado(s)/com erro."
+
+        assertTrue(shouldShowBuildLogInConsole(line))
+        assertFalse(isErrorBuildLogLine(line))
+    }
 }
