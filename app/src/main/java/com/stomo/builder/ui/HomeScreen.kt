@@ -622,6 +622,92 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                 )
             }
 
+            item {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.output_filesystem_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            item {
+                val opts = vm.options
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            OutputFilesystem.values().forEach { filesystem ->
+                                val selected = opts.outputFilesystem == filesystem
+                                val label = when (filesystem) {
+                                    OutputFilesystem.AUTOMATIC -> stringResource(R.string.output_filesystem_automatic)
+                                    OutputFilesystem.EROFS -> stringResource(R.string.output_filesystem_erofs)
+                                    OutputFilesystem.EXT4 -> stringResource(R.string.output_filesystem_ext4)
+                                    OutputFilesystem.F2FS -> stringResource(R.string.output_filesystem_f2fs)
+                                }
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
+                                        .selectable(
+                                            selected = selected,
+                                            enabled = !vm.isBuilding && !vm.isPreparingAddons,
+                                            role = Role.RadioButton,
+                                            onClick = { vm.selectOutputFilesystem(filesystem) }
+                                        ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                    },
+                                    contentColor = if (selected) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    border = BorderStroke(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outlineVariant
+                                    )
+                                ) {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            text = stringResource(R.string.output_filesystem_description),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
             // Secao 2: Menu de Patches e Customizacoes
             item {
                 Spacer(Modifier.height(8.dp))
@@ -642,77 +728,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                     )
                 ) {
                     Column(modifier = Modifier.padding(vertical = 8.dp)) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.output_filesystem_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                OutputFilesystem.values().forEach { filesystem ->
-                                    val selected = opts.outputFilesystem == filesystem
-                                    val label = when (filesystem) {
-                                        OutputFilesystem.AUTOMATIC -> stringResource(R.string.output_filesystem_automatic)
-                                        OutputFilesystem.EROFS -> stringResource(R.string.output_filesystem_erofs)
-                                        OutputFilesystem.EXT4 -> stringResource(R.string.output_filesystem_ext4)
-                                        OutputFilesystem.F2FS -> stringResource(R.string.output_filesystem_f2fs)
-                                    }
-                                    Surface(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(40.dp)
-                                            .selectable(
-                                                selected = selected,
-                                                enabled = !vm.isBuilding && !vm.isPreparingAddons,
-                                                role = Role.RadioButton,
-                                                onClick = { vm.selectOutputFilesystem(filesystem) }
-                                            ),
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.secondaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainerHighest
-                                        },
-                                        contentColor = if (selected) {
-                                            MaterialTheme.colorScheme.onSecondaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        border = BorderStroke(
-                                            width = if (selected) 1.5.dp else 1.dp,
-                                            color = if (selected) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.outlineVariant
-                                        )
-                                    ) {
-                                        Box(
-                                            modifier = Modifier.fillMaxSize(),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = label,
-                                                fontSize = 11.sp,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            Text(
-                                text = stringResource(R.string.output_filesystem_description),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        HorizontalDivider()
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_screen_capture),
                             desc = stringResource(R.string.opt_screen_capture_desc),
