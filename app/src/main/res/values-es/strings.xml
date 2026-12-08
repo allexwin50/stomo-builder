@@ -58,6 +58,12 @@
     <string name="btn_cancelling_build">Cancelando compilación...</string>
     <string name="btn_pause_build">Pausar</string>
     <string name="btn_resume_build">Continuar</string>
+    <string name="output_filesystem_title">¿Qué sistema de archivos quieres para la compilación?</string>
+    <string name="output_filesystem_description">Automático conserva el sistema detectado en cada partición. EROFS, EXT4 o F2FS convierte las cuatro imágenes; EROFS requiere contextos SELinux.</string>
+    <string name="output_filesystem_automatic">Automático</string>
+    <string name="output_filesystem_erofs">EROFS</string>
+    <string name="output_filesystem_ext4">EXT4</string>
+    <string name="output_filesystem_f2fs">F2FS</string>
     <string name="btn_open_project">Carpeta del proyecto</string>
     <string name="btn_open_build_folder">ROM compilada</string>
     <string name="btn_export_output">Exportar Resultado</string>

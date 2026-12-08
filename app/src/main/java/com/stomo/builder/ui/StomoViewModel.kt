@@ -14,6 +14,7 @@ import androidx.lifecycle.viewModelScope
 import com.stomo.builder.engine.AddonPackageCatalog
 import com.stomo.builder.engine.StomoEngine
 import com.stomo.builder.model.BuildOptions
+import com.stomo.builder.model.OutputFilesystem
 import com.stomo.builder.service.BuildRuntime
 import com.stomo.builder.service.BuildForegroundService
 import java.io.File
@@ -24,6 +25,7 @@ import kotlinx.coroutines.sync.withLock
 
 class StomoViewModel(application: Application) : AndroidViewModel(application) {
     private val engine = StomoEngine(application)
+    private val preferences = application.getSharedPreferences("build_preferences", Application.MODE_PRIVATE)
 
     var stockUri by mutableStateOf<Uri?>(null)
     var stockName by mutableStateOf<String?>(null)
@@ -36,7 +38,15 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     var stomoBaseUri by mutableStateOf<Uri?>(null)
     var stomoBaseName by mutableStateOf<String?>(null)
 
-    var options by mutableStateOf(BuildOptions())
+    var options by mutableStateOf(
+        BuildOptions(
+            outputFilesystem = preferences.getString(PREF_OUTPUT_FILESYSTEM, null)
+                ?.let { stored ->
+                    OutputFilesystem.entries.firstOrNull { it.name == stored }
+                }
+                ?: OutputFilesystem.AUTOMATIC
+        )
+    )
     var isBuilding by mutableStateOf(false)
     var isCancellingBuild by mutableStateOf(false)
         private set
@@ -120,6 +130,11 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateOptions(newOptions: BuildOptions) {
         options = newOptions
+    }
+
+    fun selectOutputFilesystem(filesystem: OutputFilesystem) {
+        options = options.copy(outputFilesystem = filesystem)
+        preferences.edit().putString(PREF_OUTPUT_FILESYSTEM, filesystem.name).apply()
     }
 
     fun startBuild() {
@@ -271,6 +286,10 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
                 BuildRuntime.finish()
             }
         }
+    }
+
+    private companion object {
+        const val PREF_OUTPUT_FILESYSTEM = "output_filesystem"
     }
 
     private fun persistReadPermission(uri: Uri) {

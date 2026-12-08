@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import com.stomo.builder.model.BuildOptions
+import com.stomo.builder.model.OutputFilesystem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -298,8 +299,18 @@ class StomoEngine(private val context: Context) {
                 deleteWorkspacePath(imageFile, onLog)
             }
             deleteWorkspacePath(superWorkDir, onLog)
+            onLog(
+                "[INFO] Filesystem de saída: ${options.outputFilesystem.name}; " +
+                    if (options.outputFilesystem == OutputFilesystem.AUTOMATIC) {
+                        "cada partição manterá o formato detectado."
+                    } else {
+                        "as quatro partições serão convertidas para ${options.outputFilesystem.name}."
+                    }
+            )
             val fileContexts = prepareFileContexts(
-                required = partitionTypes.values.any { it.fsType == FsType.EROFS },
+                required = partitionTypes.values.any {
+                    resolveOutputFilesystem(it.fsType, options.outputFilesystem) == FsType.EROFS
+                },
                 onLog = onLog
             )
 
@@ -359,6 +370,7 @@ class StomoEngine(private val context: Context) {
             onLog(">>> [9/11] Recompilando as quatro imagens como sparse...")
             val rebuiltPartitionSizes = compilePartitionImages(
                 partitionTypes,
+                options.outputFilesystem,
                 firmwareDir,
                 fileContexts,
                 onLog
@@ -366,10 +378,12 @@ class StomoEngine(private val context: Context) {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val finalFilename = RomArchiveNaming.createFilename(
                 buildPropFile = File(extractedDir, "product/etc/build.prop"),
-                filesystemTypes = partitionTypes.values.map { it.fsType },
+                filesystemTypes = partitionTypes.values.map {
+                    resolveOutputFilesystem(it.fsType, options.outputFilesystem)
+                },
                 timestamp = timestamp
             )
-            onLog("[INFO] Nome da ROM definido com o build.prop e filesystem(s) detectado(s): $finalFilename")
+            onLog("[INFO] Nome da ROM definido com o build.prop e filesystem(s) de saída: $finalFilename")
             deleteWorkspacePath(extractedDir, onLog)
             deleteWorkspacePath(imageWorkDir, onLog)
 
@@ -808,6 +822,7 @@ class StomoEngine(private val context: Context) {
 
     private fun compilePartitionImages(
         partitionTypes: Map<String, PartitionSourceInfo>,
+        outputFilesystem: OutputFilesystem,
         firmwareDir: File,
         fileContexts: File?,
         onLog: (String) -> Unit
@@ -815,7 +830,7 @@ class StomoEngine(private val context: Context) {
         val imageSizes = linkedMapOf<String, Long>()
         for ((partition, source) in partitionTypes) {
             checkBuildCancellation()
-            val fsType = source.fsType
+            val fsType = resolveOutputFilesystem(source.fsType, outputFilesystem)
             val partitionName = partition.removeSuffix("_a")
             val partitionDir = File(extractedDir, partitionName)
             val rawImage = File(imageWorkDir, "$partitionName.img")
@@ -844,6 +859,7 @@ class StomoEngine(private val context: Context) {
                 "--mountpoint",
                 partitionName
             )
+            onLog("[FS] $partition: origem ${source.fsType}; saída $fsType.")
             if (fsType == FsType.EXT4) packArguments += "--ro"
             if (fsType == FsType.EROFS) {
                 packArguments += listOf("--comp", "lz4hc", "--level", "9")

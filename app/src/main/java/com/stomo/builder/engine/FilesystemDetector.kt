@@ -1,9 +1,22 @@
 package com.stomo.builder.engine
 
+import com.stomo.builder.model.OutputFilesystem
 import java.io.File
 import java.io.RandomAccessFile
 
 enum class FsType { EROFS, EXT4, F2FS, UNKNOWN }
+
+internal fun resolveOutputFilesystem(source: FsType, selection: OutputFilesystem): FsType =
+    when (selection) {
+        OutputFilesystem.AUTOMATIC -> source
+        OutputFilesystem.EROFS -> FsType.EROFS
+        OutputFilesystem.EXT4 -> FsType.EXT4
+        OutputFilesystem.F2FS -> FsType.F2FS
+    }.also { resolved ->
+        require(resolved != FsType.UNKNOWN) {
+            "Não é possível preservar automaticamente um filesystem de origem desconhecido."
+        }
+    }
 
 object FilesystemDetector {
     fun detect(imageFile: File): FsType {

@@ -1,11 +1,31 @@
 package com.stomo.builder.engine
 
+import com.stomo.builder.model.OutputFilesystem
 import java.io.File
 import java.io.RandomAccessFile
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class FilesystemDetectorTest {
+    @Test
+    fun automaticOutputPreservesDetectedFilesystemAndExplicitChoiceOverridesIt() {
+        assertEquals(FsType.EROFS, resolveOutputFilesystem(FsType.EROFS, OutputFilesystem.AUTOMATIC))
+        assertEquals(FsType.EXT4, resolveOutputFilesystem(FsType.EXT4, OutputFilesystem.AUTOMATIC))
+        assertEquals(FsType.F2FS, resolveOutputFilesystem(FsType.F2FS, OutputFilesystem.AUTOMATIC))
+
+        assertEquals(FsType.EROFS, resolveOutputFilesystem(FsType.EXT4, OutputFilesystem.EROFS))
+        assertEquals(FsType.EXT4, resolveOutputFilesystem(FsType.F2FS, OutputFilesystem.EXT4))
+        assertEquals(FsType.F2FS, resolveOutputFilesystem(FsType.EROFS, OutputFilesystem.F2FS))
+    }
+
+    @Test
+    fun automaticOutputRejectsUnknownSourceFilesystem() {
+        assertThrows(IllegalArgumentException::class.java) {
+            resolveOutputFilesystem(FsType.UNKNOWN, OutputFilesystem.AUTOMATIC)
+        }
+    }
+
     @Test
     fun detectsErofsExt4AndF2fsImages() {
         assertEquals(

@@ -33,7 +33,7 @@ Depois de selecionar os dois ZIPs, o app os extrai e abre uma janela para escolh
 
 ## Formato da saída
 
-As imagens recompiladas são dimensionadas pelo conteúdo e pelos requisitos do filesystem. EXT4 não ativa compartilhamento de blocos e F2FS não ativa compressão opcional, recursos que dependem de suporte específico do kernel do aparelho. A compilação também reprova erros EXT4 que o `e2fsck` não consiga corrigir. Antes de liberar o ZIP, o app reabre cada imagem gerada, compara a árvore recompilada com a origem e valida o filesystem, as permissões e os arquivos essenciais de inicialização. O aparelho ainda precisa ter espaço físico disponível nos grupos de partições de `super`; o app não pode aumentar a capacidade física desse armazenamento.
+As imagens recompiladas são dimensionadas pelo conteúdo e pelos requisitos do filesystem. Por padrão, **Automática** preserva o filesystem detectado individualmente em cada partição (EROFS, EXT4 ou F2FS). Também é possível selecionar um filesystem de saída para converter as quatro partições; a compilação valida o filesystem gerado e compara a árvore, arquivos, links e permissões após reabrir cada imagem. EXT4 não ativa compartilhamento de blocos e F2FS não ativa compressão opcional, recursos que dependem de suporte específico do kernel do aparelho. A compilação também reprova erros EXT4 que o `e2fsck` não consiga corrigir. O aparelho ainda precisa ter espaço físico disponível nos grupos de partições de `super`; o app não pode aumentar a capacidade física desse armazenamento.
 
 Na opção **Stock ROM**, selecione um ZIP ou uma pasta da Stock já extraída. Ao usar uma pasta, o app copia sua estrutura e encaminha `super.img`/sparsechunks para a etapa de mesclagem.
 

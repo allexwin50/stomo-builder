@@ -2,7 +2,15 @@ package com.stomo.builder.model
 
 import java.io.Serializable
 
+enum class OutputFilesystem {
+    AUTOMATIC,
+    EROFS,
+    EXT4,
+    F2FS
+}
+
 data class BuildOptions(
+    val outputFilesystem: OutputFilesystem = OutputFilesystem.AUTOMATIC,
     val patchScreenCapture: Boolean = true,
     val patchGamesSpoof: Boolean = true,
     val patchDowngrade: Boolean = true,
