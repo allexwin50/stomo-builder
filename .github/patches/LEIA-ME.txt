@@ -1,3 +1,25 @@
+romtool.sh, BusyBox e binarios ARM64 nativos integrados ao Stomo Builder.
+
+O app empacota as ferramentas deste diretorio no APK e instala aliases no workspace
+privado antes de usar romtool.sh, localizado em:
+  app/src/main/assets/scripts/romtool.sh
+
+Comandos suportados pelo script:
+  romtool.sh unpack system.img [pasta]
+  romtool.sh pack pasta erofs system.img --comp lz4hc --level 8 [--sparse]
+  romtool.sh pack pasta ext4 vendor.img --ro --shrink
+  romtool.sh pack pasta f2fs userdata.img
+  romtool.sh vbmeta both vbmeta.img
+  romtool.sh detect system.img
+
+O app tambem fornece e2fsck, debugfs e lpunpack para completar as operacoes
+que dependem dessas ferramentas. Para executar o script fora do app, monte a
+pasta romtools/tools com os binarios sem extensao, incluindo essas dependencias,
+e execute em um caminho executavel como /data/local/tmp (nao em /sdcard).
+
+Licencas: ferramentas open-source (e2fsprogs, erofs-utils, f2fs-tools, busybox,
+AOSP e outras). Ao distribuir o app, inclua os avisos e cumpra as licencas
+aplicaveis a cada ferramenta.
 romtools - desempacotar/empacotar EroFS, Ext4, F2FS e patch de vbmeta (ARM64)
 
 Instalação (terminal Android/Termux, com root ou adb shell):

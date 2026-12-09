@@ -1,11 +1,30 @@
 package com.stomo.builder.engine
 
+import com.stomo.builder.model.OutputFilesystem
 import java.io.File
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.UUID
 
 enum class FsType { EROFS, EXT4, F2FS, UNKNOWN }
 
+internal fun resolveOutputFilesystem(source: FsType, selection: OutputFilesystem): FsType =
+    when (selection) {
+        OutputFilesystem.AUTOMATIC -> source
+        OutputFilesystem.EROFS -> FsType.EROFS
+        OutputFilesystem.EXT4 -> FsType.EXT4
+        OutputFilesystem.F2FS -> FsType.F2FS
+    }.also { resolved ->
+        require(resolved != FsType.UNKNOWN) {
+            "Não é possível preservar automaticamente um filesystem de origem desconhecido."
+        }
+    }
+
 object FilesystemDetector {
+    private const val EROFS_SUPERBLOCK_OFFSET = 0x400L
+    private const val EROFS_UUID_OFFSET = EROFS_SUPERBLOCK_OFFSET + 48
+
     fun detect(imageFile: File): FsType {
         if (!imageFile.exists() || imageFile.length() < 2048) return FsType.UNKNOWN
         RandomAccessFile(imageFile, "r").use { raf ->
@@ -30,21 +49,17 @@ object FilesystemDetector {
         }
         return FsType.UNKNOWN
     }
-}
 
-object VbmetaPatcher {
-    fun patch(vbmetaFile: File): Boolean {
-        if (!vbmetaFile.exists() || vbmetaFile.length() < 256) return false
-        RandomAccessFile(vbmetaFile, "rw").use { raf ->
-            val magic = ByteArray(4)
-            raf.readFully(magic)
-            if (String(magic) != "AVB0") return false
-
-            raf.seek(123)
-            val currentFlag = raf.read()
-            raf.seek(123)
-            raf.write(currentFlag or 0x03)
+    fun readErofsUuid(imageFile: File): String {
+        require(detect(imageFile) == FsType.EROFS) {
+            "Não é possível ler o UUID EROFS de uma imagem que não seja EROFS."
         }
-        return true
+        return RandomAccessFile(imageFile, "r").use { raf ->
+            val uuidBytes = ByteArray(16)
+            raf.seek(EROFS_UUID_OFFSET)
+            raf.readFully(uuidBytes)
+            val uuid = ByteBuffer.wrap(uuidBytes).order(ByteOrder.BIG_ENDIAN)
+            UUID(uuid.long, uuid.long).toString()
+        }
     }
 }

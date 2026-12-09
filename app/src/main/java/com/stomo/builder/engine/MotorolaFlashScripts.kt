@@ -11,20 +11,32 @@ internal data class MotorolaFlashStep(
     val variable: String?
 )
 
-private data class MotorolaFlashPlan(
+internal data class MotorolaFlashPlan(
     val steps: List<MotorolaFlashStep>
 )
 
 object MotorolaFlashScripts {
-    private val rebuiltPartitions = listOf("product_a", "system_a", "system_ext_a", "vendor_a")
+    private val rebuiltPartitions = listOf("product", "system", "system_ext", "vendor")
 
-    fun generate(xmlFiles: List<File>, outputDir: File, onLog: (String) -> Unit) {
+    internal fun generate(
+        xmlFiles: List<File>,
+        outputDir: File,
+        partitionSizes: Map<String, Long>,
+        identity: RomBuildIdentity,
+        onLog: (String) -> Unit
+    ) {
         require(xmlFiles.isNotEmpty()) { "Nenhum XML Motorola foi informado." }
         val plans = xmlFiles.map { it to parse(it) }
         plans.forEach { (xmlFile, plan) ->
             val name = xmlFile.nameWithoutExtension
-            writeScript(File(outputDir, "$name.sh"), renderShell(plan, onLog))
-            writeScript(File(outputDir, "$name.bat"), renderBatch(plan, onLog))
+            writeScript(
+                File(outputDir, "$name.sh"),
+                renderShell(plan, partitionSizes, identity, onLog)
+            )
+            writeScript(
+                File(outputDir, "$name.bat"),
+                renderBatch(plan, partitionSizes, identity, onLog)
+            )
         }
     }
 
@@ -53,35 +65,111 @@ object MotorolaFlashScripts {
         return MotorolaFlashPlan(steps)
     }
 
-    private fun renderShell(
+    internal fun renderShell(
         plan: MotorolaFlashPlan,
+        partitionSizes: Map<String, Long>,
+        identity: RomBuildIdentity,
         onLog: (String) -> Unit
-    ): String = renderCommands(plan.steps, onLog)
+    ): String = buildString {
+        appendLine("#!/bin/sh")
+        appendInstallerHeader(identity, batch = false)
+        append(renderCommands(plan.steps, partitionSizes, onLog))
+    }
 
-    private fun renderBatch(
+    internal fun renderBatch(
         plan: MotorolaFlashPlan,
+        partitionSizes: Map<String, Long>,
+        identity: RomBuildIdentity,
         onLog: (String) -> Unit
-    ): String = renderCommands(plan.steps, onLog)
+    ): String = buildString {
+        appendLine("@echo off")
+        appendInstallerHeader(identity, batch = true)
+        renderCommands(plan.steps, partitionSizes, onLog)
+            .lineSequence()
+            .filter(String::isNotBlank)
+            .forEach(::appendLine)
+    }
+
+    private fun StringBuilder.appendInstallerHeader(identity: RomBuildIdentity, batch: Boolean) {
+        val lines = listOf(
+            "STOMO OS",
+            "Android version: ${identity.androidVersion}",
+            "Device name: ${identity.deviceName}",
+            "Device codename: ${identity.deviceCodename}",
+            "Maintainer: ${identity.maintainer.ifEmpty { "Not specified" }}"
+        ).map(::safeHeaderText)
+        if (batch) {
+            lines.forEach { appendLine("@echo $it") }
+            appendLine("@echo.")
+        } else {
+            lines.forEach { appendLine("printf '%s\\n' '${shellQuote(it)}'") }
+        }
+    }
+
+    private fun safeHeaderText(value: String): String = value.map { character ->
+        if (character in 'A'..'Z' || character in 'a'..'z' || character in '0'..'9' ||
+            character in " ._+-:") {
+            character
+        } else {
+            '_'
+        }
+    }.joinToString("")
+
+    private fun shellQuote(value: String): String = value.replace("'", "'\\''")
 
     internal fun renderCommands(
         steps: List<MotorolaFlashStep>,
+        partitionSizes: Map<String, Long>,
         onLog: (String) -> Unit
     ): String = buildString {
-        steps.filterNot(::isSuperFlash).forEach { appendCommand(this, it, onLog) }
+        steps.filterNot { isSuperFlash(it) || isRebuiltPartitionStep(it) }
+            .forEach { appendCommand(this, it, onLog) }
         appendLine("fastboot reboot fastboot")
-        rebuiltPartitions.forEach { partition ->
+        require(partitionSizes.keys.all { it in rebuiltPartitions }) {
+            "A lista de imagens recompiladas contém uma partição desconhecida."
+        }
+        val partitionSizesBySlot = rebuiltPartitions.mapNotNull { partition ->
+            val size = partitionSizes[partition] ?: return@mapNotNull null
+            require(size > 0L && size % 4096L == 0L) {
+                "Tamanho inválido para a imagem rebuilt/$partition.img: $size bytes."
+            }
+            partition to size
+        }
+        val slots = listOf("a", "b")
+        partitionSizesBySlot.forEach { (partition, _) ->
+            slots.forEach { slot ->
+                appendLine("fastboot delete-logical-partition ${partition}_$slot")
+            }
+        }
+        partitionSizesBySlot.forEach { (partition, size) ->
+            slots.forEach { slot ->
+                appendLine("fastboot create-logical-partition ${partition}_$slot $size")
+            }
+        }
+        partitionSizesBySlot.forEach { (partition, _) ->
             appendCommand(
                 this,
                 MotorolaFlashStep("flash", partition, "$partition.img", null),
                 onLog
             )
         }
+        appendLine("fastboot reboot")
     }
 
     private fun isSuperFlash(step: MotorolaFlashStep): Boolean =
         step.operation == "flash" &&
             (step.partition.equals("super", ignoreCase = true) ||
                 step.filename.orEmpty().substringAfterLast('/').startsWith("super.img"))
+
+    private fun isRebuiltPartitionStep(step: MotorolaFlashStep): Boolean {
+        if (step.operation != "flash" && step.operation != "erase") return false
+        val partition = step.partition.orEmpty().substringAfterLast('/')
+            .removeSuffix("_a").removeSuffix("_b")
+        val filename = step.filename.orEmpty().substringAfterLast('/')
+            .removeSuffix(".img").removeSuffix("_a").removeSuffix("_b")
+        return partition in rebuiltPartitions ||
+            (step.operation == "flash" && filename in rebuiltPartitions)
+    }
 
     private fun appendCommand(
         output: StringBuilder,
