@@ -623,7 +623,7 @@ class StomoEngine(private val context: Context) {
             val busybox = File(romToolDir, "busybox").absolutePath
             listOf(
                 "awk", "basename", "cat", "comm", "cp", "date", "dd", "dirname", "du",
-                "find", "grep", "head", "md5sum", "mkdir", "mv", "od", "rm",
+                "find", "grep", "head", "md5sum", "mkdir", "mv", "nproc", "od", "rm",
                 "sed", "sort", "stat", "tail", "touch", "tr", "unzip", "wc", "xargs"
             )
                 .forEach { applet ->
@@ -941,6 +941,7 @@ class StomoEngine(private val context: Context) {
             if (FilesystemDetector.detect(rawImage) != fsType) {
                 throw IllegalStateException("A validação do filesystem recompilado de $partition falhou.")
             }
+            val rawLength = rawImage.length()
             if (options.imageContainerFormat == ImageContainerFormat.SPARSE) {
                 runRootProcess(
                     listOf(img2simgBin, rawImage.absolutePath, outputImage.absolutePath),
@@ -956,21 +957,24 @@ class StomoEngine(private val context: Context) {
             } else {
                 runRootProcess(
                     listOf(
-                        File(romToolDir, "cp").absolutePath,
+                        File(romToolDir, "mv").absolutePath,
+                        "-f",
                         rawImage.absolutePath,
                         outputImage.absolutePath
                     ),
                     emptyMap(),
                     onLog
                 )
-                if (!outputImage.isFile || outputImage.length() != rawImage.length()) {
-                    throw IllegalStateException("A imagem raw recompilada de $partition não foi copiada corretamente.")
+                if (!outputImage.isFile || outputImage.length() != rawLength) {
+                    throw IllegalStateException("A imagem raw recompilada de $partition não foi movida corretamente.")
                 }
             }
-            imageSizes[partition.removeSuffix("_a")] = rawImage.length()
+            imageSizes[partitionName] = rawLength
             val formatLabel = if (options.imageContainerFormat == ImageContainerFormat.SPARSE) "sparse" else "raw"
             onLog("[OK] ${outputImage.name} gerada como $formatLabel (${outputImage.length()} bytes).")
-            deleteWorkspacePath(rawImage, onLog)
+            if (rawImage.exists()) {
+                deleteWorkspacePath(rawImage, onLog)
+            }
             // product/etc/build.prop is read after all images are rebuilt to name the final ZIP.
             if (partition != "product_a") {
                 deleteWorkspacePath(partitionDir, onLog)
