@@ -1,3 +1,227 @@
+// 1) Em runFullBuild(): chame prepareFileContexts() DEPOIS dos passos 5–8 (logo antes do passo 9)
+//    para garantir que quaisquer alterações em file_contexts feitas por Stomo Base/Devices sejam incluídas.
+
+            onLog(">>> [9/11] Recompilando as quatro imagens...")
+            val fileContexts = prepareFileContexts(
+                required = partitionTypes.any { (partition, source) ->
+                    options.shouldRebuildImage(partition) &&
+                        resolveOutputFilesystem(source.fsType, options.outputFilesystem) == FsType.EROFS
+                },
+                onLog = onLog
+            )
+            val rebuiltPartitionSizes = compilePartitionImages(
+                partitionTypes = partitionTypes,
+                options = options,
+                firmwareDir = firmwareDir,
+                fileContexts = fileContexts,
+                onLog = onLog
+            )
+
+// 2) Substitua compilePartitionImages() para detectar SAR em system_a,
+//    passar --mountpoint "/" e preservar o fs_config original (com capabilities=0x...).
+
+    private fun isSystemAsRoot(partitionName: String, partitionDir: File): Boolean {
+        if (partitionName != "system") return false
+        val nestedSystem = File(partitionDir, "system")
+        return nestedSystem.isDirectory && (
+            File(nestedSystem, "build.prop").isFile ||
+                File(nestedSystem, "bin/init").exists() ||
+                File(partitionDir, "init").exists()
+            )
+    }
+
+    private fun compilePartitionImages(
+        partitionTypes: Map<String, PartitionSourceInfo>,
+        options: BuildOptions,
+        firmwareDir: File,
+        fileContexts: File?,
+        onLog: (String) -> Unit
+    ): Map<String, Long> {
+        val imageSizes = linkedMapOf<String, Long>()
+        for ((partition, source) in partitionTypes) {
+            checkBuildCancellation()
+            val fsType = resolveOutputFilesystem(source.fsType, options.outputFilesystem)
+            val partitionName = partition.removeSuffix("_a")
+            val partitionDir = File(extractedDir, partitionName)
+            val rawImage = File(imageWorkDir, "$partitionName.img")
+            val imageName = "$partitionName.img"
+            val outputImage = File(firmwareDir, imageName)
+            rawImage.delete()
+            outputImage.delete()
+            if (outputImage.exists()) {
+                throw IllegalStateException("Não foi possível remover a imagem anterior ${outputImage.name}.")
+            }
+
+            if (!options.shouldRebuildImage(partition)) {
+                onLog("[INFO] ${outputImage.name} omitida do ZIP conforme a seleção.")
+                if (partition != "product_a") {
+                    deleteWorkspacePath(partitionDir, onLog)
+                }
+                continue
+            }
+
+            val filesystemName = when (fsType) {
+                FsType.EROFS -> "erofs"
+                FsType.EXT4 -> "ext4"
+                FsType.F2FS -> "f2fs"
+                FsType.UNKNOWN -> throw IllegalStateException(
+                    "Filesystem desconhecido ao compilar $partition."
+                )
+            }
+            if (fsType == FsType.EROFS && fileContexts == null) {
+                throw IllegalStateException("Arquivo de contextos SELinux ausente para $partition.")
+            }
+
+            val isSar = isSystemAsRoot(partitionName, partitionDir)
+            val mountPointArg = if (isSar) "/" else partitionName
+            val sourceMetadataDir = File(extractedDir, "$partitionName.romtool-metadata")
+            val sourceFsConfig = File(sourceMetadataDir, "${partition}_fs_config")
+
+            val packArguments = mutableListOf(
+                "pack",
+                partitionDir.absolutePath,
+                filesystemName,
+                rawImage.absolutePath,
+                "--raw",
+                "--mountpoint",
+                mountPointArg,
+                "--source-name",
+                partition
+            )
+            onLog("[FS] $partition: origem ${source.fsType}; saída $fsType; mountpoint=$mountPointArg.")
+            if (sourceFsConfig.isFile) {
+                packArguments += listOf("--fsconfig", sourceFsConfig.absolutePath)
+                onLog("[METADADOS] Preservando e mesclando ${sourceFsConfig.name} (capabilities + uid/gid/mode).")
+            }
+            if (options.imageSizeMode == ImageSizeMode.ORIGINAL &&
+                (fsType == FsType.EXT4 || fsType == FsType.F2FS)
+            ) {
+                packArguments += listOf("--size", source.imageSizeBytes.toString())
+            }
+            if (fsType == FsType.EXT4) {
+                packArguments += if (options.ext4ReadOnly) "--ro" else "--rw"
+                if (options.ext4Shrink && options.imageSizeMode == ImageSizeMode.AUTOMATIC) {
+                    packArguments += "--shrink"
+                }
+            }
+            if (fsType == FsType.EROFS) {
+                packArguments += listOf(
+                    "--comp",
+                    options.erofsCompression.romtoolValue,
+                    "--level",
+                    options.erofsLevel.toString()
+                )
+                source.erofsUuid?.let { packArguments += listOf("--uuid", it) }
+            }
+            fileContexts?.let { packArguments += listOf("--contexts", it.absolutePath) }
+            runRomTool(packArguments, onLog)
+
+            if (!rawImage.isFile || rawImage.length() == 0L || rawImage.length() % 4096L != 0L) {
+                throw IllegalStateException("A imagem raw recompilada de $partition tem tamanho inválido.")
+            }
+            if (FilesystemDetector.detect(rawImage) != fsType) {
+                throw IllegalStateException("A validação do filesystem recompilado de $partition falhou.")
+            }
+            if (options.imageContainerFormat == ImageContainerFormat.SPARSE) {
+                runRootProcess(
+                    listOf(img2simgBin, rawImage.absolutePath, outputImage.absolutePath),
+                    emptyMap(),
+                    onLog
+                )
+                if (!outputImage.isFile || outputImage.length() == 0L) {
+                    throw IllegalStateException("A imagem sparse recompilada de $partition não foi gerada.")
+                }
+                if (!isAndroidSparseImage(outputImage)) {
+                    throw IllegalStateException("${outputImage.name} não contém um cabeçalho Android sparse válido.")
+                }
+            } else {
+                runRootProcess(
+                    listOf(
+                        File(romToolDir, "cp").absolutePath,
+                        rawImage.absolutePath,
+                        outputImage.absolutePath
+                    ),
+                    emptyMap(),
+                    onLog
+                )
+                if (!outputImage.isFile || outputImage.length() != rawImage.length()) {
+                    throw IllegalStateException("A imagem raw recompilada de $partition não foi copiada corretamente.")
+                }
+            }
+            imageSizes[partitionName] = rawImage.length()
+            val formatLabel = if (options.imageContainerFormat == ImageContainerFormat.SPARSE) "sparse" else "raw"
+            onLog("[OK] ${outputImage.name} gerada como $formatLabel (${outputImage.length()} bytes).")
+            deleteWorkspacePath(rawImage, onLog)
+            if (partition != "product_a") {
+                deleteWorkspacePath(partitionDir, onLog)
+            }
+        }
+        return imageSizes
+    }
+
+// 3) Substitua prepareFileContexts() para EXCLUIR *.romtool-metadata
+//    e ordenar os contextos na precedência canônica do AOSP.
+
+    private fun prepareFileContexts(required: Boolean, onLog: (String) -> Unit): File? {
+        val canonicalPriority = listOf(
+            "plat_file_contexts",
+            "system_ext_file_contexts",
+            "product_file_contexts",
+            "vendor_file_contexts",
+            "odm_file_contexts",
+            "file_contexts"
+        )
+        val contextFiles = extractedDir.walkTopDown()
+            .onEnter { dir -> !dir.name.endsWith(".romtool-metadata") }
+            .filter {
+                it.isFile && (it.name == "file_contexts" || it.name.endsWith("_file_contexts"))
+            }
+            .sortedWith(
+                compareBy<File>(
+                    { file ->
+                        val idx = canonicalPriority.indexOf(file.name)
+                        if (idx >= 0) idx else canonicalPriority.size
+                    },
+                    { it.absolutePath }
+                )
+            )
+            .toList()
+
+        if (contextFiles.isEmpty()) {
+            if (required) {
+                throw IllegalStateException(
+                    "Nenhum arquivo de contextos SELinux foi encontrado nas partições extraídas."
+                )
+            }
+            return null
+        }
+
+        val combinedFile = File(workRoot, "erofs_file_contexts")
+        val seenLines = linkedSetOf<String>()
+        var hasRootRule = false
+        FileOutputStream(combinedFile).bufferedWriter(Charsets.UTF_8).use { writer ->
+            contextFiles.forEach { contextFile ->
+                contextFile.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    lines.forEach { rawLine ->
+                        val trimmed = rawLine.trim()
+                        if (trimmed.isEmpty() || trimmed.startsWith("#")) return@forEach
+                        if (trimmed.matches(Regex("^/\s+.*"))) hasRootRule = true
+                        if (seenLines.add(trimmed)) {
+                            writer.appendLine(trimmed)
+                        }
+                    }
+                }
+            }
+            if (!hasRootRule) {
+                writer.appendLine("/ u:object_r:rootfs:s0")
+            }
+        }
+        if (combinedFile.length() == 0L) {
+            throw IllegalStateException("Os arquivos de contextos SELinux encontrados estão vazios.")
+        }
+        onLog("[SELINUX] ${contextFiles.size} arquivos de contextos oficiais preparados (sem .romtool-metadata).")
+        return combinedFile
+    }
 package com.stomo.builder.engine
 
 import android.content.Context
