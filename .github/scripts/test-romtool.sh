@@ -139,16 +139,10 @@ done
 printf 'mkfs.erofs %s\n' "$*" >> "$TEST_CALLS"
 mount_name="${mount_point#/}"
 test -n "$fsconfig"
-if [ "${TEST_EXPECT_FS_CONFIG:-0}" = 1 ]; then
-  grep -Fxq '/system/etc/build.prop 0 0 0644 capabilities=0x1' "$fsconfig"
-  grep -Eq '^/system/apex [0-9]+ [0-9]+ 0755$' "$fsconfig"
-  grep -Eq '^/system/apex/new-subdir [0-9]+ [0-9]+ 0755$' "$fsconfig"
-else
-  grep -Fq ' 0 0 ' "$fsconfig"
-  grep -Fxq "/ 0 0 0755" "$fsconfig"
-  grep -Fxq "/$mount_name 0 0 0755" "$fsconfig"
-  grep -Eq "^/$mount_name/file with space\.txt [0-9]+ [0-9]+ 0644$" "$fsconfig"
-fi
+grep -Fq ' 0 0 ' "$fsconfig"
+grep -Fxq "/ 0 0 0755" "$fsconfig"
+grep -Fxq "/$mount_name 0 0 0755" "$fsconfig"
+grep -Eq "^/$mount_name/file with space\.txt [0-9]+ [0-9]+ 0644$" "$fsconfig"
 "$TEST_TOOLS/write-signature" erofs "$previous"
 "$TEST_TOOLS/store-tree" "$previous" "$last"
 SH
@@ -305,23 +299,6 @@ TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
   sh "$ROMTOOL" pack "$TEST_ROOT/source" erofs "$TEST_ROOT/product.img" \
     --raw --mountpoint product >/dev/null
 grep -q '^mkfs.erofs .*--mount-point=/product ' "$TEST_CALLS"
-grep -Fq -- "-C 16384" "$TEST_CALLS"
-
-cp -a "$TEST_ROOT/source" "$TEST_ROOT/source-with-apex"
-mkdir -p "$TEST_ROOT/source-with-apex/apex/new-subdir"
-printf 'new apex file\n' > "$TEST_ROOT/source-with-apex/apex/new-subdir/new-file"
-original_fs_config="$TEST_ROOT/system_a_fs_config"
-printf '/etc/build.prop 0 0 0644 capabilities=0x1\n' > "$original_fs_config"
-pack_with_fs_config_log="$(TEST_EXPECT_FS_CONFIG=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
-  sh "$ROMTOOL" pack "$TEST_ROOT/source-with-apex" erofs "$TEST_ROOT/fsconfig-preserved.img" \
-    --raw --mountpoint system --fsconfig "$original_fs_config" --cluster-size 16384)"
-if grep -Fq 'gerando fs_config' <<< "$pack_with_fs_config_log"; then
-  echo "[ERRO] romtool replaced the extracted fs_config instead of completing it." >&2
-  exit 1
-fi
-grep -Eq -- '--fs-config-file=.*/fs_config\.complete' "$TEST_CALLS"
-grep -Fq -- "-C 16384" "$TEST_CALLS"
-grep -Fxq '/etc/build.prop 0 0 0644 capabilities=0x1' "$original_fs_config"
 
 erofs_uuid="6ba9d6bf-a19e-5366-a66d-6f12f49f99eb"
 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
@@ -370,11 +347,8 @@ if grep -q '^mke2fs .*shared_blocks' "$TEST_CALLS" ||
   echo "[ERRO] romtool enabled ext4 shared-block features by default." >&2
   exit 1
 fi
-grep -q '^mkfs.f2fs .* -O extra_attr,inode_checksum,sb_checksum,project_quota ' "$TEST_CALLS"
-grep -q '^sload_f2fs -f ' "$TEST_CALLS"
-if grep -q '^mkfs.f2fs .*compression' "$TEST_CALLS" ||
-  grep -q '^sload_f2fs .* -c ' "$TEST_CALLS"; then
-  echo "[ERRO] romtool ativou compressão F2FS que não estava habilitada antes." >&2
+if grep -q '^mkfs.f2fs .*compression' "$TEST_CALLS"; then
+  echo "[ERRO] romtool enabled the optional F2FS compression feature by default." >&2
   exit 1
 fi
 

@@ -23,7 +23,6 @@
 #   --shrink                   ext4: reduz a imagem ao mínimo (resize2fs -M)
 #   --comp <lz4hc|lz4|lzma>    erofs: algoritmo (padrão: lz4hc)
 #   --level <0-9>              erofs: nível de compressão (padrão: 8)
-#   --cluster-size <bytes>     erofs: tamanho do cluster (padrão: 16384, DNA Tools)
 #   --fsconfig <arquivo>       fs_config (uid gid modo) já pronto
 #   --contexts <arquivo>       file_contexts para rótulos SELinux
 #   --uuid <uuid>              erofs: UUID da imagem de origem
@@ -101,62 +100,6 @@ gen_fsconfig() {  # <pasta> <nome_particao> <saida>
       esac
       printf '/%s/%s %s %s %s\n' "$partition" "$p" "$uid" "$gid" "$mode"
     done ) > "$3"
-}
-
-complete_fsconfig() {  # <config original> <pasta> <partição> <saída>
-  ORIGINAL="$1"
-  SOURCE="$2"
-  PARTITION="$3"
-  GENERATED="$TMP/fs_config.generated"
-  [ -r "$ORIGINAL" ] || die "fs_config original não pode ser lido: $ORIGINAL"
-  gen_fsconfig "$SOURCE" "$PARTITION" "$GENERATED" ||
-    die "falha ao gerar metadados padrão para caminhos ausentes no fs_config"
-  awk -v partition="$PARTITION" '
-    function path_key(path) {
-      sub(/^\/+/, "", path)
-      return path
-    }
-    function mount_path(path) {
-      path = path_key(path)
-      if (path == "") return "/" partition
-      if (path == partition || index(path, partition "/") == 1) return "/" path
-      return "/" partition "/" path
-    }
-    FILENAME == ARGV[1] {
-      original[++original_count] = $0
-      if ($0 !~ /^[[:space:]]*#/ && NF >= 4) {
-        key = path_key($1)
-        present[key] = 1
-      }
-      next
-    }
-    FILENAME == ARGV[2] {
-      generated[++generated_count] = $0
-      next
-    }
-    END {
-      for (i = 1; i <= original_count; i++) print original[i]
-      for (i = 1; i <= original_count; i++) {
-        line = original[i]
-        if (line ~ /^[[:space:]]*#/ || split(line, fields) < 4) continue
-        alias = mount_path(fields[1])
-        key = path_key(alias)
-        if (!(key in present)) {
-          sub(/^[^[:space:]]+[[:space:]]*/, "", line)
-          print alias " " line
-          present[key] = 1
-        }
-      }
-      for (i = 1; i <= generated_count; i++) {
-        split(generated[i], fields)
-        key = path_key(fields[1])
-        if (!(key in present)) {
-          print generated[i]
-          present[key] = 1
-        }
-      }
-    }
-  ' "$ORIGINAL" "$GENERATED" > "$4" || die "falha ao completar fs_config original"
 }
 
 # ---------- UNPACK ---------------------------------------------------------
@@ -333,7 +276,7 @@ do_pack() {
   SRC="$1"; FST="$2"; OUTIMG="$3"; shift 3
   [ -d "$SRC" ] || die "pasta não encontrada: $SRC"
   FORMAT=raw; MODE=ro; SIZE=""; SHRINK=0; COMP=lz4hc; LEVEL=8
-  FSCONF=""; CTX=""; UUID=""; TS=1230768000; CLUSTER_SIZE=""
+  FSCONF=""; CTX=""; UUID=""; TS=1230768000
   PART="$(basename "$OUTIMG")"; PART="${PART%.img}"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -341,16 +284,12 @@ do_pack() {
       --rw) MODE=rw;; --ro) MODE=ro;;
       --size) SIZE="$2"; shift;; --shrink) SHRINK=1;;
       --comp) COMP="$2"; shift;; --level) LEVEL="$2"; shift;;
-      --cluster-size) CLUSTER_SIZE="$2"; shift;;
       --fsconfig) FSCONF="$2"; shift;; --contexts) CTX="$2"; shift;;
       --uuid) UUID="$2"; shift;;
       --mountpoint) PART="$2"; shift;; --ts) TS="$2"; shift;;
       *) die "opção desconhecida: $1";;
     esac; shift
   done
-  if [ "$FST" = "erofs" ] && [ -z "$CLUSTER_SIZE" ]; then
-    CLUSTER_SIZE=16384
-  fi
   if [ -n "$UUID" ]; then
     case "$UUID" in
       ????????-????-????-????-????????????) ;;
@@ -363,43 +302,27 @@ do_pack() {
     esac
   fi
 
-  if [ -n "$FSCONF" ]; then
-    ORIGINAL_FSCONF="$FSCONF"
-    FSCONF="$TMP/fs_config.complete"
-    info "preservando metadados originais e completando caminhos ausentes no fs_config"
-    complete_fsconfig "$ORIGINAL_FSCONF" "$SRC" "$PART" "$FSCONF"
-  else
+  [ -n "$FSCONF" ] || {
     FSCONF="$TMP/fs_config"
     info "gerando fs_config"
     gen_fsconfig "$SRC" "$PART" "$FSCONF" || die "falha ao gerar fs_config"
-  fi
+  }
   USED=$(du -sb "$SRC" | awk '{print $1}')
   RAWOUT="$TMP/out.img"
-  if [ -n "$CLUSTER_SIZE" ] && [ "$FST" != "erofs" ]; then
-    die "--cluster-size só pode ser usado com EROFS"
-  fi
+
   case "$FST" in
     erofs)
       need mkfs.erofs
       case "$COMP" in lz4hc|lz4|lzma) ;; *) die "compressor EROFS inválido: $COMP";; esac
       case "$LEVEL" in ''|*[!0-9]*) die "nível EROFS inválido: $LEVEL";; esac
       [ "$LEVEL" -le 9 ] || die "nível EROFS fora do intervalo 0..9: $LEVEL"
-      MKFS_CLUSTER_ARGS=""
-      if [ -n "$CLUSTER_SIZE" ]; then
-        case "$CLUSTER_SIZE" in ''|*[!0-9]*) die "tamanho de cluster EROFS inválido: $CLUSTER_SIZE";; esac
-        [ "$CLUSTER_SIZE" -ge 4096 ] && [ "$CLUSTER_SIZE" -le 1048576 ] ||
-          die "tamanho de cluster EROFS fora do intervalo 4096..1048576: $CLUSTER_SIZE"
-        [ $((CLUSTER_SIZE & (CLUSTER_SIZE - 1))) -eq 0 ] ||
-          die "tamanho de cluster EROFS deve ser potência de 2: $CLUSTER_SIZE"
-        MKFS_CLUSTER_ARGS="-C $CLUSTER_SIZE"
-      fi
       EXTRA=""
       [ -f "$CTX" ] && EXTRA="$EXTRA --file-contexts=$CTX"
       if [ -n "$UUID" ]; then
-        mkfs.erofs -z"$COMP,$LEVEL" $MKFS_CLUSTER_ARGS -T "$TS" -U "$UUID" --mount-point="/$PART" \
+        mkfs.erofs -z"$COMP,$LEVEL" -T "$TS" -U "$UUID" --mount-point="/$PART" \
           --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou"
       else
-        mkfs.erofs -z"$COMP,$LEVEL" $MKFS_CLUSTER_ARGS -T "$TS" --mount-point="/$PART" \
+        mkfs.erofs -z"$COMP,$LEVEL" -T "$TS" --mount-point="/$PART" \
           --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou"
       fi ;;
 
