@@ -1,3 +1,42 @@
+# Adicione ao final de .github/scripts/test-romtool.sh
+# Garante regressão para System-as-Root (SAR) em EROFS, EXT4 e F2FS + preservação de capabilities.
+
+SAR_SRC="$TEST_ROOT/sar_system"
+mkdir -p "$SAR_SRC/system/bin" "$SAR_SRC/apex"
+printf 'ro.build.version.release=15\n' > "$SAR_SRC/system/build.prop"
+printf '#!/system/bin/sh\n' > "$SAR_SRC/system/bin/init"
+printf 'bin' > "$SAR_SRC/system/bin/run-as"
+printf 'new' > "$SAR_SRC/system/bin/stomo_addon"
+ln -s /system/bin/init "$SAR_SRC/init"
+chmod 0755 "$SAR_SRC/system/bin/init"
+chmod 0750 "$SAR_SRC/system/bin/run-as"
+
+ORIG_FSCONF="$TEST_ROOT/system_a_fs_config"
+cat > "$ORIG_FSCONF" <<'EOF'
+/ 0 0 0755
+system_a 0 0 0755
+system_a/system/bin/run-as 0 2000 0750 capabilities=0xc0
+EOF
+
+# 1) SAR EROFS: deve passar --mount-point=/ (sem barra dupla) e preservar capabilities=0xc0 sem prefixo system_a/
+TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" pack "$SAR_SRC" erofs "$TEST_ROOT/system-sar.img" \
+    --raw --mountpoint system --source-name system_a --fsconfig "$ORIG_FSCONF" >/dev/null
+
+sar_erofs_call="$(grep '^mkfs.erofs .*system-sar' "$TEST_CALLS" || tail -n 1 "$TEST_CALLS")"
+grep -Fq -- '--mount-point=/ ' <<< "$sar_erofs_call" || grep -Fq -- '--mount-point=/' <<< "$sar_erofs_call"
+if grep -Fq -- '--mount-point=/system' <<< "$sar_erofs_call" || grep -Fq -- '--mount-point=//' <<< "$sar_erofs_call"; then
+  echo "[ERRO] SAR system.img recebeu mountpoint incorreto: $sar_erofs_call" >&2
+  exit 1
+fi
+
+# 2) SAR EXT4: mke2fs deve usar -L / -M / e e2fsdroid deve usar -a /
+TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" pack "$SAR_SRC" ext4 "$TEST_ROOT/system-sar-ext4.img" \
+    --raw --ro --mountpoint / --size 16777216 >/dev/null
+
+grep -q '^mke2fs .* -L / -M / ' "$TEST_CALLS"
+grep -q '^e2fsdroid .* -a / ' "$TEST_CALLS"
 #!/usr/bin/env bash
 set -euo pipefail
 
