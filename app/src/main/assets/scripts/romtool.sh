@@ -1,10 +1,11 @@
 #!/system/bin/sh
 # romtool.sh - desempacotar/empacotar EroFS, Ext4, F2FS e patch de vbmeta
 # Compatível com mksh/ash do Android (terminal, Termux, MT Manager).
-# Suporte completo a System-as-Root (SAR) no padrão DNA Android Tools.
+# Suporte completo a System-as-Root (SAR) no padrão DNA Android Tools
+# + otimizações de desempenho (stat em lote e multi-threading EROFS).
 #
 # Dependências (binários ARM64 estáticos em $TOOLS):
-#   busybox        (od, dd, stat, find, du, awk, tr)
+#   busybox        (od, dd, stat, find, du, awk, tr, nproc)
 #   simg2img       (libsparse)   img2simg
 #   mkfs.erofs     extract.erofs (ou fsck.erofs)   -> erofs-utils
 #   mke2fs  e2fsck  resize2fs  debugfs  e2fsdroid  -> e2fsprogs + AOSP
@@ -24,6 +25,7 @@
 #   --shrink                   ext4: reduz a imagem ao mínimo (resize2fs -M)
 #   --comp <lz4hc|lz4|lzma>    erofs: algoritmo (padrão: lz4hc)
 #   --level <0-9>              erofs: nível de compressão (padrão: 8)
+#   --workers <N>              erofs: número de threads (padrão: auto até 8)
 #   --fsconfig <arquivo>       fs_config original (preserva capabilities=0x...)
 #   --contexts <arquivo>       file_contexts para rótulos SELinux
 #   --uuid <uuid>              erofs: UUID da imagem de origem
@@ -41,8 +43,24 @@ die()  { echo "ERRO: $*" >&2; exit 1; }
 info() { echo "- $*"; }
 need() { for t in "$@"; do command -v "$t" >/dev/null 2>&1 || die "ferramenta ausente: $t (coloque em $TOOLS)"; done; }
 
+detect_threads() {
+  if [ -n "${ROMTOOL_THREADS:-}" ]; then
+    echo "$ROMTOOL_THREADS"
+    return
+  fi
+  T=4
+  if command -v nproc >/dev/null 2>&1; then
+    T="$(nproc 2>/dev/null || echo 4)"
+  elif [ -r /proc/cpuinfo ]; then
+    T="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 4)"
+  fi
+  case "$T" in ''|*[!0-9]*) T=4 ;; esac
+  [ "$T" -lt 1 ] && T=1
+  [ "$T" -gt 8 ] && T=8
+  echo "$T"
+}
+
 # ---------- detecção -------------------------------------------------------
-# bytes em decimal a partir de um offset
 bytes_at() { od -An -tu1 -j"$2" -N"$3" "$1" 2>/dev/null | tr -s ' \n' ' ' | sed 's/^ //;s/ $//'; }
 
 is_sparse() { [ "$(bytes_at "$1" 0 4)" = "58 255 38 237" ]; }   # 3a ff 26 ed
@@ -71,60 +89,51 @@ is_sar_tree() {  # Detecta Android 10+ System-as-Root (SAR)
   )
 }
 
-normalize_mode() {  # Garante modo octal de 4 dígitos (755 -> 0755, 4755 -> 4755)
-  m="$1"
-  case "$m" in
-    ''|*[!0-7]*) return 1 ;;
-    ?)    printf '000%s' "$m" ;;
-    ??)   printf '00%s' "$m" ;;
-    ???)  printf '0%s' "$m" ;;
-    ????) printf '%s' "$m" ;;
-    *)    return 1 ;;
-  esac
-}
-
-# ---------- fs_config a partir de uma árvore -------------------------------
-# formato: caminho uid gid modo   (como o fs_config do AOSP)
+# ---------- fs_config rápido em lote (evita milhares de forks de stat) -----
 gen_fsconfig() {  # <pasta> <prefixo_ou_vazio> <saida>
   source_dir="$1"
   prefix="$2"
+  out_file="$3"
+  raw_stat="$TMP/stat.$$.raw"
   ( cd "$source_dir" || exit 1
-    printf '/ 0 0 0755\n'
-    if [ -n "$prefix" ]; then
-      printf '/%s 0 0 0755\n' "$prefix"
+    if ! find . -mindepth 1 -exec stat -c '%u %g %a %n' {} + > "$raw_stat" 2>/dev/null; then
+      # Fallback somente em caso de erro para apontar o arquivo exato que falhou
+      find . -mindepth 1 -print | sed 's|^\./||' | while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        stat -c '%u %g %a' "$p" >/dev/null 2>&1 || {
+          echo "ERRO: não foi possível ler proprietário e permissões de $p" >&2
+          exit 1
+        }
+      done
+      exit 1
     fi
-    find . -mindepth 1 -print | sed 's|^\./||' | while IFS= read -r p; do
-      [ -n "$p" ] || continue
-      set -f
-      stat_values="$(stat -c '%u %g %a' "$p" 2>/dev/null)" || {
-        echo "ERRO: não foi possível ler proprietário e permissões de $p" >&2
-        exit 1
+    awk -v prefix="$prefix" '
+      BEGIN {
+        print "/ 0 0 0755"
+        if (prefix != "") print "/" prefix " 0 0 0755"
       }
-      set -- $stat_values
-      [ "$#" -eq 3 ] || {
-        echo "ERRO: metadados inválidos para $p: $stat_values" >&2
-        exit 1
+      {
+        uid = $1; gid = $2; mode = $3
+        if (uid !~ /^[0-9]+$/ || gid !~ /^[0-9]+$/ || mode !~ /^[0-7]+$/ || length(mode) > 4) {
+          print "ERRO: metadados inválidos: " $0 > "/dev/stderr"
+          exit 1
+        }
+        while (length(mode) < 4) mode = "0" mode
+        path = $0
+        sub(/^[^ ]+ [^ ]+ [^ ]+ /, "", path)
+        sub(/^\.\//, "", path)
+        if (path == "") next
+        if (prefix != "") {
+          printf "/%s/%s %s %s %s\n", prefix, path, uid, gid, mode
+        } else {
+          printf "/%s %s %s %s\n", path, uid, gid, mode
+        }
       }
-      uid="$1"
-      gid="$2"
-      mode="$(normalize_mode "$3")" || {
-        echo "ERRO: permissões inválidas para $p: $3" >&2
-        exit 1
-      }
-      case "$uid" in ''|*[!0-9]*)
-        echo "ERRO: UID inválido para $p: $uid" >&2
-        exit 1 ;;
-      esac
-      case "$gid" in ''|*[!0-9]*)
-        echo "ERRO: GID inválido para $p: $gid" >&2
-        exit 1 ;;
-      esac
-      if [ -n "$prefix" ]; then
-        printf '/%s/%s %s %s %s\n' "$prefix" "$p" "$uid" "$gid" "$mode"
-      else
-        printf '/%s %s %s %s\n' "$p" "$uid" "$gid" "$mode"
-      fi
-    done ) > "$3"
+    ' "$raw_stat"
+  ) > "$out_file"
+  status=$?
+  rm -f "$raw_stat"
+  return "$status"
 }
 
 # Mescla fs_config original do extract.erofs (preservando capabilities=0x...),
@@ -191,14 +200,15 @@ do_unpack() {
   while [ "$OUT" != "/" ] && [ "${OUT%/}" != "$OUT" ]; do OUT="${OUT%/}"; done
   RAW="$(to_raw "$IMG")"
   FS="$(detect_fs "$RAW")"
-  info "$NAME: sistema de arquivos detectado = $FS"
+  THREADS="$(detect_threads)"
+  info "$NAME: sistema de arquivos detectado = $FS (threads=$THREADS)"
   printf 'ROMTOOL_FS=%s\n' "$FS"
   mkdir -p "$OUT"
 
   case "$FS" in
     erofs)
       if command -v extract.erofs >/dev/null 2>&1; then
-        extract.erofs -i "$RAW" -x -o "$OUT" || die "extract.erofs falhou"
+        extract.erofs "-T$THREADS" -i "$RAW" -x -o "$OUT" || die "extract.erofs falhou"
       else
         need fsck.erofs
         fsck.erofs --extract="$OUT" "$RAW" || die "fsck.erofs falhou"
@@ -209,7 +219,7 @@ do_unpack() {
         mount -t ext4 -o loop,ro "$RAW" "$TMP/mnt" || die "mount falhou"
         cp -a "$TMP/mnt/." "$OUT/"; umount "$TMP/mnt"
       else
-        need debugfs      # sem root: rdump (perde uid/gid/xattr/rótulos)
+        need debugfs
         debugfs -R "rdump / $OUT" "$RAW" >/dev/null 2>&1 || die "debugfs rdump falhou"
       fi ;;
     f2fs)
@@ -354,6 +364,7 @@ do_pack() {
   [ -d "$SRC" ] || die "pasta não encontrada: $SRC"
   FORMAT=raw; MODE=ro; SIZE=""; SHRINK=0; COMP=lz4hc; LEVEL=8
   FSCONF=""; CTX=""; UUID=""; TS=1230768000; SRC_NAME=""
+  WORKERS="$(detect_threads)"
   PART="$(basename "$OUTIMG")"; PART="${PART%.img}"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -361,6 +372,7 @@ do_pack() {
       --rw) MODE=rw;; --ro) MODE=ro;;
       --size) SIZE="$2"; shift;; --shrink) SHRINK=1;;
       --comp) COMP="$2"; shift;; --level) LEVEL="$2"; shift;;
+      --workers) WORKERS="$2"; shift;;
       --fsconfig) FSCONF="$2"; shift;; --contexts) CTX="$2"; shift;;
       --uuid) UUID="$2"; shift;;
       --mountpoint) PART="$2"; shift;;
@@ -408,7 +420,7 @@ do_pack() {
     complete_fsconfig "$ORIGINAL_FSCONF" "$SRC" "$FS_PREFIX" "$SRC_NAME" "$FSCONF"
   else
     FSCONF="$TMP/fs_config"
-    info "gerando fs_config"
+    info "gerando fs_config em lote"
     gen_fsconfig "$SRC" "$FS_PREFIX" "$FSCONF" || die "falha ao gerar fs_config"
   fi
 
@@ -421,19 +433,21 @@ do_pack() {
       case "$COMP" in lz4hc|lz4|lzma) ;; *) die "compressor EROFS inválido: $COMP";; esac
       case "$LEVEL" in ''|*[!0-9]*) die "nível EROFS inválido: $LEVEL";; esac
       [ "$LEVEL" -le 9 ] || die "nível EROFS fora do intervalo 0..9: $LEVEL"
+      case "$WORKERS" in ''|*[!0-9]*) WORKERS=4 ;; esac
+      [ "$WORKERS" -lt 1 ] && WORKERS=1
       EXTRA=""
       [ -f "$CTX" ] && EXTRA="$EXTRA --file-contexts=$CTX"
       if [ -n "$UUID" ]; then
-        mkfs.erofs -z"$COMP,$LEVEL" -T "$TS" -U "$UUID" --mount-point="$MOUNT_ARG" \
+        mkfs.erofs --workers="$WORKERS" -z"$COMP,$LEVEL" -T "$TS" -U "$UUID" --mount-point="$MOUNT_ARG" \
           --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou"
       else
-        mkfs.erofs -z"$COMP,$LEVEL" -T "$TS" --mount-point="$MOUNT_ARG" \
+        mkfs.erofs --workers="$WORKERS" -z"$COMP,$LEVEL" -T "$TS" --mount-point="$MOUNT_ARG" \
           --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou"
       fi ;;
 
     ext4)
       need mke2fs e2fsdroid e2fsck
-      if [ -z "$SIZE" ]; then   # +8% de folga + 16 MiB para metadados/inodes
+      if [ -z "$SIZE" ]; then
         SIZE=$(( USED + USED/12 + 16*1024*1024 ))
       fi
       BLOCKS=$(( (SIZE + 4095) / 4096 ))
@@ -452,7 +466,7 @@ do_pack() {
 
     f2fs)
       need mkfs.f2fs sload_f2fs
-      [ -n "$SIZE" ] || SIZE=$(( USED + USED/4 + 96*1024*1024 ))  # f2fs exige mais folga
+      [ -n "$SIZE" ] || SIZE=$(( USED + USED/4 + 96*1024*1024 ))
       SIZE=$(( (SIZE + 4095) / 4096 * 4096 ))
       : > "$RAWOUT"; dd if=/dev/zero of="$RAWOUT" bs=1 count=0 seek="$SIZE" 2>/dev/null
       mkfs.f2fs -f -l "$F2FS_LABEL" -O extra_attr,inode_checksum,sb_checksum,project_quota \
@@ -471,9 +485,6 @@ do_pack() {
 }
 
 # ---------- VBMETA ---------------------------------------------------------
-# Cabeçalho AVB: "AVB0" no início; campo "flags" (uint32 big-endian) em 120..123.
-#   bit0 (0x01) = HASHTREE_DISABLED     -> desativa dm-verity
-#   bit1 (0x02) = VERIFICATION_DISABLED -> desativa a verificação
 do_vbmeta() {
   KIND="$1"; shift
   case "$KIND" in verity) ADD=1;; verification) ADD=2;; both) ADD=3;; *) die "use verity|verification|both";; esac
