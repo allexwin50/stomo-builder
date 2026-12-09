@@ -880,7 +880,18 @@ class StomoEngine(private val context: Context) {
                     "Filesystem desconhecido ao compilar $partition."
                 )
             }
-            if (fsType == FsType.EROFS && fileContexts == null) {
+            val preserveSystemMetadata = partition == "system_a" && source.fsType == FsType.EROFS
+            val sourceMetadataDir = File(extractedDir, "$partitionName.romtool-metadata")
+            val sourceFsConfig = File(sourceMetadataDir, "${partition}_fs_config")
+            val sourceFileContexts = File(sourceMetadataDir, "${partition}_file_contexts")
+            if (preserveSystemMetadata && !sourceFsConfig.isFile) {
+                throw IllegalStateException("fs_config original de system_a.img não encontrado.")
+            }
+            if (preserveSystemMetadata && !sourceFileContexts.isFile) {
+                throw IllegalStateException("file_contexts original de system_a.img não encontrado.")
+            }
+            val imageFileContexts = if (preserveSystemMetadata) sourceFileContexts else fileContexts
+            if (fsType == FsType.EROFS && imageFileContexts == null) {
                 throw IllegalStateException("Arquivo de contextos SELinux ausente para $partition.")
             }
             val packArguments = mutableListOf(
@@ -913,7 +924,11 @@ class StomoEngine(private val context: Context) {
                 )
                 source.erofsUuid?.let { packArguments += listOf("--uuid", it) }
             }
-            fileContexts?.let { packArguments += listOf("--contexts", it.absolutePath) }
+            if (preserveSystemMetadata) {
+                packArguments += listOf("--fsconfig", sourceFsConfig.absolutePath)
+                onLog("[METADADOS] Reutilizando fs_config e file_contexts originais de system_a.img.")
+            }
+            imageFileContexts?.let { packArguments += listOf("--contexts", it.absolutePath) }
             runRomTool(packArguments, onLog)
 
             if (!rawImage.isFile || rawImage.length() == 0L || rawImage.length() % 4096L != 0L) {
