@@ -22,9 +22,10 @@
 #   --size <bytes>             tamanho ext4/f2fs; sem isso, dimensiona pelo conteúdo
 #   --shrink                   ext4: reduz a imagem ao mínimo (resize2fs -M)
 #   --comp <lz4hc|lz4|lzma>    erofs: algoritmo (padrão: lz4hc)
-#   --level <0-9>              erofs: nível de compressão (padrão: 9)
+#   --level <0-9>              erofs: nível de compressão (padrão: 8)
 #   --fsconfig <arquivo>       fs_config (uid gid modo) já pronto
 #   --contexts <arquivo>       file_contexts para rótulos SELinux
+#   --uuid <uuid>              erofs: UUID da imagem de origem
 #   --mountpoint <nome>        nome da partição (padrão: nome do arquivo de saída)
 #   --ts <epoch>               timestamp fixo (padrão: 1230768000)
 
@@ -70,14 +71,31 @@ gen_fsconfig() {  # <pasta> <nome_particao> <saida>
     find . -mindepth 1 -print | sed 's|^\./||' | while IFS= read -r p; do
       [ -n "$p" ] || continue
       set -f
-      stat_values="$(stat -c '%u %g %a' "$p" 2>/dev/null)" || stat_values="0 0 755"
+      stat_values="$(stat -c '%u %g %a' "$p" 2>/dev/null)" || {
+        echo "ERRO: não foi possível ler proprietário e permissões de $p" >&2
+        exit 1
+      }
       set -- $stat_values
-      uid="${1:-0}"
-      gid="${2:-0}"
-      mode="${3:-755}"
+      [ "$#" -eq 3 ] || {
+        echo "ERRO: metadados inválidos para $p: $stat_values" >&2
+        exit 1
+      }
+      uid="$1"
+      gid="$2"
+      mode="$3"
+      case "$uid" in ''|*[!0-9]*)
+        echo "ERRO: UID inválido para $p: $uid" >&2
+        exit 1 ;;
+      esac
+      case "$gid" in ''|*[!0-9]*)
+        echo "ERRO: GID inválido para $p: $gid" >&2
+        exit 1 ;;
+      esac
       case "$mode" in
         755|775|777|700|750|711|555|444|000) mode="0$mode" ;;
-        *[!0-9]*) mode="0755" ;;
+        ''|*[!0-9]*)
+          echo "ERRO: permissões inválidas para $p: $mode" >&2
+          exit 1 ;;
         *) mode="0$mode" ;;
       esac
       printf '/%s/%s %s %s %s\n' "$partition" "$p" "$uid" "$gid" "$mode"
@@ -90,6 +108,7 @@ do_unpack() {
   NAME="$(basename "$IMG")"; NAME="${NAME%.img}"
   MOUNT_POINT="${3:-$NAME}"
   OUT="${2:-$(dirname "$IMG")/$NAME}"
+  while [ "$OUT" != "/" ] && [ "${OUT%/}" != "$OUT" ]; do OUT="${OUT%/}"; done
   RAW="$(to_raw "$IMG")"
   FS="$(detect_fs "$RAW")"
   info "$NAME: sistema de arquivos detectado = $FS"
@@ -125,6 +144,22 @@ do_unpack() {
     # EROFS tools can wrap the extracted tree in either the logical mountpoint
     # or the image's physical partition name (for example, product_a).
     if [ "$FS" = "erofs" ]; then
+      # Keep extractor-generated filesystem metadata outside the partition tree.
+      META_DIR="${OUT%/}.romtool-metadata"
+      MOVED_METADATA=0
+      for META_TYPE in file_contexts fs_config fs_options; do
+        META_FILE="$OUT/config/${NAME}_${META_TYPE}"
+        if [ -f "$META_FILE" ]; then
+          mkdir -p "$META_DIR" || die "falha ao criar diretório de metadados EROFS"
+          mv -f "$META_FILE" "$META_DIR/" || die "falha ao preservar metadados EROFS"
+          MOVED_METADATA=1
+        fi
+      done
+      if [ "$MOVED_METADATA" = 1 ] && [ -d "$OUT/config" ] &&
+        [ -z "$(find "$OUT/config" -mindepth 1 -print -quit)" ]; then
+        rmdir "$OUT/config" || die "falha ao remover diretório de metadados EROFS vazio"
+      fi
+
       WRAPPED_ROOT=""
       if [ -d "$OUT/$MOUNT_POINT" ]; then
         WRAPPED_ROOT="$OUT/$MOUNT_POINT"
@@ -132,8 +167,20 @@ do_unpack() {
         WRAPPED_ROOT="$OUT/$NAME"
       fi
       if [ -n "$WRAPPED_ROOT" ]; then
-        cp -a "$WRAPPED_ROOT"/. "$OUT"/ || die "falha ao normalizar a raiz extraída"
-        rm -rf "$WRAPPED_ROOT"
+        OTHER_ENTRY="$(find "$OUT" -mindepth 1 -maxdepth 1 ! -path "$WRAPPED_ROOT" -print -quit)"
+        if [ -z "$OTHER_ENTRY" ]; then
+          STAGED_ROOT="${OUT%/}.romtool-root.$$"
+          if [ -e "$STAGED_ROOT" ] || [ -L "$STAGED_ROOT" ]; then
+            die "caminho temporário de normalização já existe: $STAGED_ROOT"
+          fi
+          mv "$WRAPPED_ROOT" "$STAGED_ROOT" ||
+            die "falha ao preparar a raiz EROFS para normalização"
+          cp -a "$STAGED_ROOT"/. "$OUT"/ ||
+            die "falha ao normalizar a raiz extraída; conteúdo preservado em $STAGED_ROOT"
+          rm -rf "$STAGED_ROOT" || die "falha ao remover raiz EROFS temporária"
+        else
+          info "mantendo diretório $WRAPPED_ROOT: a extração também contém conteúdo na raiz"
+        fi
       fi
     fi
   info "extraído em: $OUT"
@@ -173,11 +220,28 @@ do_validate_boot() {
     esac
   done
 
-  ( cd "$DIR" && find . -mindepth 1 -print | sort ) > "$TMP/source.manifest"
-  ( cd "$VERIFY" && find . -mindepth 1 -print | sort ) > "$TMP/image.manifest"
+  ( cd "$DIR" && find . -mindepth 1 ! -type d -print | LC_ALL=C sort ) > "$TMP/source.manifest"
+  ( cd "$VERIFY" && find . -mindepth 1 ! -type d -print | LC_ALL=C sort ) > "$TMP/image.manifest"
   if ! cmp -s "$TMP/source.manifest" "$TMP/image.manifest"; then
-    die "conteúdo da imagem $(basename "$IMG") difere da árvore de origem"
+    MISSING_COUNT="$(LC_ALL=C comm -23 "$TMP/source.manifest" "$TMP/image.manifest" | wc -l | tr -d ' ')"
+    EXTRA_COUNT="$(LC_ALL=C comm -13 "$TMP/source.manifest" "$TMP/image.manifest" | wc -l | tr -d ' ')"
+    LC_ALL=C comm -23 "$TMP/source.manifest" "$TMP/image.manifest" | head -n 10 |
+      while IFS= read -r ENTRY; do echo "ERRO: caminho ausente na imagem: $ENTRY" >&2; done
+    LC_ALL=C comm -13 "$TMP/source.manifest" "$TMP/image.manifest" | head -n 10 |
+      while IFS= read -r ENTRY; do echo "ERRO: caminho extra na imagem: $ENTRY" >&2; done
+    die "conteúdo da imagem $(basename "$IMG") difere da árvore de origem ($MISSING_COUNT ausente(s), $EXTRA_COUNT extra(s))"
   fi
+
+  ( cd "$DIR" && find . -mindepth 1 -type d -print | LC_ALL=C sort ) > "$TMP/source.directories"
+  while IFS= read -r ENTRY; do
+    SOURCE="$DIR/$ENTRY"
+    IMAGE_ENTRY="$VERIFY/$ENTRY"
+    [ -d "$IMAGE_ENTRY" ] || continue
+    SOURCE_META="$(stat -c '%u:%g:%a' "$SOURCE")"
+    IMAGE_META="$(stat -c '%u:%g:%a' "$IMAGE_ENTRY")"
+    [ "$SOURCE_META" = "$IMAGE_META" ] ||
+      die "proprietário ou permissões alterados após recompilação: $ENTRY ($SOURCE_META != $IMAGE_META)"
+  done < "$TMP/source.directories"
 
   while IFS= read -r ENTRY; do
     SOURCE="$DIR/$ENTRY"
@@ -211,8 +275,8 @@ do_validate_boot() {
 do_pack() {
   SRC="$1"; FST="$2"; OUTIMG="$3"; shift 3
   [ -d "$SRC" ] || die "pasta não encontrada: $SRC"
-  FORMAT=raw; MODE=ro; SIZE=""; SHRINK=0; COMP=lz4hc; LEVEL=9
-  FSCONF=""; CTX=""; TS=1230768000
+  FORMAT=raw; MODE=ro; SIZE=""; SHRINK=0; COMP=lz4hc; LEVEL=8
+  FSCONF=""; CTX=""; UUID=""; TS=1230768000
   PART="$(basename "$OUTIMG")"; PART="${PART%.img}"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -221,22 +285,46 @@ do_pack() {
       --size) SIZE="$2"; shift;; --shrink) SHRINK=1;;
       --comp) COMP="$2"; shift;; --level) LEVEL="$2"; shift;;
       --fsconfig) FSCONF="$2"; shift;; --contexts) CTX="$2"; shift;;
+      --uuid) UUID="$2"; shift;;
       --mountpoint) PART="$2"; shift;; --ts) TS="$2"; shift;;
       *) die "opção desconhecida: $1";;
     esac; shift
   done
+  if [ -n "$UUID" ]; then
+    case "$UUID" in
+      ????????-????-????-????-????????????) ;;
+      *) die "UUID EROFS inválido: $UUID" ;;
+    esac
+    UUID_HEX="$(printf '%s' "$UUID" | tr -d '-')"
+    [ "${#UUID_HEX}" -eq 32 ] || die "UUID EROFS inválido: $UUID"
+    case "$UUID_HEX" in
+      *[!0-9a-fA-F]*) die "UUID EROFS inválido: $UUID" ;;
+    esac
+  fi
 
-  [ -n "$FSCONF" ] || { FSCONF="$TMP/fs_config"; info "gerando fs_config"; gen_fsconfig "$SRC" "$PART" "$FSCONF"; }
+  [ -n "$FSCONF" ] || {
+    FSCONF="$TMP/fs_config"
+    info "gerando fs_config"
+    gen_fsconfig "$SRC" "$PART" "$FSCONF" || die "falha ao gerar fs_config"
+  }
   USED=$(du -sb "$SRC" | awk '{print $1}')
   RAWOUT="$TMP/out.img"
 
   case "$FST" in
     erofs)
       need mkfs.erofs
+      case "$COMP" in lz4hc|lz4|lzma) ;; *) die "compressor EROFS inválido: $COMP";; esac
+      case "$LEVEL" in ''|*[!0-9]*) die "nível EROFS inválido: $LEVEL";; esac
+      [ "$LEVEL" -le 9 ] || die "nível EROFS fora do intervalo 0..9: $LEVEL"
       EXTRA=""
       [ -f "$CTX" ] && EXTRA="$EXTRA --file-contexts=$CTX"
-      mkfs.erofs -z"$COMP,$LEVEL" -T "$TS" --mount-point="/$PART" \
-        --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou" ;;
+      if [ -n "$UUID" ]; then
+        mkfs.erofs -z"$COMP,$LEVEL" -T "$TS" -U "$UUID" --mount-point="/$PART" \
+          --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou"
+      else
+        mkfs.erofs -z"$COMP,$LEVEL" -T "$TS" --mount-point="/$PART" \
+          --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou"
+      fi ;;
 
     ext4)
       need mke2fs e2fsdroid e2fsck
