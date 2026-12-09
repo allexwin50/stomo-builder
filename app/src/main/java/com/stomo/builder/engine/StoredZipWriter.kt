@@ -6,13 +6,15 @@ import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
+private const val STORED_ZIP_BUFFER_BYTES = 4 * 1024 * 1024
+
 internal fun writeStoredZipDirectory(
     sourceDir: File,
     zipFile: File,
     checkCancellation: () -> Unit
 ) {
-    val buffer = ByteArray(256 * 1024)
-    ZipOutputStream(FileOutputStream(zipFile).buffered()).use { zip ->
+    val buffer = ByteArray(STORED_ZIP_BUFFER_BYTES)
+    ZipOutputStream(FileOutputStream(zipFile).buffered(STORED_ZIP_BUFFER_BYTES)).use { zip ->
         sourceDir.walkTopDown().filter { it.isFile }.forEach { file ->
             checkCancellation()
             val size = file.length()
@@ -25,7 +27,6 @@ internal fun writeStoredZipDirectory(
                     crc.update(buffer, 0, count)
                 }
             }
-
             val entry = ZipEntry(file.relativeTo(sourceDir).path).apply {
                 method = ZipEntry.STORED
                 this.size = size
