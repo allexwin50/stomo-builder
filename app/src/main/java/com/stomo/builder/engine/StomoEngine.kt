@@ -315,10 +315,9 @@ class StomoEngine(private val context: Context) {
             onLog(
                 "[INFO] Filesystem de saída: ${options.outputFilesystem.name}; " +
                     if (options.outputFilesystem == OutputFilesystem.AUTOMATIC) {
-                        "cada imagem selecionada manterá o formato detectado."
+                        "as quatro imagens manterão o formato detectado."
                     } else {
-                        "as imagens selecionadas serão convertidas para ${options.outputFilesystem.name}; " +
-                            "as desmarcadas serão omitidas do ZIP."
+                        "as quatro imagens serão convertidas para ${options.outputFilesystem.name}."
                     }
             )
             val fileContexts = prepareFileContexts(
@@ -382,7 +381,7 @@ class StomoEngine(private val context: Context) {
             }
             val firmwareDir = flashXml.parentFile
 
-            onLog(">>> [9/11] Recompilando as imagens selecionadas...")
+            onLog(">>> [9/11] Recompilando as quatro imagens...")
             val rebuiltPartitionSizes = compilePartitionImages(
                 partitionTypes = partitionTypes,
                 options = options,
