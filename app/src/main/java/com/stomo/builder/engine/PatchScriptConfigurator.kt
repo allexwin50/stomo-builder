@@ -7,20 +7,12 @@ internal object PatchScriptConfigurator {
     fun configure(source: String, options: BuildOptions, baseDir: File): String {
         val values = linkedMapOf(
             "BASE_DIR" to baseDir.absolutePath,
-            "HEAP_SERVICES" to "-Xmx512m",
-            "HEAP_FRAMEWORK" to "-Xmx768m",
             "PATCH_CAPTURA_TELA" to flag(options.patchScreenCapture),
             "PATCH_GAMES_SPOOF" to flag(options.patchGamesSpoof),
             "PATCH_DOWNGRADE" to flag(options.patchDowngrade),
             "PATCH_ASSINATURA" to flag(options.patchSignatureInstall),
-            "PATCH_ASSINATURA_FRAMEWORK" to "0",
             "PATCH_CONFIANCA_RUNTIME" to flag(options.patchRuntimeTrust),
-            "BYPASS_PACKAGES" to "",
-            "PATCH_REINSTALL_SIG_AUTO" to flag(options.patchReinstallAuto),
-            "LIMPAR_CACHE_COMPILADA" to "0",
-            "LIMPAR_CACHE_FRAMEWORK" to "0",
-            "EXCLUDE_CAPTURA" to "motorola/wrap/",
-            "MODO_CHECK" to "0"
+            "PATCH_REINSTALL_SIG_AUTO" to flag(options.patchReinstallAuto)
         )
 
         var configured = source
