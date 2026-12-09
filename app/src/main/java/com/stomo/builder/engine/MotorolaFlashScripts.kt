@@ -122,11 +122,14 @@ object MotorolaFlashScripts {
         partitionSizes: Map<String, Long>,
         onLog: (String) -> Unit
     ): String = buildString {
-        steps.filterNot(::isSuperFlash).forEach { appendCommand(this, it, onLog) }
+        steps.filterNot { isSuperFlash(it) || isRebuiltPartitionStep(it) }
+            .forEach { appendCommand(this, it, onLog) }
         appendLine("fastboot reboot fastboot")
-        val partitionSizesBySlot = rebuiltPartitions.map { partition ->
-            val size = partitionSizes[partition]
-                ?: throw IllegalArgumentException("Tamanho da imagem rebuilt/$partition.img ausente.")
+        require(partitionSizes.keys.all { it in rebuiltPartitions }) {
+            "A lista de imagens recompiladas contém uma partição desconhecida."
+        }
+        val partitionSizesBySlot = rebuiltPartitions.mapNotNull { partition ->
+            val size = partitionSizes[partition] ?: return@mapNotNull null
             require(size > 0L && size % 4096L == 0L) {
                 "Tamanho inválido para a imagem rebuilt/$partition.img: $size bytes."
             }
@@ -157,6 +160,16 @@ object MotorolaFlashScripts {
         step.operation == "flash" &&
             (step.partition.equals("super", ignoreCase = true) ||
                 step.filename.orEmpty().substringAfterLast('/').startsWith("super.img"))
+
+    private fun isRebuiltPartitionStep(step: MotorolaFlashStep): Boolean {
+        if (step.operation != "flash" && step.operation != "erase") return false
+        val partition = step.partition.orEmpty().substringAfterLast('/')
+            .removeSuffix("_a").removeSuffix("_b")
+        val filename = step.filename.orEmpty().substringAfterLast('/')
+            .removeSuffix(".img").removeSuffix("_a").removeSuffix("_b")
+        return partition in rebuiltPartitions ||
+            (step.operation == "flash" && filename in rebuiltPartitions)
+    }
 
     private fun appendCommand(
         output: StringBuilder,

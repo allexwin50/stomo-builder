@@ -40,6 +40,10 @@ data class BuildOptions(
     val erofsLevel: Int = 8,
     val imageContainerFormat: ImageContainerFormat = ImageContainerFormat.SPARSE,
     val imageSizeMode: ImageSizeMode = ImageSizeMode.AUTOMATIC,
+    val rebuildProductImage: Boolean = true,
+    val rebuildSystemImage: Boolean = true,
+    val rebuildSystemExtImage: Boolean = true,
+    val rebuildVendorImage: Boolean = true,
     val ext4ReadOnly: Boolean = true,
     val ext4Shrink: Boolean = false,
     val maintainer: String = "",
@@ -76,4 +80,12 @@ data class BuildOptions(
         "OPT_XML_GAMES" to if (optXmlGames) "1" else "0",
         "OPT_REMOVE_OEMCRYPTO" to if (optRemoveOemCrypto) "1" else "0"
     )
+
+    fun shouldRebuildImage(partition: String): Boolean = when (partition.removeSuffix("_a")) {
+        "product" -> rebuildProductImage
+        "system" -> rebuildSystemImage
+        "system_ext" -> rebuildSystemExtImage
+        "vendor" -> rebuildVendorImage
+        else -> throw IllegalArgumentException("Unknown image partition: $partition")
+    }
 }

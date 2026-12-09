@@ -315,14 +315,16 @@ class StomoEngine(private val context: Context) {
             onLog(
                 "[INFO] Filesystem de saída: ${options.outputFilesystem.name}; " +
                     if (options.outputFilesystem == OutputFilesystem.AUTOMATIC) {
-                        "cada partição manterá o formato detectado."
+                        "cada imagem selecionada manterá o formato detectado."
                     } else {
-                        "as quatro partições serão convertidas para ${options.outputFilesystem.name}."
+                        "as imagens selecionadas serão convertidas para ${options.outputFilesystem.name}; " +
+                            "as desmarcadas serão omitidas do ZIP."
                     }
             )
             val fileContexts = prepareFileContexts(
-                required = partitionTypes.values.any {
-                    resolveOutputFilesystem(it.fsType, options.outputFilesystem) == FsType.EROFS
+                required = partitionTypes.any { (partition, source) ->
+                    options.shouldRebuildImage(partition) &&
+                        resolveOutputFilesystem(source.fsType, options.outputFilesystem) == FsType.EROFS
                 },
                 onLog = onLog
             )
@@ -380,7 +382,7 @@ class StomoEngine(private val context: Context) {
             }
             val firmwareDir = flashXml.parentFile
 
-            onLog(">>> [9/11] Recompilando as quatro imagens nos formatos selecionados...")
+            onLog(">>> [9/11] Recompilando as imagens selecionadas...")
             val rebuiltPartitionSizes = compilePartitionImages(
                 partitionTypes = partitionTypes,
                 options = options,
@@ -391,9 +393,14 @@ class StomoEngine(private val context: Context) {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val archiveMetadata = RomArchiveNaming.createMetadata(
                 buildPropFile = File(extractedDir, "product/etc/build.prop"),
-                filesystemTypes = partitionTypes.values.map {
-                    resolveOutputFilesystem(it.fsType, options.outputFilesystem)
-                },
+                filesystemTypes = partitionTypes.filter { (partition, _) ->
+                    options.shouldRebuildImage(partition)
+                }.map { (partition, source) ->
+                    resolveOutputFilesystem(
+                        source.fsType,
+                        options.outputFilesystem
+                    )
+                }.ifEmpty { partitionTypes.values.map { it.fsType } },
                 timestamp = timestamp,
                 maintainer = options.maintainer
             )
@@ -854,6 +861,17 @@ class StomoEngine(private val context: Context) {
             val outputImage = File(firmwareDir, imageName)
             rawImage.delete()
             outputImage.delete()
+            if (outputImage.exists()) {
+                throw IllegalStateException("Não foi possível remover a imagem anterior ${outputImage.name}.")
+            }
+
+            if (!options.shouldRebuildImage(partition)) {
+                onLog("[INFO] ${outputImage.name} omitida do ZIP conforme a seleção.")
+                if (partition != "product_a") {
+                    deleteWorkspacePath(partitionDir, onLog)
+                }
+                continue
+            }
 
             val filesystemName = when (fsType) {
                 FsType.EROFS -> "erofs"

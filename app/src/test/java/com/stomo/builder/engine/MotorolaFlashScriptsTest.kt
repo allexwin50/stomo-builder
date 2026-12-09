@@ -91,4 +91,43 @@ class MotorolaFlashScriptsTest {
             commands
         )
     }
+
+    @Test
+    fun emitsOnlySelectedLogicalPartitionCommandsAndImages() {
+        val plan = MotorolaFlashPlan(
+            listOf(
+                MotorolaFlashStep("flash", "boot", "boot.img", null),
+                MotorolaFlashStep("flash", "super", "super.img_sparsechunk.0", null),
+                MotorolaFlashStep("flash", "system", "system.img", null),
+                MotorolaFlashStep("erase", "vendor_a", null, null)
+            )
+        )
+        val commands = MotorolaFlashScripts.renderCommands(
+            plan.steps,
+            mapOf("system" to 819_200_000L)
+        ) {}
+
+        assertTrue(commands.contains("fastboot delete-logical-partition system_a"))
+        assertTrue(commands.contains("fastboot create-logical-partition system_b 819200000"))
+        assertTrue(commands.contains("fastboot flash system system.img"))
+        assertEquals(1, commands.lineSequence().count { it == "fastboot flash system system.img" })
+        assertFalse(commands.contains("product.img"))
+        assertFalse(commands.contains("fastboot flash super"))
+        assertTrue(commands.contains("fastboot flash boot boot.img"))
+        assertFalse(commands.contains("fastboot delete-logical-partition product_a"))
+        assertFalse(commands.contains("fastboot erase vendor_a"))
+        assertFalse(commands.contains("fastboot delete-logical-partition vendor_a"))
+    }
+
+    @Test
+    fun emitsNoLogicalPartitionOperationsWhenNoImageIsSelected() {
+        val commands = MotorolaFlashScripts.renderCommands(
+            emptyList(),
+            emptyMap()
+        ) {}
+
+        assertFalse(commands.contains("logical-partition"))
+        assertFalse(commands.contains("fastboot flash system"))
+        assertTrue(commands.contains("fastboot reboot"))
+    }
 }
