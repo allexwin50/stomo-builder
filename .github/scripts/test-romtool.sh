@@ -1,42 +1,3 @@
-# Adicione ao final de .github/scripts/test-romtool.sh
-# Garante regressão para System-as-Root (SAR) em EROFS, EXT4 e F2FS + preservação de capabilities.
-
-SAR_SRC="$TEST_ROOT/sar_system"
-mkdir -p "$SAR_SRC/system/bin" "$SAR_SRC/apex"
-printf 'ro.build.version.release=15\n' > "$SAR_SRC/system/build.prop"
-printf '#!/system/bin/sh\n' > "$SAR_SRC/system/bin/init"
-printf 'bin' > "$SAR_SRC/system/bin/run-as"
-printf 'new' > "$SAR_SRC/system/bin/stomo_addon"
-ln -s /system/bin/init "$SAR_SRC/init"
-chmod 0755 "$SAR_SRC/system/bin/init"
-chmod 0750 "$SAR_SRC/system/bin/run-as"
-
-ORIG_FSCONF="$TEST_ROOT/system_a_fs_config"
-cat > "$ORIG_FSCONF" <<'EOF'
-/ 0 0 0755
-system_a 0 0 0755
-system_a/system/bin/run-as 0 2000 0750 capabilities=0xc0
-EOF
-
-# 1) SAR EROFS: deve passar --mount-point=/ (sem barra dupla) e preservar capabilities=0xc0 sem prefixo system_a/
-TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
-  sh "$ROMTOOL" pack "$SAR_SRC" erofs "$TEST_ROOT/system-sar.img" \
-    --raw --mountpoint system --source-name system_a --fsconfig "$ORIG_FSCONF" >/dev/null
-
-sar_erofs_call="$(grep '^mkfs.erofs .*system-sar' "$TEST_CALLS" || tail -n 1 "$TEST_CALLS")"
-grep -Fq -- '--mount-point=/ ' <<< "$sar_erofs_call" || grep -Fq -- '--mount-point=/' <<< "$sar_erofs_call"
-if grep -Fq -- '--mount-point=/system' <<< "$sar_erofs_call" || grep -Fq -- '--mount-point=//' <<< "$sar_erofs_call"; then
-  echo "[ERRO] SAR system.img recebeu mountpoint incorreto: $sar_erofs_call" >&2
-  exit 1
-fi
-
-# 2) SAR EXT4: mke2fs deve usar -L / -M / e e2fsdroid deve usar -a /
-TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
-  sh "$ROMTOOL" pack "$SAR_SRC" ext4 "$TEST_ROOT/system-sar-ext4.img" \
-    --raw --ro --mountpoint / --size 16777216 >/dev/null
-
-grep -q '^mke2fs .* -L / -M / ' "$TEST_CALLS"
-grep -q '^e2fsdroid .* -a / ' "$TEST_CALLS"
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -180,6 +141,14 @@ mount_name="${mount_point#/}"
 test -n "$fsconfig"
 if [ "${TEST_EXPECT_FS_CONFIG:-0}" = 1 ]; then
   grep -Fxq '/system/bin/init 0 0 0750 capabilities=0x1' "$fsconfig"
+elif [ "${TEST_EXPECT_SAR_CAP:-0}" = 1 ]; then
+  grep -Fxq "/ 0 0 0755" "$fsconfig"
+  grep -Fxq "/system/bin/run-as 0 2000 0750 capabilities=0xc0" "$fsconfig"
+  grep -Eq "^/system/bin/stomo_addon [0-9]+ [0-9]+ 0644$" "$fsconfig"
+  if grep -Fq "/system_a/" "$fsconfig" || grep -Fq "//" "$fsconfig"; then
+    echo "[ERRO] fs_config SAR contém prefixo system_a/ ou barra dupla." >&2
+    exit 1
+  fi
 else
   grep -Fq ' 0 0 ' "$fsconfig"
   grep -Fxq "/ 0 0 0755" "$fsconfig"
@@ -220,7 +189,9 @@ for arg do
   previous="$arg"
 done
 grep -Fxq '/ 0 0 0755' "$fsconfig"
-grep -Fxq '/packed-ext4 0 0 0755' "$fsconfig"
+if [ "${TEST_SKIP_PACKED_PREFIX:-0}" != 1 ]; then
+  grep -Fxq '/packed-ext4 0 0 0755' "$fsconfig"
+fi
 source=""
 image=""
 previous=""
@@ -254,7 +225,9 @@ for arg do
   previous="$arg"
 done
 grep -Fxq '/ 0 0 0755' "$fsconfig"
-grep -Fxq '/packed-f2fs 0 0 0755' "$fsconfig"
+if [ "${TEST_SKIP_PACKED_PREFIX:-0}" != 1 ]; then
+  grep -Fxq '/packed-f2fs 0 0 0755' "$fsconfig"
+fi
 source=""
 image=""
 previous=""
@@ -351,7 +324,7 @@ TEST_EXPECT_FS_CONFIG=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
   sh "$ROMTOOL" pack "$TEST_ROOT/source" erofs "$TEST_ROOT/fsconfig-preserved.img" \
     --raw --mountpoint system --fsconfig "$original_fs_config" \
     --contexts "$original_file_contexts" >/dev/null
-grep -Fq -- "--fs-config-file=$original_fs_config" "$TEST_CALLS"
+grep -Eq -- "--fs-config-file=.*/fs_config\.complete" "$TEST_CALLS"
 grep -Fq -- "--file-contexts=$original_file_contexts" "$TEST_CALLS"
 
 erofs_uuid="6ba9d6bf-a19e-5366-a66d-6f12f49f99eb"
@@ -493,4 +466,45 @@ ROMTOOL_NO_BACKUP=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
 test ! -e "$vbmeta.bak"
 test "$(od -An -tu1 -j123 -N1 "$vbmeta" | tr -d ' ')" = 3
 
-echo "[OK] romtool.sh detect, unpack, pack EROFS/EXT4/F2FS and VBMeta passed."
+
+SAR_SRC="$TEST_ROOT/sar_system"
+mkdir -p "$SAR_SRC/system/bin" "$SAR_SRC/apex"
+printf 'ro.build.version.release=15\n' > "$SAR_SRC/system/build.prop"
+printf '#!/system/bin/sh\n' > "$SAR_SRC/system/bin/init"
+printf 'bin' > "$SAR_SRC/system/bin/run-as"
+printf 'new' > "$SAR_SRC/system/bin/stomo_addon"
+ln -s /system/bin/init "$SAR_SRC/init"
+chmod 0755 "$SAR_SRC/system/bin/init"
+chmod 0750 "$SAR_SRC/system/bin/run-as"
+chmod 0644 "$SAR_SRC/system/bin/stomo_addon"
+
+SAR_ORIG_FSCONF="$TEST_ROOT/system_a_fs_config"
+cat > "$SAR_ORIG_FSCONF" <<'EOF'
+/ 0 0 0755
+system_a 0 0 0755
+system_a/system/bin/run-as 0 2000 0750 capabilities=0xc0
+EOF
+
+TEST_EXPECT_SAR_CAP=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" pack "$SAR_SRC" erofs "$TEST_ROOT/system-sar.img" \
+    --raw --mountpoint system --source-name system_a --fsconfig "$SAR_ORIG_FSCONF" >/dev/null
+
+sar_erofs_call="$(grep '^mkfs.erofs ' "$TEST_CALLS" | tail -n 1)"
+grep -Fq -- "--mount-point=/ " <<< "$sar_erofs_call"
+if grep -Fq -- "--mount-point=/system" <<< "$sar_erofs_call" || grep -Fq -- "--mount-point=//" <<< "$sar_erofs_call"; then
+  echo "[ERRO] SAR system.img recebeu mountpoint incorreto: $sar_erofs_call" >&2
+  exit 1
+fi
+
+TEST_SKIP_PACKED_PREFIX=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" pack "$SAR_SRC" ext4 "$TEST_ROOT/system-sar-ext4.img" \
+    --raw --ro --mountpoint / --size 16777216 >/dev/null
+grep -q '^mke2fs .* -L / -M / ' "$TEST_CALLS"
+grep -q '^e2fsdroid .* -a / ' "$TEST_CALLS"
+
+TEST_SKIP_PACKED_PREFIX=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" pack "$SAR_SRC" f2fs "$TEST_ROOT/system-sar-f2fs.img" \
+    --raw --mountpoint / --size 16777216 >/dev/null
+grep -q '^sload_f2fs .* -t / ' "$TEST_CALLS"
+
+echo "[OK] romtool.sh detect, unpack, pack EROFS/EXT4/F2FS, SAR and VBMeta passed."
