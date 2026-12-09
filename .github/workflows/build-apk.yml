@@ -100,6 +100,11 @@ jobs:
           test "$(grep -c '^\[SUCESSO\]' "$TEST_ROOT/patch.log")" -eq 2
           unzip -tq "$WORK_DIR/system/framework/framework.jar"
           unzip -tq "$WORK_DIR/system/framework/services.jar"
+          for DEX in classes2.dex classes3.dex classes4.dex classes5.dex; do
+            cmp \
+              <(unzip -p extras/framework.jar "$DEX") \
+              <(unzip -p "$WORK_DIR/system/framework/framework.jar" "$DEX")
+          done
 
       - name: Convert latest Apktool to Android DEX
         run: |
