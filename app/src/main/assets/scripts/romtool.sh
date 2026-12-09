@@ -22,7 +22,8 @@
 #   --size <bytes>             tamanho ext4/f2fs; sem isso, dimensiona pelo conteúdo
 #   --shrink                   ext4: reduz a imagem ao mínimo (resize2fs -M)
 #   --comp <lz4hc|lz4|lzma>    erofs: algoritmo (padrão: lz4hc)
-#   --level <0-9>              erofs: nível de compressão (padrão: 8)
+#   --level <0-9>              erofs: nível; f2fs: log de blocos por cluster (padrão: 8)
+#   --cluster-size <bytes>     erofs: tamanho do cluster (padrão: 16384, DNA Tools)
 #   --fsconfig <arquivo>       fs_config (uid gid modo) já pronto
 #   --contexts <arquivo>       file_contexts para rótulos SELinux
 #   --uuid <uuid>              erofs: UUID da imagem de origem
@@ -276,7 +277,7 @@ do_pack() {
   SRC="$1"; FST="$2"; OUTIMG="$3"; shift 3
   [ -d "$SRC" ] || die "pasta não encontrada: $SRC"
   FORMAT=raw; MODE=ro; SIZE=""; SHRINK=0; COMP=lz4hc; LEVEL=8
-  FSCONF=""; CTX=""; UUID=""; TS=1230768000
+  FSCONF=""; CTX=""; UUID=""; TS=1230768000; CLUSTER_SIZE=""
   PART="$(basename "$OUTIMG")"; PART="${PART%.img}"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -284,12 +285,16 @@ do_pack() {
       --rw) MODE=rw;; --ro) MODE=ro;;
       --size) SIZE="$2"; shift;; --shrink) SHRINK=1;;
       --comp) COMP="$2"; shift;; --level) LEVEL="$2"; shift;;
+      --cluster-size) CLUSTER_SIZE="$2"; shift;;
       --fsconfig) FSCONF="$2"; shift;; --contexts) CTX="$2"; shift;;
       --uuid) UUID="$2"; shift;;
       --mountpoint) PART="$2"; shift;; --ts) TS="$2"; shift;;
       *) die "opção desconhecida: $1";;
     esac; shift
   done
+  if [ "$FST" = "erofs" ] && [ -z "$CLUSTER_SIZE" ]; then
+    CLUSTER_SIZE=16384
+  fi
   if [ -n "$UUID" ]; then
     case "$UUID" in
       ????????-????-????-????-????????????) ;;
@@ -309,6 +314,12 @@ do_pack() {
   }
   USED=$(du -sb "$SRC" | awk '{print $1}')
   RAWOUT="$TMP/out.img"
+  if [ -n "$CLUSTER_SIZE" ] && [ "$FST" != "erofs" ]; then
+    die "--cluster-size só pode ser usado com EROFS"
+  fi
+  if [ "$FST" = "f2fs" ] && [ "$FORMAT" != "raw" ]; then
+    die "F2FS deve ser gerado em formato RAW"
+  fi
 
   case "$FST" in
     erofs)
@@ -316,13 +327,22 @@ do_pack() {
       case "$COMP" in lz4hc|lz4|lzma) ;; *) die "compressor EROFS inválido: $COMP";; esac
       case "$LEVEL" in ''|*[!0-9]*) die "nível EROFS inválido: $LEVEL";; esac
       [ "$LEVEL" -le 9 ] || die "nível EROFS fora do intervalo 0..9: $LEVEL"
+      MKFS_CLUSTER_ARGS=""
+      if [ -n "$CLUSTER_SIZE" ]; then
+        case "$CLUSTER_SIZE" in ''|*[!0-9]*) die "tamanho de cluster EROFS inválido: $CLUSTER_SIZE";; esac
+        [ "$CLUSTER_SIZE" -ge 4096 ] && [ "$CLUSTER_SIZE" -le 1048576 ] ||
+          die "tamanho de cluster EROFS fora do intervalo 4096..1048576: $CLUSTER_SIZE"
+        [ $((CLUSTER_SIZE & (CLUSTER_SIZE - 1))) -eq 0 ] ||
+          die "tamanho de cluster EROFS deve ser potência de 2: $CLUSTER_SIZE"
+        MKFS_CLUSTER_ARGS="-C $CLUSTER_SIZE"
+      fi
       EXTRA=""
       [ -f "$CTX" ] && EXTRA="$EXTRA --file-contexts=$CTX"
       if [ -n "$UUID" ]; then
-        mkfs.erofs -z"$COMP,$LEVEL" -T "$TS" -U "$UUID" --mount-point="/$PART" \
+        mkfs.erofs -z"$COMP,$LEVEL" $MKFS_CLUSTER_ARGS -T "$TS" -U "$UUID" --mount-point="/$PART" \
           --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou"
       else
-        mkfs.erofs -z"$COMP,$LEVEL" -T "$TS" --mount-point="/$PART" \
+        mkfs.erofs -z"$COMP,$LEVEL" $MKFS_CLUSTER_ARGS -T "$TS" --mount-point="/$PART" \
           --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou"
       fi ;;
 
@@ -347,13 +367,15 @@ do_pack() {
 
     f2fs)
       need mkfs.f2fs sload_f2fs
+      case "$LEVEL" in ''|*[!0-9]*) die "nível de compressão F2FS inválido: $LEVEL";; esac
+      [ "$LEVEL" -le 9 ] || die "nível de compressão F2FS fora do intervalo 0..9: $LEVEL"
       [ -n "$SIZE" ] || SIZE=$(( USED + USED/4 + 96*1024*1024 ))  # f2fs exige mais folga
       SIZE=$(( (SIZE + 4095) / 4096 * 4096 ))
       : > "$RAWOUT"; dd if=/dev/zero of="$RAWOUT" bs=1 count=0 seek="$SIZE" 2>/dev/null
-      mkfs.f2fs -f -l "$PART" -O extra_attr,inode_checksum,sb_checksum,project_quota \
+      mkfs.f2fs -f -l "$PART" -O compression,extra_attr,inode_checksum,sb_checksum,project_quota \
         "$RAWOUT" >/dev/null 2>&1 || die "mkfs.f2fs falhou"
       CT=""; [ -f "$CTX" ] && CT="-s $CTX"
-      sload_f2fs -f "$SRC" -C "$FSCONF" $CT -T "$TS" -t "/$PART" "$RAWOUT" \
+      sload_f2fs -c -L "$LEVEL" -f "$SRC" -C "$FSCONF" $CT -T "$TS" -t "/$PART" "$RAWOUT" \
         || die "sload_f2fs falhou" ;;
 
     *) die "tipo inválido: $FST (use erofs, ext4 ou f2fs)";;

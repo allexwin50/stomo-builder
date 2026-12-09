@@ -31,6 +31,17 @@ enum class VbmetaPatchMode(val romtoolValue: String) {
     BOTH("both")
 }
 
+data class ImageRebuildSettings(
+    val outputFilesystem: OutputFilesystem,
+    val erofsCompression: ErofsCompression,
+    val erofsLevel: Int,
+    val imageContainerFormat: ImageContainerFormat,
+    val imageSizeMode: ImageSizeMode,
+    val ext4ReadOnly: Boolean,
+    val ext4Shrink: Boolean,
+    val erofsClusterSizeBytes: Int = 16 * 1024
+)
+
 internal fun sanitizeMaintainerName(value: String): String =
     value.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }
 
@@ -44,7 +55,7 @@ data class BuildOptions(
     val rebuildSystemImage: Boolean = true,
     val rebuildSystemExtImage: Boolean = true,
     val rebuildVendorImage: Boolean = true,
-    val ext4ReadOnly: Boolean = true,
+    val ext4ReadOnly: Boolean = false,
     val ext4Shrink: Boolean = false,
     val maintainer: String = "",
     val patchScreenCapture: Boolean = true,
@@ -65,6 +76,21 @@ data class BuildOptions(
 ) : Serializable {
     init {
         require(erofsLevel in 0..9) { "EROFS compression level must be between 0 and 9." }
+    }
+
+    fun imageSettingsFor(partition: String): ImageRebuildSettings {
+        require(partition.removeSuffix("_a") in setOf("product", "system", "system_ext", "vendor")) {
+            "Unknown image partition: $partition"
+        }
+        return ImageRebuildSettings(
+            outputFilesystem = outputFilesystem,
+            erofsCompression = erofsCompression,
+            erofsLevel = erofsLevel,
+            imageContainerFormat = imageContainerFormat,
+            imageSizeMode = imageSizeMode,
+            ext4ReadOnly = ext4ReadOnly,
+            ext4Shrink = ext4Shrink
+        )
     }
 
     fun toEnvironmentMap(): Map<String, String> = mapOf(

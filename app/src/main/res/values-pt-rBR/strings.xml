@@ -58,10 +58,10 @@
     <string name="btn_cancelling_build">Cancelando build...</string>
     <string name="btn_pause_build">Pausar</string>
     <string name="btn_resume_build">Continuar</string>
-    <string name="output_filesystem_title">Que tipo de compilação você quer?</string>
-    <string name="output_filesystem_description">Automática preserva o filesystem detectado. As outras opções convertem somente as imagens selecionadas; EROFS exige contextos SELinux.</string>
+    <string name="output_filesystem_title">Parâmetros de recompilação (DNA Android Tools)</string>
+    <string name="output_filesystem_description">Os mesmos parâmetros de filesystem, compressão, tamanho e formato de saída se aplicam a todas as imagens selecionadas. Automático detecta o filesystem de cada origem.</string>
     <string name="rebuild_images_label">Imagens para recompilar</string>
-    <string name="rebuild_images_description">Somente imagens selecionadas entram no ZIP e são gravadas. Partições desmarcadas permanecem inalteradas no aparelho. As quatro vêm selecionadas por padrão.</string>
+    <string name="rebuild_images_description">Escolha quais imagens entram no ZIP e são gravadas. As quatro vêm selecionadas por padrão.</string>
     <string name="partition_product">product.img</string>
     <string name="partition_system">system.img</string>
     <string name="partition_system_ext">system_ext.img</string>
@@ -75,7 +75,10 @@
     <string name="erofs_compression_lz4hc">LZ4HC</string>
     <string name="erofs_compression_lz4">LZ4</string>
     <string name="erofs_compression_lzma">LZMA</string>
-    <string name="erofs_level_label">Nível de compressão EROFS: %1$d</string>
+    <string name="erofs_level_label">Nível de compressão EROFS/F2FS: %1$d</string>
+    <string name="erofs_cluster_size">Cluster comprimido EROFS: 16 KiB (DNA Android Tools)</string>
+    <string name="f2fs_compression_note">F2FS usa a configuração de compressão LZ4 compatível com DNA e o nível selecionado.</string>
+    <string name="f2fs_raw_format_note">O DNA Android Tools gera imagens F2FS em RAW; a seleção RAW/sparse se aplica a EROFS e EXT4.</string>
     <string name="image_size_mode_label">Dimensionamento da imagem</string>
     <string name="image_size_auto">Auto</string>
     <string name="image_size_original">Original</string>

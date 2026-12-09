@@ -313,18 +313,20 @@ class StomoEngine(private val context: Context) {
             }
             deleteWorkspacePath(superWorkDir, onLog)
             onLog(
-                "[INFO] Filesystem de saída: ${options.outputFilesystem.name}; " +
-                    if (options.outputFilesystem == OutputFilesystem.AUTOMATIC) {
-                        "cada imagem selecionada manterá o formato detectado."
-                    } else {
-                        "as imagens selecionadas serão convertidas para ${options.outputFilesystem.name}; " +
-                            "as desmarcadas serão omitidas do ZIP."
-                    }
+                "[INFO] Configurações compartilhadas aplicadas às imagens selecionadas; " +
+                    "as desmarcadas serão omitidas do ZIP."
             )
             val fileContexts = prepareFileContexts(
                 required = partitionTypes.any { (partition, source) ->
-                    options.shouldRebuildImage(partition) &&
-                        resolveOutputFilesystem(source.fsType, options.outputFilesystem) == FsType.EROFS
+                    if (!options.shouldRebuildImage(partition)) {
+                        false
+                    } else {
+                        source.fsType == FsType.EROFS ||
+                            resolveOutputFilesystem(
+                                source.fsType,
+                                options.imageSettingsFor(partition).outputFilesystem
+                            ) == FsType.EROFS
+                    }
                 },
                 onLog = onLog
             )
@@ -853,7 +855,8 @@ class StomoEngine(private val context: Context) {
         val imageSizes = linkedMapOf<String, Long>()
         for ((partition, source) in partitionTypes) {
             checkBuildCancellation()
-            val fsType = resolveOutputFilesystem(source.fsType, options.outputFilesystem)
+            val settings = options.imageSettingsFor(partition)
+            val fsType = resolveOutputFilesystem(source.fsType, settings.outputFilesystem)
             val partitionName = partition.removeSuffix("_a")
             val partitionDir = File(extractedDir, partitionName)
             val rawImage = File(imageWorkDir, "$partitionName.img")
@@ -881,7 +884,18 @@ class StomoEngine(private val context: Context) {
                     "Filesystem desconhecido ao compilar $partition."
                 )
             }
-            if (fsType == FsType.EROFS && fileContexts == null) {
+            val sourceMetadataDir = File(extractedDir, "$partitionName.romtool-metadata")
+            val sourceFsConfig = File(sourceMetadataDir, "${partition}_fs_config")
+            val sourceFileContexts = File(sourceMetadataDir, "${partition}_file_contexts")
+            val useExtractedMetadata = source.fsType == FsType.EROFS
+            if (useExtractedMetadata && !sourceFsConfig.isFile) {
+                throw IllegalStateException("fs_config original de $partition.img não encontrado.")
+            }
+            if (useExtractedMetadata && !sourceFileContexts.isFile) {
+                throw IllegalStateException("file_contexts original de $partition.img não encontrado.")
+            }
+            val imageFileContexts = if (useExtractedMetadata) sourceFileContexts else fileContexts
+            if (fsType == FsType.EROFS && imageFileContexts == null) {
                 throw IllegalStateException("Arquivo de contextos SELinux ausente para $partition.")
             }
             val packArguments = mutableListOf(
@@ -894,27 +908,32 @@ class StomoEngine(private val context: Context) {
                 partitionName
             )
             onLog("[FS] $partition: origem ${source.fsType}; saída $fsType.")
-            if (options.imageSizeMode == ImageSizeMode.ORIGINAL &&
-                (fsType == FsType.EXT4 || fsType == FsType.F2FS)
-            ) {
+            if (settings.imageSizeMode == ImageSizeMode.ORIGINAL && fsType == FsType.EXT4) {
                 packArguments += listOf("--size", source.imageSizeBytes.toString())
             }
             if (fsType == FsType.EXT4) {
-                packArguments += if (options.ext4ReadOnly) "--ro" else "--rw"
-                if (options.ext4Shrink && options.imageSizeMode == ImageSizeMode.AUTOMATIC) {
+                packArguments += if (settings.ext4ReadOnly) "--ro" else "--rw"
+                if (settings.ext4Shrink && settings.imageSizeMode == ImageSizeMode.AUTOMATIC) {
                     packArguments += "--shrink"
                 }
             }
             if (fsType == FsType.EROFS) {
                 packArguments += listOf(
                     "--comp",
-                    options.erofsCompression.romtoolValue,
+                    settings.erofsCompression.romtoolValue,
                     "--level",
-                    options.erofsLevel.toString()
+                    settings.erofsLevel.toString()
                 )
                 source.erofsUuid?.let { packArguments += listOf("--uuid", it) }
+                packArguments += listOf("--cluster-size", settings.erofsClusterSizeBytes.toString())
+            } else if (fsType == FsType.F2FS) {
+                packArguments += listOf("--level", settings.erofsLevel.toString())
             }
-            fileContexts?.let { packArguments += listOf("--contexts", it.absolutePath) }
+            if (useExtractedMetadata) {
+                packArguments += listOf("--fsconfig", sourceFsConfig.absolutePath)
+                onLog("[METADADOS] Reutilizando fs_config e file_contexts originais de $partition.img.")
+            }
+            imageFileContexts?.let { packArguments += listOf("--contexts", it.absolutePath) }
             runRomTool(packArguments, onLog)
 
             if (!rawImage.isFile || rawImage.length() == 0L || rawImage.length() % 4096L != 0L) {
@@ -924,7 +943,12 @@ class StomoEngine(private val context: Context) {
                 throw IllegalStateException("A validação do filesystem recompilado de $partition falhou.")
             }
             validateRebuiltBootPartition(partitionDir, fsType, rawImage, onLog)
-            if (options.imageContainerFormat == ImageContainerFormat.SPARSE) {
+            val imageContainerFormat = if (fsType == FsType.F2FS) {
+                ImageContainerFormat.RAW
+            } else {
+                settings.imageContainerFormat
+            }
+            if (imageContainerFormat == ImageContainerFormat.SPARSE) {
                 runRootProcess(
                     listOf(img2simgBin, rawImage.absolutePath, outputImage.absolutePath),
                     emptyMap(),
@@ -951,7 +975,7 @@ class StomoEngine(private val context: Context) {
                 }
             }
             imageSizes[partition.removeSuffix("_a")] = rawImage.length()
-            val formatLabel = if (options.imageContainerFormat == ImageContainerFormat.SPARSE) "sparse" else "raw"
+            val formatLabel = if (imageContainerFormat == ImageContainerFormat.SPARSE) "sparse" else "raw"
             onLog("[OK] ${outputImage.name} gerada como $formatLabel (${outputImage.length()} bytes).")
             deleteWorkspacePath(rawImage, onLog)
             // product/etc/build.prop is read after all images are rebuilt to name the final ZIP.
