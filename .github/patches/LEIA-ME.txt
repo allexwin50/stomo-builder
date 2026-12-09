@@ -20,3 +20,18 @@ e execute em um caminho executavel como /data/local/tmp (nao em /sdcard).
 Licencas: ferramentas open-source (e2fsprogs, erofs-utils, f2fs-tools, busybox,
 AOSP e outras). Ao distribuir o app, inclua os avisos e cumpra as licencas
 aplicaveis a cada ferramenta.
+romtools - desempacotar/empacotar EroFS, Ext4, F2FS e patch de vbmeta (ARM64)
+
+Instalação (terminal Android/Termux, com root ou adb shell):
+  cp -r romtools /data/local/tmp/ && cd /data/local/tmp/romtools
+  chmod -R 755 .
+Uso:
+  sh romtool.sh unpack system.img [pasta]
+  sh romtool.sh pack pasta erofs system.img --comp lz4hc --level 9 [--sparse]
+  sh romtool.sh pack pasta ext4 vendor.img --ro --shrink
+  sh romtool.sh pack pasta f2fs userdata.img
+  sh romtool.sh vbmeta both vbmeta.img
+  sh romtool.sh detect system.img
+Obs: não execute a partir de /sdcard (sem permissão de execução); use /data/local/tmp.
+Sem e2fsck/debugfs nesta pasta: ext4 sem root não extrai (use root) e a checagem pós-pack é pulada.
+Licenças: ferramentas open-source (e2fsprogs, erofs-utils, f2fs-tools, busybox, AOSP). Ao distribuir no seu app, cumpra as licenças.
