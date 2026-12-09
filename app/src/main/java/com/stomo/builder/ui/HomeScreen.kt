@@ -11,6 +11,7 @@ import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -42,11 +44,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,12 +61,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.stomo.builder.R
+import com.stomo.builder.model.ErofsCompression
+import com.stomo.builder.model.ImageContainerFormat
+import com.stomo.builder.model.ImageSizeMode
+import com.stomo.builder.model.OutputFilesystem
+import com.stomo.builder.model.VbmetaPatchMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-
-private val errorLogPattern = Regex(
-    """(?i)\[ERRO(?:R)?(?:\s[^\]]*)?]|\bERRO\b|\bERROR\b|\bEXCEPTION\b|\bFAILED\b|\bFATAL\b|^\s*E:"""
-)
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -143,7 +150,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         }
     }
 
-    if (showStartBuildConfirmation) {
+    if (showStartBuildConfirmation && !vm.isBuilding) {
         AlertDialog(
             onDismissRequest = { showStartBuildConfirmation = false },
             title = { DialogTitle(stringResource(R.string.confirm_start_build_title)) },
@@ -164,7 +171,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         )
     }
 
-    if (showCancelBuildConfirmation) {
+    if (showCancelBuildConfirmation && vm.isBuilding) {
         AlertDialog(
             onDismissRequest = { showCancelBuildConfirmation = false },
             title = { DialogTitle(stringResource(R.string.confirm_cancel_build_title)) },
@@ -185,7 +192,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         )
     }
 
-    if (showStockSourceDialog) {
+    if (showStockSourceDialog && !vm.isBuilding) {
         AlertDialog(
             onDismissRequest = { showStockSourceDialog = false },
             title = { DialogTitle(stringResource(R.string.stock_select_source_title)) },
@@ -221,7 +228,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
             },
             confirmButton = {}
         )
-    } else if (vm.addonPreparationError != null) {
+    } else if (vm.addonPreparationError != null && !vm.isBuilding) {
         AlertDialog(
             onDismissRequest = vm::dismissAddonPreparationError,
             title = { DialogTitle(stringResource(R.string.addon_error_title)) },
@@ -232,7 +239,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                 }
             }
         )
-    } else if (vm.showAddonSelectionDialog) {
+    } else if (vm.showAddonSelectionDialog && !vm.isBuilding) {
         vm.addonCatalog?.let { catalog ->
             AlertDialog(
                 onDismissRequest = vm::cancelAddonSelection,
@@ -261,12 +268,14 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             AddonRadioOption(
                                 label = stringResource(R.string.addon_no_version),
                                 selected = vm.selectedBaseVersion == null,
+                                enabled = !vm.isBuilding,
                                 onClick = { vm.selectBaseVersion(null) }
                             )
                             catalog.androidVersions.forEach { version ->
                                 AddonRadioOption(
                                     label = version,
                                     selected = vm.selectedBaseVersion == version,
+                                    enabled = !vm.isBuilding,
                                     onClick = { vm.selectBaseVersion(version) }
                                 )
                             }
@@ -288,12 +297,14 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             AddonRadioOption(
                                 label = stringResource(R.string.addon_no_device),
                                 selected = vm.selectedDeviceVariant == null,
+                                enabled = !vm.isBuilding,
                                 onClick = { vm.selectDeviceVariant(null) }
                             )
                             catalog.deviceVariants.forEach { variant ->
                                 AddonRadioOption(
                                     label = variant,
                                     selected = vm.selectedDeviceVariant == variant,
+                                    enabled = !vm.isBuilding,
                                     onClick = { vm.selectDeviceVariant(variant) }
                                 )
                             }
@@ -352,7 +363,11 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             showStartBuildConfirmation = true
                         }
                     },
-                    enabled = vm.stockUri != null && !vm.isCancellingBuild && !vm.isPreparingAddons,
+                    enabled = if (vm.isBuilding) {
+                        !vm.isCancellingBuild
+                    } else {
+                        vm.stockUri != null && !vm.isPreparingAddons
+                    },
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (vm.isBuilding) Color(0xFFC62828) else Color(0xFF2E7D32),
@@ -489,11 +504,16 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                 itemsIndexed(consoleLogs) { _, logLine ->
                                     Text(
                                         text = buildAnnotatedString {
-                                            if (isErrorLogLine(logLine)) {
-                                                pushStyle(SpanStyle(color = MaterialTheme.colorScheme.error))
+                                            if (isErrorBuildLogLine(logLine)) {
+                                                pushStyle(
+                                                    SpanStyle(
+                                                        color = Color(0xFFFF1744),
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                )
                                             }
                                             append(logLine)
-                                            if (isErrorLogLine(logLine)) pop()
+                                            if (isErrorBuildLogLine(logLine)) pop()
                                         },
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 11.sp,
@@ -550,7 +570,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                     Uri.parse("package:${context.packageName}")
                                 )
                                 context.startActivity(intent)
-                            }) {
+                            }, enabled = !vm.isBuilding) {
                                 Text(stringResource(R.string.btn_grant))
                             }
                         }
@@ -580,6 +600,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                     } ?: stringResource(R.string.not_selected),
                     icon = Icons.Rounded.SystemUpdate,
                     isSelected = vm.stockUri != null,
+                    enabled = !vm.isBuilding && !vm.isPreparingAddons,
                     onClick = { showStockSourceDialog = true }
                 )
             }
@@ -590,6 +611,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                     subtitle = vm.stomoDevicesName ?: stringResource(R.string.optional_not_selected),
                     icon = Icons.Rounded.Smartphone,
                     isSelected = vm.stomoDevicesUri != null,
+                    enabled = !vm.isBuilding && !vm.isPreparingAddons,
                     onClick = { devicesPicker.launch(arrayOf("application/zip", "application/octet-stream")) }
                 )
             }
@@ -600,8 +622,212 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                     subtitle = vm.stomoBaseName ?: stringResource(R.string.optional_not_selected),
                     icon = Icons.Rounded.Layers,
                     isSelected = vm.stomoBaseUri != null,
+                    enabled = !vm.isBuilding && !vm.isPreparingAddons,
                     onClick = { basePicker.launch(arrayOf("application/zip", "application/octet-stream")) }
                 )
+            }
+
+            item {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.output_filesystem_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            item {
+                val opts = vm.options
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            OutputFilesystem.values().forEach { filesystem ->
+                                val selected = opts.outputFilesystem == filesystem
+                                val label = when (filesystem) {
+                                    OutputFilesystem.AUTOMATIC -> stringResource(R.string.output_filesystem_automatic)
+                                    OutputFilesystem.EROFS -> stringResource(R.string.output_filesystem_erofs)
+                                    OutputFilesystem.EXT4 -> stringResource(R.string.output_filesystem_ext4)
+                                    OutputFilesystem.F2FS -> stringResource(R.string.output_filesystem_f2fs)
+                                }
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
+                                        .selectable(
+                                            selected = selected,
+                                            enabled = !vm.isBuilding && !vm.isPreparingAddons,
+                                            role = Role.RadioButton,
+                                            onClick = { vm.selectOutputFilesystem(filesystem) }
+                                        ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                    },
+                                    contentColor = if (selected) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    border = BorderStroke(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outlineVariant
+                                    )
+                                ) {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            text = stringResource(R.string.output_filesystem_description),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (opts.outputFilesystem == OutputFilesystem.AUTOMATIC ||
+                            opts.outputFilesystem == OutputFilesystem.EROFS
+                        ) {
+                            Text(
+                                text = stringResource(R.string.erofs_compression_label),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ErofsCompression.values().forEach { compression ->
+                                    val label = when (compression) {
+                                        ErofsCompression.LZ4HC -> stringResource(R.string.erofs_compression_lz4hc)
+                                        ErofsCompression.LZ4 -> stringResource(R.string.erofs_compression_lz4)
+                                        ErofsCompression.LZMA -> stringResource(R.string.erofs_compression_lzma)
+                                    }
+                                    BuildOptionChip(
+                                        label = label,
+                                        selected = opts.erofsCompression == compression,
+                                        enabled = !vm.isBuilding && !vm.isPreparingAddons,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        vm.updateOptions(opts.copy(erofsCompression = compression))
+                                    }
+                                }
+                            }
+                            Text(
+                                text = stringResource(R.string.erofs_level_label, opts.erofsLevel),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Slider(
+                                value = opts.erofsLevel.toFloat(),
+                                onValueChange = { vm.updateOptions(opts.copy(erofsLevel = it.roundToInt())) },
+                                valueRange = 0f..9f,
+                                steps = 8,
+                                enabled = !vm.isBuilding && !vm.isPreparingAddons
+                            )
+                        }
+                        if (opts.outputFilesystem == OutputFilesystem.AUTOMATIC ||
+                            opts.outputFilesystem == OutputFilesystem.EXT4 ||
+                            opts.outputFilesystem == OutputFilesystem.F2FS
+                        ) {
+                            Text(
+                                text = stringResource(R.string.image_size_mode_label),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ImageSizeMode.values().forEach { sizeMode ->
+                                    BuildOptionChip(
+                                        label = when (sizeMode) {
+                                            ImageSizeMode.AUTOMATIC -> stringResource(R.string.image_size_auto)
+                                            ImageSizeMode.ORIGINAL -> stringResource(R.string.image_size_original)
+                                        },
+                                        selected = opts.imageSizeMode == sizeMode,
+                                        enabled = !vm.isBuilding && !vm.isPreparingAddons,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        vm.updateOptions(
+                                            opts.copy(
+                                                imageSizeMode = sizeMode,
+                                                ext4Shrink = if (sizeMode == ImageSizeMode.ORIGINAL) false else opts.ext4Shrink
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (opts.outputFilesystem == OutputFilesystem.AUTOMATIC ||
+                            opts.outputFilesystem == OutputFilesystem.EXT4
+                        ) {
+                            Text(
+                                text = stringResource(R.string.ext4_mode_label),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(true, false).forEach { readOnly ->
+                                    BuildOptionChip(
+                                        label = stringResource(
+                                            if (readOnly) R.string.ext4_mode_readonly else R.string.ext4_mode_readwrite
+                                        ),
+                                        selected = opts.ext4ReadOnly == readOnly,
+                                        enabled = !vm.isBuilding && !vm.isPreparingAddons,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        vm.updateOptions(opts.copy(ext4ReadOnly = readOnly))
+                                    }
+                                }
+                            }
+                            PatchSwitchRow(
+                                title = stringResource(R.string.ext4_shrink),
+                                desc = stringResource(R.string.ext4_shrink_desc),
+                                checked = opts.ext4Shrink,
+                                onCheckedChange = { vm.updateOptions(opts.copy(ext4Shrink = it)) },
+                                enabled = !vm.isBuilding && !vm.isPreparingAddons &&
+                                    opts.imageSizeMode == ImageSizeMode.AUTOMATIC
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.image_container_format_label),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ImageContainerFormat.values().forEach { format ->
+                                BuildOptionChip(
+                                    label = stringResource(
+                                        if (format == ImageContainerFormat.RAW) {
+                                            R.string.image_container_raw
+                                        } else {
+                                            R.string.image_container_sparse
+                                        }
+                                    ),
+                                    selected = opts.imageContainerFormat == format,
+                                    enabled = !vm.isBuilding && !vm.isPreparingAddons,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    vm.updateOptions(opts.copy(imageContainerFormat = format))
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // Secao 2: Menu de Patches e Customizacoes
@@ -628,95 +854,152 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             title = stringResource(R.string.opt_screen_capture),
                             desc = stringResource(R.string.opt_screen_capture_desc),
                             checked = opts.patchScreenCapture,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchScreenCapture = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchScreenCapture = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_games_spoof),
                             desc = stringResource(R.string.opt_games_spoof_desc),
                             checked = opts.patchGamesSpoof,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchGamesSpoof = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchGamesSpoof = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_downgrade),
                             desc = stringResource(R.string.opt_downgrade_desc),
                             checked = opts.patchDowngrade,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchDowngrade = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchDowngrade = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_sig_install),
                             desc = stringResource(R.string.opt_sig_install_desc),
                             checked = opts.patchSignatureInstall,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchSignatureInstall = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchSignatureInstall = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_runtime_trust),
                             desc = stringResource(R.string.opt_runtime_trust_desc),
                             checked = opts.patchRuntimeTrust,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchRuntimeTrust = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchRuntimeTrust = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_reinstall_auto),
                             desc = stringResource(R.string.opt_reinstall_auto_desc),
                             checked = opts.patchReinstallAuto,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchReinstallAuto = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchReinstallAuto = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_debloater),
                             desc = stringResource(R.string.opt_debloater_desc),
                             checked = opts.enableDebloater,
-                            onCheckedChange = { vm.updateOptions(opts.copy(enableDebloater = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(enableDebloater = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_build_prop),
                             desc = stringResource(R.string.opt_build_prop_desc),
                             checked = opts.optBuildProp,
-                            onCheckedChange = { vm.updateOptions(opts.copy(optBuildProp = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(optBuildProp = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_sysconfig),
                             desc = stringResource(R.string.opt_sysconfig_desc),
                             checked = opts.optSysconfig,
-                            onCheckedChange = { vm.updateOptions(opts.copy(optSysconfig = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(optSysconfig = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_xml_games),
                             desc = stringResource(R.string.opt_xml_games_desc),
                             checked = opts.optXmlGames,
-                            onCheckedChange = { vm.updateOptions(opts.copy(optXmlGames = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(optXmlGames = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_drm_fix),
                             desc = stringResource(R.string.opt_drm_fix_desc),
                             checked = opts.optRemoveOemCrypto,
-                            onCheckedChange = { vm.updateOptions(opts.copy(optRemoveOemCrypto = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(optRemoveOemCrypto = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_wallpapers),
                             desc = stringResource(R.string.opt_wallpapers_desc),
                             checked = opts.fixWallpapers,
-                            onCheckedChange = { vm.updateOptions(opts.copy(fixWallpapers = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(fixWallpapers = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
                             title = stringResource(R.string.opt_vbmeta),
                             desc = stringResource(R.string.opt_vbmeta_desc),
                             checked = opts.patchVbmeta,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchVbmeta = it)) }
+                            onCheckedChange = { vm.updateOptions(opts.copy(patchVbmeta = it)) },
+                            enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                        PatchSwitchRow(
-                            title = stringResource(R.string.opt_fw_sig),
-                            desc = stringResource(R.string.opt_fw_sig_desc),
-                            checked = opts.patchFrameworkSignature,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchFrameworkSignature = it)) }
-                        )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                        PatchTextFieldRow(
-                            title = stringResource(R.string.opt_bypass_packages),
-                            desc = stringResource(R.string.opt_bypass_packages_desc),
-                            value = opts.bypassPackages,
-                            onValueChange = { vm.updateOptions(opts.copy(bypassPackages = it)) }
-                        )
+                        if (opts.patchVbmeta) {
+                            Text(
+                                text = stringResource(R.string.vbmeta_mode_label),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                VbmetaPatchMode.values().forEach { mode ->
+                                    AddonRadioOption(
+                                        label = stringResource(
+                                            when (mode) {
+                                                VbmetaPatchMode.VERITY -> R.string.vbmeta_mode_verity
+                                                VbmetaPatchMode.VERIFICATION -> R.string.vbmeta_mode_verification
+                                                VbmetaPatchMode.BOTH -> R.string.vbmeta_mode_both
+                                            }
+                                        ),
+                                        selected = opts.vbmetaPatchMode == mode,
+                                        enabled = !vm.isBuilding && !vm.isPreparingAddons
+                                    ) {
+                                        vm.updateOptions(opts.copy(vbmetaPatchMode = mode))
+                                    }
+                                }
+                            }
+                        }
                     }
+                }
+            }
+
+            item {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.maintainer_label),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            item {
+                val opts = vm.options
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    )
+                ) {
+                    OutlinedTextField(
+                        value = opts.maintainer,
+                        onValueChange = vm::updateMaintainer,
+                        enabled = !vm.isBuilding && !vm.isPreparingAddons,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        supportingText = {
+                            Text(stringResource(R.string.maintainer_restrictions))
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii)
+                    )
                 }
             }
 
@@ -728,17 +1011,63 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
 private fun AddonRadioOption(
     label: String,
     selected: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        RadioButton(selected = selected, onClick = onClick)
+        RadioButton(selected = selected, onClick = onClick, enabled = enabled)
         Text(label, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun BuildOptionChip(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = modifier
+            .height(40.dp)
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = onClick
+            ),
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        },
+        contentColor = if (selected) {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant
+        )
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -748,10 +1077,12 @@ private fun ZipSelectorCard(
     subtitle: String,
     icon: ImageVector,
     isSelected: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit
 ) {
     ElevatedCard(
         onClick = onClick,
+        enabled = enabled,
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.elevatedCardColors(
             containerColor = if (isSelected)
@@ -800,8 +1131,6 @@ private fun ZipSelectorCard(
     }
 }
 
-private fun isErrorLogLine(line: String): Boolean = errorLogPattern.containsMatchIn(line)
-
 @Composable
 private fun DialogTitle(text: String) {
     DialogBlurBehind()
@@ -840,7 +1169,8 @@ private fun PatchSwitchRow(
     title: String,
     desc: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean
 ) {
     Row(
         modifier = Modifier
@@ -860,37 +1190,6 @@ private fun PatchSwitchRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
-@Composable
-private fun PatchTextFieldRow(
-    title: String,
-    desc: String,
-    value: String,
-    onValueChange: (String) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Medium
-        )
-        Text(
-            text = desc,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
+        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
 }

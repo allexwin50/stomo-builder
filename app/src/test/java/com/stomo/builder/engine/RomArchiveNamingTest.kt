@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.stomo.builder.model.sanitizeMaintainerName
 
 class RomArchiveNamingTest {
     @Test
@@ -30,6 +31,47 @@ class RomArchiveNamingTest {
         )
 
         assertTrue(filename.contains("-build-tip-F2FS-"))
+    }
+
+    @Test
+    fun insertsMaintainerBeforeTimestampAndBuildsInstallerIdentity() = withBuildProp(
+        """
+            ro.product.product.model=Motorola Edge 50 Ultra
+            ro.product.product.name=ctwo_g
+            ro.product.build.version.release=17
+            ro.product.build.id=A171UVM-A171-ST8
+            ro.product.device=A171UVM
+        """.trimIndent()
+    ) { buildProp ->
+        val metadata = RomArchiveNaming.createMetadata(
+            buildProp,
+            listOf(FsType.EROFS),
+            "20261208_050024",
+            "allexwin50"
+        )
+
+        assertEquals(
+            "Stomo-Motorola_Edge_50_Ultra-ctwo_g-17-build-tip-EROFS-A171UVM-A171-ST8-Maintainer-allexwin50-20261208_050024.zip",
+            metadata.filename
+        )
+        assertEquals(
+            RomBuildIdentity("17", "Motorola Edge 50 Ultra", "A171UVM", "allexwin50"),
+            metadata.identity
+        )
+    }
+
+    @Test
+    fun rejectsInvalidMaintainerAndSanitizesTypedInput() = withBuildProp { buildProp ->
+        assertEquals("allexwin50", sanitizeMaintainerName("allexwin50"))
+        assertEquals("llexwin50", sanitizeMaintainerName("állexwin50"))
+        assertThrows(IllegalArgumentException::class.java) {
+            RomArchiveNaming.createFilename(
+                buildProp,
+                listOf(FsType.EROFS),
+                "20261204_212000",
+                "allex!win"
+            )
+        }
     }
 
     @Test
@@ -61,6 +103,7 @@ class RomArchiveNamingTest {
                 """
                     ro.product.product.model=XT2401/1
                     ro.product.product.name=edge+24
+                    ro.product.device=XT2401
                     ro.product.build.version.release=15
                     ro.product.build.id=T1TRS33.12-45-6
                 """.trimIndent()
@@ -83,6 +126,7 @@ class RomArchiveNamingTest {
             """
                 ro.product.product.model=XT2401/1
                 ro.product.product.name=edge+24
+                ro.product.device=XT2401
                 ro.product.build.version.release=15
                 ro.product.build.id=T1TRS33.12-45-6
             """.trimIndent(),

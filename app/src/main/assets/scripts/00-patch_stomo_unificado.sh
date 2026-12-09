@@ -556,9 +556,9 @@ hash() { set -- $(md5sum "$1" 2>/dev/null); echo "$1"; }
 dir_de() { _rel="${1#$WORK/jar/}"; echo "${_rel%%/*}"; }
 
 # marcar_dir smali_dir
-# Marca uma pasta smali* como "tocada nesta execucao" - so tem efeito para
-# framework.jar, unico jar em que as pastas nao marcadas sao podadas.
-marcar_dir() { [ "$patch_type" = "framework" ] && touch "$WORK/jar/$1/patched" 2>/dev/null; return 0; }
+# Marca uma pasta smali* como "tocada nesta execucao"; as demais preservam o
+# DEX original ao reconstruir qualquer JAR multidex.
+marcar_dir() { touch "$WORK/jar/$1/patched" 2>/dev/null; return 0; }
 
 # _patch_one_file arquivo metodo retorno valor
 _patch_one_file() {
@@ -1850,15 +1850,14 @@ process_jar() {
         return 1
     fi
 
-    # Poda de pastas smali* nao tocadas pelo Games Spoof (so framework.jar).
-    if [ "$patch_type" = "framework" ]; then
-        for _smali_dir in "$WORK/jar"/smali*; do
-            if [ -d "$_smali_dir" ] && [ ! -f "$_smali_dir/patched" ]; then
-                rm -rf "$_smali_dir"
-            fi
-        done
-        rm -f "$WORK/jar"/smali*/patched 2>/dev/null
-    fi
+    # Reconstrói apenas os DEX que receberam patches; os demais permanecem na
+    # cópia do JAR original.
+    for _smali_dir in "$WORK/jar"/smali*; do
+        if [ -d "$_smali_dir" ] && [ ! -f "$_smali_dir/patched" ]; then
+            rm -rf "$_smali_dir"
+        fi
+    done
+    rm -f "$WORK/jar"/smali*/patched 2>/dev/null
 
     echo " [*] Recompilando..."
     dalvikvm $_heap -cp "$APKTOOL" brut.apktool.Main b -j 1 -f "$WORK/jar" -o "$WORK/rebuilt.jar" >"$WORK/build.log" 2>&1 </dev/null

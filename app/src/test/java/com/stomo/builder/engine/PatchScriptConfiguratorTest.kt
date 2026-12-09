@@ -2,6 +2,7 @@ package com.stomo.builder.engine
 
 import com.stomo.builder.model.BuildOptions
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,7 +27,7 @@ class PatchScriptConfiguratorTest {
     """.trimIndent()
 
     @Test
-    fun preservesScriptDefaultsAndBody() {
+    fun configuresVisiblePatchFlagsAndPreservesScriptParameters() {
         val configured = PatchScriptConfigurator.configure(
             source,
             BuildOptions(),
@@ -34,32 +35,31 @@ class PatchScriptConfiguratorTest {
         )
 
         assertTrue(configured.contains("BASE_DIR='/data/work/rom' # ROM extraida"))
-        assertTrue(configured.contains("HEAP_SERVICES='-Xmx512m' # services"))
-        assertTrue(configured.contains("HEAP_FRAMEWORK='-Xmx768m' # framework"))
         assertTrue(configured.contains("PATCH_CAPTURA_TELA='1'"))
         assertTrue(configured.contains("PATCH_GAMES_SPOOF='1'"))
         assertTrue(configured.contains("PATCH_DOWNGRADE='1'"))
         assertTrue(configured.contains("PATCH_ASSINATURA='1'"))
         assertTrue(configured.contains("PATCH_CONFIANCA_RUNTIME='1'"))
         assertTrue(configured.contains("PATCH_REINSTALL_SIG_AUTO='1'"))
-        assertTrue(configured.contains("PATCH_ASSINATURA_FRAMEWORK='0'"))
-        assertTrue(configured.contains("BYPASS_PACKAGES=''"))
-        assertTrue(configured.contains("LIMPAR_CACHE_COMPILADA='0'"))
-        assertTrue(configured.contains("LIMPAR_CACHE_FRAMEWORK='0'"))
-        assertTrue(configured.contains("EXCLUDE_CAPTURA='motorola/wrap/'"))
-        assertTrue(configured.contains("MODO_CHECK='0'"))
+        assertTrue(configured.contains("HEAP_SERVICES=\"-Xmx512m\" # services"))
+        assertTrue(configured.contains("HEAP_FRAMEWORK=\"-Xmx768m\" # framework"))
+        assertTrue(configured.contains("PATCH_ASSINATURA_FRAMEWORK=0 # framework signature"))
+        assertTrue(configured.contains("BYPASS_PACKAGES=\"\" # packages"))
+        assertTrue(configured.contains("LIMPAR_CACHE_COMPILADA=0 # cache"))
+        assertTrue(configured.contains("LIMPAR_CACHE_FRAMEWORK=0 # framework cache"))
+        assertTrue(configured.contains("EXCLUDE_CAPTURA=\"motorola/wrap/\" # excludes"))
+        assertTrue(configured.contains("MODO_CHECK=0"))
         assertTrue(configured.endsWith("echo \"script body\""))
     }
 
     @Test
-    fun mapsIndependentOptionsAndValues() {
+    fun keepsInactivePatchOptionsDisabled() {
         val configured = PatchScriptConfigurator.configure(
             source,
             BuildOptions(
                 patchRuntimeTrust = false,
                 patchReinstallAuto = true,
-                patchGamesSpoof = false,
-                bypassPackages = "com.example.first com.example.second"
+                patchGamesSpoof = false
             ),
             File("/data/work/rom")
         )
@@ -67,13 +67,43 @@ class PatchScriptConfiguratorTest {
         assertTrue(configured.contains("PATCH_GAMES_SPOOF='0'"))
         assertTrue(configured.contains("PATCH_CONFIANCA_RUNTIME='0'"))
         assertTrue(configured.contains("PATCH_REINSTALL_SIG_AUTO='1'"))
-        assertTrue(configured.contains("BYPASS_PACKAGES='com.example.first com.example.second'"))
-        assertTrue(configured.contains("LIMPAR_CACHE_COMPILADA='0'"))
-        assertTrue(configured.contains("LIMPAR_CACHE_FRAMEWORK='0'"))
-        assertTrue(configured.contains("EXCLUDE_CAPTURA='motorola/wrap/'"))
-        assertTrue(configured.contains("HEAP_SERVICES='-Xmx512m'"))
-        assertTrue(configured.contains("HEAP_FRAMEWORK='-Xmx768m'"))
-        assertTrue(configured.contains("MODO_CHECK='0'"))
+        assertTrue(configured.contains("PATCH_ASSINATURA_FRAMEWORK=0 # framework signature"))
+        assertTrue(configured.contains("BYPASS_PACKAGES=\"\" # packages"))
+        assertTrue(configured.contains("LIMPAR_CACHE_COMPILADA=0 # cache"))
+        assertTrue(configured.contains("LIMPAR_CACHE_FRAMEWORK=0 # framework cache"))
+        assertTrue(configured.contains("EXCLUDE_CAPTURA=\"motorola/wrap/\" # excludes"))
+        assertTrue(configured.contains("HEAP_SERVICES=\"-Xmx512m\" # services"))
+        assertTrue(configured.contains("HEAP_FRAMEWORK=\"-Xmx768m\" # framework"))
+        assertTrue(configured.contains("MODO_CHECK=0"))
+    }
+
+    @Test
+    fun changesOnlyWorkspaceAndExistingPatchFlags() {
+        val configured = PatchScriptConfigurator.configure(
+            source,
+            BuildOptions(),
+            File("/data/work/rom")
+        )
+        val changedLines = source.lines().zip(configured.lines())
+            .filter { (original, updated) -> original != updated }
+        val changedAssignments = changedLines.map { (_, updated) ->
+            Regex("""^([A-Z_]+)=""").find(updated)?.groupValues?.get(1)
+                ?: error("Unexpected non-assignment line change: $updated")
+        }.toSet()
+
+        assertEquals(7, changedLines.size)
+        assertEquals(
+            setOf(
+                "BASE_DIR",
+                "PATCH_CAPTURA_TELA",
+                "PATCH_GAMES_SPOOF",
+                "PATCH_DOWNGRADE",
+                "PATCH_ASSINATURA",
+                "PATCH_CONFIANCA_RUNTIME",
+                "PATCH_REINSTALL_SIG_AUTO"
+            ),
+            changedAssignments
+        )
     }
 
     @Test
@@ -93,6 +123,9 @@ class PatchScriptConfiguratorTest {
         assertTrue(original.contains("BASE_DIR=\"/data/DNA\""))
         assertTrue(configured.contains("BASE_DIR='/data/STOMO/workspace/extracted'"))
         assertTrue(configured.contains("PATCH_GAMES_SPOOF='0'"))
+        assertTrue(configured.contains("LIMPAR_CACHE_COMPILADA=0"))
+        assertTrue(configured.contains("LIMPAR_CACHE_FRAMEWORK=0"))
+        assertTrue(configured.contains("PATCH_ASSINATURA_FRAMEWORK=0"))
         assertTrue(configured.contains("GamesPropsUtils;->setProps"))
         assertTrue(configured.contains("GamesPropsConfig"))
     }
