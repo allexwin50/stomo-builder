@@ -1,3 +1,26 @@
+// Em MotorolaFlashScripts.kt -> renderCommands()
+// Mantém tamanho completo no slot _a e cria slot _b com 0 bytes para evitar
+// erro "Not enough space to resize partition" na partição dinâmica super.
+
+        val slots = listOf("a", "b")
+        partitionSizesBySlot.forEach { (partition, _) ->
+            slots.forEach { slot ->
+                appendLine("fastboot delete-logical-partition ${partition}_$slot")
+            }
+        }
+        partitionSizesBySlot.forEach { (partition, size) ->
+            appendLine("fastboot create-logical-partition ${partition}_a $size")
+            appendLine("fastboot create-logical-partition ${partition}_b 0")
+        }
+        partitionSizesBySlot.forEach { (partition, _) ->
+            appendCommand(
+                this,
+                MotorolaFlashStep("flash", "${partition}_a", "$partition.img", null),
+                onLog
+            )
+        }
+        appendLine("fastboot set_active a")
+        appendLine("fastboot reboot")
 package com.stomo.builder.engine
 
 import android.util.Xml
