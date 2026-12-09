@@ -34,8 +34,12 @@ SH
 
 cat > "$TOOLS/stat" <<'SH'
 #!/bin/sh
-if [ -n "${TEST_STAT_FAIL_PATH:-}" ] && [ "$3" = "$TEST_STAT_FAIL_PATH" ]; then
-  exit 1
+if [ -n "${TEST_STAT_FAIL_PATH:-}" ]; then
+  for a do
+    case "$a" in
+      "$TEST_STAT_FAIL_PATH"|"./$TEST_STAT_FAIL_PATH") exit 1 ;;
+    esac
+  done
 fi
 if [ "$1" = "-c" ] && [ "$2" = "%s" ] && [ -f "$3" ]; then
   image_size="$(wc -c < "$3" | tr -d '[:space:]')"
