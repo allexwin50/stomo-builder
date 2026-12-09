@@ -26,7 +26,7 @@ class MotorolaFlashScriptsTest {
         val shell = MotorolaFlashScripts.renderShell(plan, sizes, identity) {}
 
         assertEquals(
-            "fastboot create-logical-partition product_a 4096000000",
+            "fastboot create-logical-partition product_a 0",
             commands.lineSequence()
                 .firstOrNull { it.contains("create-logical-partition product_a") }
         )
@@ -74,13 +74,13 @@ class MotorolaFlashScriptsTest {
                 "fastboot delete-logical-partition system_ext_b",
                 "fastboot delete-logical-partition vendor_a",
                 "fastboot delete-logical-partition vendor_b",
-                "fastboot create-logical-partition product_a 4096000000",
+                "fastboot create-logical-partition product_a 0",
                 "fastboot create-logical-partition product_b 0",
-                "fastboot create-logical-partition system_a 819200000",
+                "fastboot create-logical-partition system_a 0",
                 "fastboot create-logical-partition system_b 0",
-                "fastboot create-logical-partition system_ext_a 704000000",
+                "fastboot create-logical-partition system_ext_a 0",
                 "fastboot create-logical-partition system_ext_b 0",
-                "fastboot create-logical-partition vendor_a 602112000",
+                "fastboot create-logical-partition vendor_a 0",
                 "fastboot create-logical-partition vendor_b 0",
                 "fastboot flash product product.img",
                 "fastboot flash system system.img",
