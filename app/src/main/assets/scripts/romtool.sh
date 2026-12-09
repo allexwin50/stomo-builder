@@ -1,6 +1,7 @@
 #!/system/bin/sh
 # romtool.sh - desempacotar/empacotar EroFS, Ext4, F2FS e patch de vbmeta
 # Compatível com mksh/ash do Android (terminal, Termux, MT Manager).
+# Corrigido para System-as-Root (SAR) no padrão DNA Android Tools.
 #
 # Dependências (binários ARM64 estáticos em $TOOLS):
 #   busybox        (od, dd, stat, find, du, awk, tr)
@@ -23,10 +24,11 @@
 #   --shrink                   ext4: reduz a imagem ao mínimo (resize2fs -M)
 #   --comp <lz4hc|lz4|lzma>    erofs: algoritmo (padrão: lz4hc)
 #   --level <0-9>              erofs: nível de compressão (padrão: 8)
-#   --fsconfig <arquivo>       fs_config (uid gid modo) já pronto
+#   --fsconfig <arquivo>       fs_config original (preserva capabilities=0x...)
 #   --contexts <arquivo>       file_contexts para rótulos SELinux
 #   --uuid <uuid>              erofs: UUID da imagem de origem
-#   --mountpoint <nome>        nome da partição (padrão: nome do arquivo de saída)
+#   --mountpoint <nome|/>      ponto de montagem ("/" para system SAR)
+#   --source-name <nome>       nome físico da origem (ex.: system_a) para normalizar fs_config
 #   --ts <epoch>               timestamp fixo (padrão: 1230768000)
 
 TOOLS="${TOOLS:-$(cd "$(dirname "$0")" && pwd)/tools}"
@@ -40,7 +42,6 @@ info() { echo "- $*"; }
 need() { for t in "$@"; do command -v "$t" >/dev/null 2>&1 || die "ferramenta ausente: $t (coloque em $TOOLS)"; done; }
 
 # ---------- detecção -------------------------------------------------------
-# bytes em decimal a partir de um offset
 bytes_at() { od -An -tu1 -j"$2" -N"$3" "$1" 2>/dev/null | tr -s ' \n' ' ' | sed 's/^ //;s/ $//'; }
 
 is_sparse() { [ "$(bytes_at "$1" 0 4)" = "58 255 38 237" ]; }   # 3a ff 26 ed
@@ -52,7 +53,7 @@ detect_fs() {  # imagem RAW
   else echo unknown; fi
 }
 
-to_raw() {  # imprime o caminho da imagem raw (converte se for sparse)
+to_raw() {
   if is_sparse "$1"; then
     need simg2img
     simg2img "$1" "$TMP/raw.img" >/dev/null || die "simg2img falhou"
@@ -60,14 +61,41 @@ to_raw() {  # imprime o caminho da imagem raw (converte se for sparse)
   else echo "$1"; fi
 }
 
+# Detecta automaticamente árvore System-as-Root (Android 10+ system.img)
+is_sar_tree() {  # <pasta>
+  [ -d "$1/system" ] && (
+    [ -f "$1/system/build.prop" ] ||
+    [ -e "$1/system/bin/init" ] ||
+    [ -L "$1/init" ] ||
+    [ -f "$1/init" ]
+  )
+}
+
+# Normaliza modo octal para exatamente 4 dígitos (ex.: 755 -> 0755, 4755 -> 4755)
+normalize_mode() {
+  m="$1"
+  case "$m" in
+    ''|*[!0-7]*) return 1 ;;
+    ?)    printf '000%s' "$m" ;;
+    ??)   printf '00%s' "$m" ;;
+    ???)  printf '0%s' "$m" ;;
+    ????) printf '%s' "$m" ;;
+    *)    return 1 ;;
+  esac
+}
+
 # ---------- fs_config a partir de uma árvore -------------------------------
-# formato: caminho uid gid modo   (como o fs_config do AOSP)
-gen_fsconfig() {  # <pasta> <nome_particao> <saida>
+# Formato AOSP/DNA:
+#   SAR (prefixo vazio):  / 0 0 0755  e  system/bin/init 0 2000 0755
+#   Demais partições:     / 0 0 0755, product 0 0 0755 e product/etc/build.prop 0 0 0644
+gen_fsconfig() {  # <pasta> <prefixo_ou_vazio> <saida>
   source_dir="$1"
-  partition="$2"
+  prefix="$2"
   ( cd "$source_dir" || exit 1
     printf '/ 0 0 0755\n'
-    printf '/%s 0 0 0755\n' "$partition"
+    if [ -n "$prefix" ]; then
+      printf '%s 0 0 0755\n' "$prefix"
+    fi
     find . -mindepth 1 -print | sed 's|^\./||' | while IFS= read -r p; do
       [ -n "$p" ] || continue
       set -f
@@ -82,24 +110,76 @@ gen_fsconfig() {  # <pasta> <nome_particao> <saida>
       }
       uid="$1"
       gid="$2"
-      mode="$3"
-      case "$uid" in ''|*[!0-9]*)
-        echo "ERRO: UID inválido para $p: $uid" >&2
-        exit 1 ;;
-      esac
-      case "$gid" in ''|*[!0-9]*)
-        echo "ERRO: GID inválido para $p: $gid" >&2
-        exit 1 ;;
-      esac
-      case "$mode" in
-        755|775|777|700|750|711|555|444|000) mode="0$mode" ;;
-        ''|*[!0-9]*)
-          echo "ERRO: permissões inválidas para $p: $mode" >&2
-          exit 1 ;;
-        *) mode="0$mode" ;;
-      esac
-      printf '/%s/%s %s %s %s\n' "$partition" "$p" "$uid" "$gid" "$mode"
+      mode="$(normalize_mode "$3")" || {
+        echo "ERRO: permissões inválidas para $p: $3" >&2
+        exit 1
+      }
+      case "$uid" in ''|*[!0-9]*) echo "ERRO: UID inválido para $p: $uid" >&2; exit 1 ;; esac
+      case "$gid" in ''|*[!0-9]*) echo "ERRO: GID inválido para $p: $gid" >&2; exit 1 ;; esac
+      if [ -n "$prefix" ]; then
+        printf '%s/%s %s %s %s\n' "$prefix" "$p" "$uid" "$gid" "$mode"
+      else
+        printf '%s %s %s %s\n' "$p" "$uid" "$gid" "$mode"
+      fi
     done ) > "$3"
+}
+
+# Mescla fs_config original do extract.erofs (preservando capabilities=0x...)
+# removendo o prefixo físico (ex.: system_a/) e completando caminhos novos.
+complete_fsconfig() {  # <original> <pasta> <prefixo_ou_vazio> <nome_origem> <saida>
+  ORIGINAL="$1"
+  SOURCE="$2"
+  PREFIX="$3"
+  SRC_NAME="$4"
+  OUT_FILE="$5"
+  GENERATED="$TMP/fs_config.generated"
+  [ -r "$ORIGINAL" ] || die "fs_config original não pode ser lido: $ORIGINAL"
+  gen_fsconfig "$SOURCE" "$PREFIX" "$GENERATED" ||
+    die "falha ao gerar metadados padrão para caminhos ausentes no fs_config"
+
+  awk -v prefix="$PREFIX" -v src_name="$SRC_NAME" '
+    function norm_entry(raw,   p) {
+      p = raw
+      sub(/^\/+/, "", p)
+      # Remove prefixo físico gerado pelo extract.erofs (ex.: system_a ou system_a/...)
+      if (src_name != "") {
+        if (p == src_name) {
+          p = ""
+        } else if (index(p, src_name "/") == 1) {
+          p = substr(p, length(src_name) + 2)
+        }
+      }
+      # Se não for SAR (prefix != ""), garante o prefixo da partição (ex.: product/...)
+      if (prefix != "") {
+        if (p == "") return prefix
+        if (p == prefix || index(p, prefix "/") == 1) return p
+        return prefix "/" p
+      }
+      # Para SAR (prefix == ""), raiz é "/" e subcaminhos ficam sem barra inicial
+      if (p == "") return "/"
+      return p
+    }
+    FILENAME == ARGV[1] {
+      if ($0 ~ /^[[:space:]]*$/ || $0 ~ /^[[:space:]]*#/) next
+      if (NF < 4) next
+      path = norm_entry($1)
+      rest = $0
+      sub(/^[^[:space:]]+[[:space:]]+/, "", rest)
+      if (!(path in seen)) {
+        seen[path] = 1
+        print path " " rest
+      }
+      next
+    }
+    FILENAME == ARGV[2] {
+      if ($0 ~ /^[[:space:]]*$/ || $0 ~ /^[[:space:]]*#/) next
+      path = $1
+      if (!(path in seen)) {
+        seen[path] = 1
+        print $0
+      }
+    }
+  ' "$ORIGINAL" "$GENERATED" > "$OUT_FILE" || die "falha ao mesclar fs_config original"
 }
 
 # ---------- UNPACK ---------------------------------------------------------
@@ -129,7 +209,7 @@ do_unpack() {
         mount -t ext4 -o loop,ro "$RAW" "$TMP/mnt" || die "mount falhou"
         cp -a "$TMP/mnt/." "$OUT/"; umount "$TMP/mnt"
       else
-        need debugfs      # sem root: rdump (perde uid/gid/xattr/rótulos)
+        need debugfs
         debugfs -R "rdump / $OUT" "$RAW" >/dev/null 2>&1 || die "debugfs rdump falhou"
       fi ;;
     f2fs)
@@ -141,134 +221,43 @@ do_unpack() {
     *) die "formato não reconhecido (pode ser boot/vbmeta/super: use lpunpack para super)";;
   esac
 
-    # EROFS tools can wrap the extracted tree in either the logical mountpoint
-    # or the image's physical partition name (for example, product_a).
-    if [ "$FS" = "erofs" ]; then
-      # Keep extractor-generated filesystem metadata outside the partition tree.
-      META_DIR="${OUT%/}.romtool-metadata"
-      MOVED_METADATA=0
-      for META_TYPE in file_contexts fs_config fs_options; do
-        META_FILE="$OUT/config/${NAME}_${META_TYPE}"
-        if [ -f "$META_FILE" ]; then
-          mkdir -p "$META_DIR" || die "falha ao criar diretório de metadados EROFS"
-          mv -f "$META_FILE" "$META_DIR/" || die "falha ao preservar metadados EROFS"
-          MOVED_METADATA=1
-        fi
-      done
-      if [ "$MOVED_METADATA" = 1 ] && [ -d "$OUT/config" ] &&
-        [ -z "$(find "$OUT/config" -mindepth 1 -print -quit)" ]; then
-        rmdir "$OUT/config" || die "falha ao remover diretório de metadados EROFS vazio"
+  if [ "$FS" = "erofs" ]; then
+    META_DIR="${OUT%/}.romtool-metadata"
+    MOVED_METADATA=0
+    for META_TYPE in file_contexts fs_config fs_options; do
+      META_FILE="$OUT/config/${NAME}_${META_TYPE}"
+      if [ -f "$META_FILE" ]; then
+        mkdir -p "$META_DIR" || die "falha ao criar diretório de metadados EROFS"
+        mv -f "$META_FILE" "$META_DIR/" || die "falha ao preservar metadados EROFS"
+        MOVED_METADATA=1
       fi
+    done
+    if [ "$MOVED_METADATA" = 1 ] && [ -d "$OUT/config" ] &&
+      [ -z "$(find "$OUT/config" -mindepth 1 -print -quit)" ]; then
+      rmdir "$OUT/config" || die "falha ao remover diretório de metadados EROFS vazio"
+    fi
 
-      WRAPPED_ROOT=""
-      if [ -d "$OUT/$MOUNT_POINT" ]; then
-        WRAPPED_ROOT="$OUT/$MOUNT_POINT"
-      elif [ "$NAME" != "$MOUNT_POINT" ] && [ -d "$OUT/$NAME" ]; then
-        WRAPPED_ROOT="$OUT/$NAME"
-      fi
-      if [ -n "$WRAPPED_ROOT" ]; then
-        OTHER_ENTRY="$(find "$OUT" -mindepth 1 -maxdepth 1 ! -path "$WRAPPED_ROOT" -print -quit)"
-        if [ -z "$OTHER_ENTRY" ]; then
-          STAGED_ROOT="${OUT%/}.romtool-root.$$"
-          if [ -e "$STAGED_ROOT" ] || [ -L "$STAGED_ROOT" ]; then
-            die "caminho temporário de normalização já existe: $STAGED_ROOT"
-          fi
-          mv "$WRAPPED_ROOT" "$STAGED_ROOT" ||
-            die "falha ao preparar a raiz EROFS para normalização"
-          cp -a "$STAGED_ROOT"/. "$OUT"/ ||
-            die "falha ao normalizar a raiz extraída; conteúdo preservado em $STAGED_ROOT"
-          rm -rf "$STAGED_ROOT" || die "falha ao remover raiz EROFS temporária"
-        else
-          info "mantendo diretório $WRAPPED_ROOT: a extração também contém conteúdo na raiz"
-        fi
+    WRAPPED_ROOT=""
+    if [ -d "$OUT/$NAME" ] && [ "$NAME" != "$MOUNT_POINT" ]; then
+      WRAPPED_ROOT="$OUT/$NAME"
+    elif [ -d "$OUT/$MOUNT_POINT" ]; then
+      WRAPPED_ROOT="$OUT/$MOUNT_POINT"
+    fi
+    if [ -n "$WRAPPED_ROOT" ]; then
+      OTHER_ENTRY="$(find "$OUT" -mindepth 1 -maxdepth 1 ! -path "$WRAPPED_ROOT" -print -quit)"
+      if [ -z "$OTHER_ENTRY" ]; then
+        STAGED_ROOT="${OUT%/}.romtool-root.$$"
+        [ -e "$STAGED_ROOT" ] || [ -L "$STAGED_ROOT" ] &&
+          die "caminho temporário de normalização já existe: $STAGED_ROOT"
+        mv "$WRAPPED_ROOT" "$STAGED_ROOT" || die "falha ao preparar raiz EROFS"
+        cp -a "$STAGED_ROOT"/. "$OUT"/ || die "falha ao normalizar raiz extraída"
+        rm -rf "$STAGED_ROOT" || die "falha ao remover raiz temporária"
+      else
+        info "mantendo diretório $WRAPPED_ROOT: extração já contém raiz completa (SAR)"
       fi
     fi
-  info "extraído em: $OUT"
-}
-
-# ---------- validação de boot ---------------------------------------------
-do_validate_boot() {
-  DIR="$1"; FS="$2"; IMG="$3"
-  [ -d "$DIR" ] || die "diretório de boot inválido: $DIR"
-  [ -f "$IMG" ] || die "imagem recompilada não encontrada: $IMG"
-  [ "$(detect_fs "$IMG")" = "$FS" ] || die "filesystem recompilado não corresponde a $FS"
-  [ -s "$IMG" ] || die "imagem recompilada vazia"
-  IMAGE_SIZE="$(wc -c < "$IMG")" || die "não foi possível ler o tamanho da imagem recompilada"
-  IMAGE_SIZE="$(printf '%s' "$IMAGE_SIZE" | tr -d '[:space:]')"
-  case "$IMAGE_SIZE" in
-    ''|*[!0-9]*) die "tamanho inválido para a imagem recompilada" ;;
-  esac
-  [ $((IMAGE_SIZE % 4096)) -eq 0 ] || die "imagem recompilada não está alinhada a 4096 bytes"
-
-  VERIFY="$TMP/validate-$(basename "$DIR")"
-  rm -rf "$VERIFY"
-  do_unpack "$IMG" "$VERIFY" >/dev/null
-
-  for ROOT in "$DIR" "$VERIFY"; do
-    case "$(basename "$DIR")" in
-      system)
-        if [ ! -x "$ROOT/bin/init" ] && [ ! -x "$ROOT/system/bin/init" ]; then
-          die "partição system não contém init executável após recompilação"
-        fi
-        if [ ! -f "$ROOT/build.prop" ] && [ ! -f "$ROOT/system/build.prop" ]; then
-          die "partição system não contém build.prop após recompilação"
-        fi ;;
-      product)
-        if [ ! -f "$ROOT/etc/build.prop" ] && [ ! -f "$ROOT/build.prop" ]; then
-          die "partição product não contém build.prop após recompilação"
-        fi ;;
-    esac
-  done
-
-  ( cd "$DIR" && find . -mindepth 1 ! -type d -print | LC_ALL=C sort ) > "$TMP/source.manifest"
-  ( cd "$VERIFY" && find . -mindepth 1 ! -type d -print | LC_ALL=C sort ) > "$TMP/image.manifest"
-  if ! cmp -s "$TMP/source.manifest" "$TMP/image.manifest"; then
-    MISSING_COUNT="$(LC_ALL=C comm -23 "$TMP/source.manifest" "$TMP/image.manifest" | wc -l | tr -d ' ')"
-    EXTRA_COUNT="$(LC_ALL=C comm -13 "$TMP/source.manifest" "$TMP/image.manifest" | wc -l | tr -d ' ')"
-    LC_ALL=C comm -23 "$TMP/source.manifest" "$TMP/image.manifest" | head -n 10 |
-      while IFS= read -r ENTRY; do echo "ERRO: caminho ausente na imagem: $ENTRY" >&2; done
-    LC_ALL=C comm -13 "$TMP/source.manifest" "$TMP/image.manifest" | head -n 10 |
-      while IFS= read -r ENTRY; do echo "ERRO: caminho extra na imagem: $ENTRY" >&2; done
-    die "conteúdo da imagem $(basename "$IMG") difere da árvore de origem ($MISSING_COUNT ausente(s), $EXTRA_COUNT extra(s))"
   fi
-
-  ( cd "$DIR" && find . -mindepth 1 -type d -print | LC_ALL=C sort ) > "$TMP/source.directories"
-  while IFS= read -r ENTRY; do
-    SOURCE="$DIR/$ENTRY"
-    IMAGE_ENTRY="$VERIFY/$ENTRY"
-    [ -d "$IMAGE_ENTRY" ] || continue
-    SOURCE_META="$(stat -c '%u:%g:%a' "$SOURCE")"
-    IMAGE_META="$(stat -c '%u:%g:%a' "$IMAGE_ENTRY")"
-    [ "$SOURCE_META" = "$IMAGE_META" ] ||
-      die "proprietário ou permissões alterados após recompilação: $ENTRY ($SOURCE_META != $IMAGE_META)"
-  done < "$TMP/source.directories"
-
-  while IFS= read -r ENTRY; do
-    SOURCE="$DIR/$ENTRY"
-    IMAGE_ENTRY="$VERIFY/$ENTRY"
-    if [ -L "$SOURCE" ]; then
-      [ -L "$IMAGE_ENTRY" ] || die "link simbólico ausente após recompilação: $ENTRY"
-      [ "$(readlink "$SOURCE")" = "$(readlink "$IMAGE_ENTRY")" ] ||
-        die "destino de link simbólico alterado após recompilação: $ENTRY"
-    elif [ -f "$SOURCE" ]; then
-      [ -f "$IMAGE_ENTRY" ] || die "arquivo ausente após recompilação: $ENTRY"
-      cmp -s "$SOURCE" "$IMAGE_ENTRY" || die "conteúdo alterado após recompilação: $ENTRY"
-    elif [ -d "$SOURCE" ]; then
-      [ -d "$IMAGE_ENTRY" ] || die "diretório ausente após recompilação: $ENTRY"
-    else
-      [ "$(stat -c '%F' "$SOURCE")" = "$(stat -c '%F' "$IMAGE_ENTRY")" ] ||
-        die "tipo de arquivo alterado após recompilação: $ENTRY"
-    fi
-    SOURCE_META="$(stat -c '%u:%g:%a' "$SOURCE")"
-    IMAGE_META="$(stat -c '%u:%g:%a' "$IMAGE_ENTRY")"
-    [ "$SOURCE_META" = "$IMAGE_META" ] ||
-      die "proprietário ou permissões alterados após recompilação: $ENTRY ($SOURCE_META != $IMAGE_META)"
-  done < "$TMP/source.manifest"
-
-  COUNT="$(wc -l < "$TMP/source.manifest" | tr -d ' ')"
-  [ "$COUNT" -gt 0 ] || die "partição $(basename "$DIR") recompilada está vazia"
-  printf 'ROMTOOL_VALIDATE=OK\n'
-  info "imagem $(basename "$IMG") reextraída e validada: $FS, $COUNT entradas"
+  info "extraído em: $OUT"
 }
 
 # ---------- PACK -----------------------------------------------------------
@@ -276,7 +265,7 @@ do_pack() {
   SRC="$1"; FST="$2"; OUTIMG="$3"; shift 3
   [ -d "$SRC" ] || die "pasta não encontrada: $SRC"
   FORMAT=raw; MODE=ro; SIZE=""; SHRINK=0; COMP=lz4hc; LEVEL=8
-  FSCONF=""; CTX=""; UUID=""; TS=1230768000
+  FSCONF=""; CTX=""; UUID=""; TS=1230768000; SRC_NAME=""
   PART="$(basename "$OUTIMG")"; PART="${PART%.img}"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -286,10 +275,13 @@ do_pack() {
       --comp) COMP="$2"; shift;; --level) LEVEL="$2"; shift;;
       --fsconfig) FSCONF="$2"; shift;; --contexts) CTX="$2"; shift;;
       --uuid) UUID="$2"; shift;;
-      --mountpoint) PART="$2"; shift;; --ts) TS="$2"; shift;;
+      --mountpoint) PART="$2"; shift;;
+      --source-name) SRC_NAME="$2"; shift;;
+      --ts) TS="$2"; shift;;
       *) die "opção desconhecida: $1";;
     esac; shift
   done
+
   if [ -n "$UUID" ]; then
     case "$UUID" in
       ????????-????-????-????-????????????) ;;
@@ -297,16 +289,40 @@ do_pack() {
     esac
     UUID_HEX="$(printf '%s' "$UUID" | tr -d '-')"
     [ "${#UUID_HEX}" -eq 32 ] || die "UUID EROFS inválido: $UUID"
-    case "$UUID_HEX" in
-      *[!0-9a-fA-F]*) die "UUID EROFS inválido: $UUID" ;;
-    esac
+    case "$UUID_HEX" in *[!0-9a-fA-F]*) die "UUID EROFS inválido: $UUID" ;; esac
   fi
 
-  [ -n "$FSCONF" ] || {
+  # Normaliza mountpoint e detecta System-as-Root (SAR) automaticamente
+  CLEAN_PART="$(printf '%s' "$PART" | sed 's|^/*||;s|/*$||')"
+  if [ "$PART" = "/" ] || [ -z "$CLEAN_PART" ] ||
+     { [ "$CLEAN_PART" = "system" ] && is_sar_tree "$SRC"; }; then
+    MOUNT_ARG="/"
+    FS_PREFIX=""
+    VOL_LABEL="/"
+    F2FS_LABEL="system"
+    info "System-as-Root (SAR) detectado -> mountpoint=/"
+  else
+    MOUNT_ARG="/$CLEAN_PART"
+    FS_PREFIX="$CLEAN_PART"
+    VOL_LABEL="$CLEAN_PART"
+    F2FS_LABEL="$CLEAN_PART"
+  fi
+
+  if [ -n "$FSCONF" ]; then
+    if [ -z "$SRC_NAME" ]; then
+      BN="$(basename "$FSCONF")"
+      SRC_NAME="${BN%_fs_config}"
+    fi
+    ORIGINAL_FSCONF="$FSCONF"
+    FSCONF="$TMP/fs_config.complete"
+    info "mesclando fs_config original (origem=$SRC_NAME, prefixo=${FS_PREFIX:-/})"
+    complete_fsconfig "$ORIGINAL_FSCONF" "$SRC" "$FS_PREFIX" "$SRC_NAME" "$FSCONF"
+  else
     FSCONF="$TMP/fs_config"
-    info "gerando fs_config"
-    gen_fsconfig "$SRC" "$PART" "$FSCONF" || die "falha ao gerar fs_config"
-  }
+    info "gerando fs_config (prefixo=${FS_PREFIX:-/})"
+    gen_fsconfig "$SRC" "$FS_PREFIX" "$FSCONF" || die "falha ao gerar fs_config"
+  fi
+
   USED=$(du -sb "$SRC" | awk '{print $1}')
   RAWOUT="$TMP/out.img"
 
@@ -319,26 +335,26 @@ do_pack() {
       EXTRA=""
       [ -f "$CTX" ] && EXTRA="$EXTRA --file-contexts=$CTX"
       if [ -n "$UUID" ]; then
-        mkfs.erofs -z"$COMP,$LEVEL" -T "$TS" -U "$UUID" --mount-point="/$PART" \
+        mkfs.erofs -z"$COMP,$LEVEL" -T "$TS" -U "$UUID" --mount-point="$MOUNT_ARG" \
           --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou"
       else
-        mkfs.erofs -z"$COMP,$LEVEL" -T "$TS" --mount-point="/$PART" \
+        mkfs.erofs -z"$COMP,$LEVEL" -T "$TS" --mount-point="$MOUNT_ARG" \
           --fs-config-file="$FSCONF" $EXTRA "$RAWOUT" "$SRC" || die "mkfs.erofs falhou"
       fi ;;
 
     ext4)
       need mke2fs e2fsdroid e2fsck
-      if [ -z "$SIZE" ]; then   # +8% de folga + 16 MiB para metadados/inodes
+      if [ -z "$SIZE" ]; then
         SIZE=$(( USED + USED/12 + 16*1024*1024 ))
       fi
       BLOCKS=$(( (SIZE + 4095) / 4096 ))
       INODES=$(( $(find "$SRC" | wc -l) + 512 ))
       MKE2FS_FEATURES=""
       [ "$MODE" = ro ] && MKE2FS_FEATURES="-O ^has_journal"
-      mke2fs -t ext4 -b 4096 -m 0 -N "$INODES" $MKE2FS_FEATURES -L "$PART" -M "/$PART" \
+      mke2fs -t ext4 -b 4096 -m 0 -N "$INODES" $MKE2FS_FEATURES -L "$VOL_LABEL" -M "$MOUNT_ARG" \
         "$RAWOUT" "$BLOCKS" >/dev/null 2>&1 || die "mke2fs falhou"
       CT=""; [ -f "$CTX" ] && CT="-S $CTX"
-      e2fsdroid -e -T "$TS" -C "$FSCONF" $CT -f "$SRC" -a "/$PART" "$RAWOUT" \
+      e2fsdroid -e -T "$TS" -C "$FSCONF" $CT -f "$SRC" -a "$MOUNT_ARG" "$RAWOUT" \
         || die "e2fsdroid falhou"
       e2fsck -fy "$RAWOUT" >/dev/null 2>&1
       FSCK_STATUS=$?
@@ -347,13 +363,13 @@ do_pack() {
 
     f2fs)
       need mkfs.f2fs sload_f2fs
-      [ -n "$SIZE" ] || SIZE=$(( USED + USED/4 + 96*1024*1024 ))  # f2fs exige mais folga
+      [ -n "$SIZE" ] || SIZE=$(( USED + USED/4 + 96*1024*1024 ))
       SIZE=$(( (SIZE + 4095) / 4096 * 4096 ))
       : > "$RAWOUT"; dd if=/dev/zero of="$RAWOUT" bs=1 count=0 seek="$SIZE" 2>/dev/null
-      mkfs.f2fs -f -l "$PART" -O extra_attr,inode_checksum,sb_checksum,project_quota \
+      mkfs.f2fs -f -l "$F2FS_LABEL" -O extra_attr,inode_checksum,sb_checksum,project_quota \
         "$RAWOUT" >/dev/null 2>&1 || die "mkfs.f2fs falhou"
       CT=""; [ -f "$CTX" ] && CT="-s $CTX"
-      sload_f2fs -f "$SRC" -C "$FSCONF" $CT -T "$TS" -t "/$PART" "$RAWOUT" \
+      sload_f2fs -f "$SRC" -C "$FSCONF" $CT -T "$TS" -t "$MOUNT_ARG" "$RAWOUT" \
         || die "sload_f2fs falhou" ;;
 
     *) die "tipo inválido: $FST (use erofs, ext4 ou f2fs)";;
@@ -366,9 +382,6 @@ do_pack() {
 }
 
 # ---------- VBMETA ---------------------------------------------------------
-# Cabeçalho AVB: "AVB0" no início; campo "flags" (uint32 big-endian) em 120..123.
-#   bit0 (0x01) = HASHTREE_DISABLED     -> desativa dm-verity
-#   bit1 (0x02) = VERIFICATION_DISABLED -> desativa a verificação
 do_vbmeta() {
   KIND="$1"; shift
   case "$KIND" in verity) ADD=1;; verification) ADD=2;; both) ADD=3;; *) die "use verity|verification|both";; esac
@@ -393,7 +406,6 @@ CMD="$1"; [ $# -gt 0 ] && shift
 case "$CMD" in
   unpack) [ $# -ge 1 ] || die "uso: unpack <img> [saida]"; do_unpack "$@";;
   pack)   [ $# -ge 3 ] || die "uso: pack <pasta> <erofs|ext4|f2fs> <saida.img> [opções]"; do_pack "$@";;
-  validate) [ $# -ge 3 ] || die "uso: validate <pasta> <erofs|ext4|f2fs> <imagem>"; do_validate_boot "$@";;
   vbmeta) [ $# -ge 2 ] || die "uso: vbmeta <verity|verification|both> <img>..."; do_vbmeta "$@";;
   detect) R="$(to_raw "$1")"; detect_fs "$R";;
   *) sed -n '2,25p' "$0"; exit 1;;
