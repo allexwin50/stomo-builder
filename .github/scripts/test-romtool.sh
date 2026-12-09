@@ -140,7 +140,9 @@ printf 'mkfs.erofs %s\n' "$*" >> "$TEST_CALLS"
 mount_name="${mount_point#/}"
 test -n "$fsconfig"
 if [ "${TEST_EXPECT_FS_CONFIG:-0}" = 1 ]; then
-  grep -Fxq '/system/bin/init 0 0 0750 capabilities=0x1' "$fsconfig"
+  grep -Fxq '/system/etc/build.prop 0 0 0644 capabilities=0x1' "$fsconfig"
+  grep -Eq '^/system/apex [0-9]+ [0-9]+ 0755$' "$fsconfig"
+  grep -Eq '^/system/apex/new-subdir [0-9]+ [0-9]+ 0755$' "$fsconfig"
 else
   grep -Fq ' 0 0 ' "$fsconfig"
   grep -Fxq "/ 0 0 0755" "$fsconfig"
@@ -305,17 +307,21 @@ TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
 grep -q '^mkfs.erofs .*--mount-point=/product ' "$TEST_CALLS"
 grep -Fq -- "-C 16384" "$TEST_CALLS"
 
+cp -a "$TEST_ROOT/source" "$TEST_ROOT/source-with-apex"
+mkdir -p "$TEST_ROOT/source-with-apex/apex/new-subdir"
+printf 'new apex file\n' > "$TEST_ROOT/source-with-apex/apex/new-subdir/new-file"
 original_fs_config="$TEST_ROOT/system_a_fs_config"
-printf '/system/bin/init 0 0 0750 capabilities=0x1\n' > "$original_fs_config"
+printf '/etc/build.prop 0 0 0644 capabilities=0x1\n' > "$original_fs_config"
 pack_with_fs_config_log="$(TEST_EXPECT_FS_CONFIG=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
-  sh "$ROMTOOL" pack "$TEST_ROOT/source" erofs "$TEST_ROOT/fsconfig-preserved.img" \
+  sh "$ROMTOOL" pack "$TEST_ROOT/source-with-apex" erofs "$TEST_ROOT/fsconfig-preserved.img" \
     --raw --mountpoint system --fsconfig "$original_fs_config" --cluster-size 16384)"
 if grep -Fq 'gerando fs_config' <<< "$pack_with_fs_config_log"; then
-  echo "[ERRO] romtool ignored the extracted fs_config and generated a replacement." >&2
+  echo "[ERRO] romtool replaced the extracted fs_config instead of completing it." >&2
   exit 1
 fi
-grep -Fq -- "--fs-config-file=$original_fs_config" "$TEST_CALLS"
+grep -Eq -- '--fs-config-file=.*/fs_config\.complete' "$TEST_CALLS"
 grep -Fq -- "-C 16384" "$TEST_CALLS"
+grep -Fxq '/etc/build.prop 0 0 0644 capabilities=0x1' "$original_fs_config"
 
 erofs_uuid="6ba9d6bf-a19e-5366-a66d-6f12f49f99eb"
 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
@@ -364,23 +370,13 @@ if grep -q '^mke2fs .*shared_blocks' "$TEST_CALLS" ||
   echo "[ERRO] romtool enabled ext4 shared-block features by default." >&2
   exit 1
 fi
-grep -q '^mkfs.f2fs .* -O compression,extra_attr,inode_checksum,sb_checksum,project_quota ' "$TEST_CALLS"
-grep -q '^sload_f2fs -c -L 8 ' "$TEST_CALLS"
-if TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
-  sh "$ROMTOOL" pack "$TEST_ROOT/source" f2fs "$TEST_ROOT/f2fs-invalid-level.img" \
-    --raw --level 10 >"$TEST_ROOT/f2fs-invalid-level.log" 2>&1; then
-  echo "[ERRO] romtool aceitou nível de compressão F2FS inválido." >&2
+grep -q '^mkfs.f2fs .* -O extra_attr,inode_checksum,sb_checksum,project_quota ' "$TEST_CALLS"
+grep -q '^sload_f2fs -f ' "$TEST_CALLS"
+if grep -q '^mkfs.f2fs .*compression' "$TEST_CALLS" ||
+  grep -q '^sload_f2fs .* -c ' "$TEST_CALLS"; then
+  echo "[ERRO] romtool ativou compressão F2FS que não estava habilitada antes." >&2
   exit 1
 fi
-grep -Fq "nível de compressão F2FS fora do intervalo 0..9" \
-  "$TEST_ROOT/f2fs-invalid-level.log"
-if TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
-  sh "$ROMTOOL" pack "$TEST_ROOT/source" f2fs "$TEST_ROOT/f2fs-sparse.img" \
-    --sparse >"$TEST_ROOT/f2fs-sparse.log" 2>&1; then
-  echo "[ERRO] romtool aceitou imagem F2FS sparse." >&2
-  exit 1
-fi
-grep -Fq "F2FS deve ser gerado em formato RAW" "$TEST_ROOT/f2fs-sparse.log"
 
 TEST_E2FSCK_EXIT=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
   sh "$ROMTOOL" pack "$TEST_ROOT/source" ext4 "$TEST_ROOT/ext4-fsck-corrected.img" --raw >/dev/null

@@ -908,7 +908,9 @@ class StomoEngine(private val context: Context) {
                 partitionName
             )
             onLog("[FS] $partition: origem ${source.fsType}; saída $fsType.")
-            if (settings.imageSizeMode == ImageSizeMode.ORIGINAL && fsType == FsType.EXT4) {
+            if (settings.imageSizeMode == ImageSizeMode.ORIGINAL &&
+                (fsType == FsType.EXT4 || fsType == FsType.F2FS)
+            ) {
                 packArguments += listOf("--size", source.imageSizeBytes.toString())
             }
             if (fsType == FsType.EXT4) {
@@ -926,8 +928,6 @@ class StomoEngine(private val context: Context) {
                 )
                 source.erofsUuid?.let { packArguments += listOf("--uuid", it) }
                 packArguments += listOf("--cluster-size", settings.erofsClusterSizeBytes.toString())
-            } else if (fsType == FsType.F2FS) {
-                packArguments += listOf("--level", settings.erofsLevel.toString())
             }
             if (useExtractedMetadata) {
                 packArguments += listOf("--fsconfig", sourceFsConfig.absolutePath)
@@ -943,11 +943,7 @@ class StomoEngine(private val context: Context) {
                 throw IllegalStateException("A validação do filesystem recompilado de $partition falhou.")
             }
             validateRebuiltBootPartition(partitionDir, fsType, rawImage, onLog)
-            val imageContainerFormat = if (fsType == FsType.F2FS) {
-                ImageContainerFormat.RAW
-            } else {
-                settings.imageContainerFormat
-            }
+            val imageContainerFormat = settings.imageContainerFormat
             if (imageContainerFormat == ImageContainerFormat.SPARSE) {
                 runRootProcess(
                     listOf(img2simgBin, rawImage.absolutePath, outputImage.absolutePath),

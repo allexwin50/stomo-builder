@@ -58,10 +58,10 @@
     <string name="btn_cancelling_build">Cancelling build...</string>
     <string name="btn_pause_build">Pause</string>
     <string name="btn_resume_build">Continue</string>
-    <string name="output_filesystem_title">Image rebuild settings (DNA Android Tools)</string>
-    <string name="output_filesystem_description">The same filesystem, compression, size and output-format settings apply to every selected image. Auto detects each source filesystem.</string>
+    <string name="output_filesystem_title">Which filesystem do you want for the build?</string>
+    <string name="output_filesystem_description">Automatic preserves the detected filesystem. Other choices convert selected images only; EROFS requires SELinux contexts.</string>
     <string name="rebuild_images_label">Images to rebuild</string>
-    <string name="rebuild_images_description">Choose which images are included in the ZIP and flashed. All four are selected by default.</string>
+    <string name="rebuild_images_description">Only selected images are included in the ZIP and flashed. Unselected partitions are left unchanged on the device. All four are selected by default.</string>
     <string name="partition_product">product.img</string>
     <string name="partition_system">system.img</string>
     <string name="partition_system_ext">system_ext.img</string>
@@ -75,10 +75,7 @@
     <string name="erofs_compression_lz4hc">LZ4HC</string>
     <string name="erofs_compression_lz4">LZ4</string>
     <string name="erofs_compression_lzma">LZMA</string>
-    <string name="erofs_level_label">EROFS/F2FS compression level: %1$d</string>
-    <string name="erofs_cluster_size">EROFS compressed cluster: 16 KiB (DNA Android Tools)</string>
-    <string name="f2fs_compression_note">F2FS uses its DNA-compatible LZ4 compression setting with the selected level.</string>
-    <string name="f2fs_raw_format_note">DNA Android Tools outputs F2FS images as RAW; RAW/sparse selection applies to EROFS and EXT4.</string>
+    <string name="erofs_level_label">EROFS compression level: %1$d</string>
     <string name="image_size_mode_label">Image sizing</string>
     <string name="image_size_auto">Auto</string>
     <string name="image_size_original">Original</string>

@@ -655,12 +655,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            listOf(
-                                OutputFilesystem.EXT4,
-                                OutputFilesystem.EROFS,
-                                OutputFilesystem.F2FS,
-                                OutputFilesystem.AUTOMATIC
-                            ).forEach { filesystem ->
+                            OutputFilesystem.values().forEach { filesystem ->
                                 val selected = opts.outputFilesystem == filesystem
                                 val label = when (filesystem) {
                                     OutputFilesystem.AUTOMATIC -> stringResource(R.string.output_filesystem_automatic)
@@ -783,11 +778,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                     }
                                 }
                             }
-                        }
-                        if (opts.outputFilesystem == OutputFilesystem.AUTOMATIC ||
-                            opts.outputFilesystem == OutputFilesystem.EROFS ||
-                            opts.outputFilesystem == OutputFilesystem.F2FS
-                        ) {
                             Text(
                                 text = stringResource(R.string.erofs_level_label, opts.erofsLevel),
                                 style = MaterialTheme.typography.labelLarge
@@ -799,27 +789,10 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                 steps = 8,
                                 enabled = !vm.isBuilding && !vm.isPreparingAddons
                             )
-                            if (opts.outputFilesystem == OutputFilesystem.AUTOMATIC ||
-                                opts.outputFilesystem == OutputFilesystem.EROFS
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.erofs_cluster_size),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (opts.outputFilesystem == OutputFilesystem.AUTOMATIC ||
-                                opts.outputFilesystem == OutputFilesystem.F2FS
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.f2fs_compression_note),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
                         }
                         if (opts.outputFilesystem == OutputFilesystem.AUTOMATIC ||
-                            opts.outputFilesystem == OutputFilesystem.EXT4
+                            opts.outputFilesystem == OutputFilesystem.EXT4 ||
+                            opts.outputFilesystem == OutputFilesystem.F2FS
                         ) {
                             Text(
                                 text = stringResource(R.string.image_size_mode_label),
@@ -854,7 +827,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                 style = MaterialTheme.typography.labelLarge
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf(false, true).forEach { readOnly ->
+                                listOf(true, false).forEach { readOnly ->
                                     BuildOptionChip(
                                         label = stringResource(
                                             if (readOnly) R.string.ext4_mode_readonly else R.string.ext4_mode_readwrite
@@ -876,41 +849,26 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                     opts.imageSizeMode == ImageSizeMode.AUTOMATIC
                             )
                         }
-                        if (opts.outputFilesystem == OutputFilesystem.F2FS) {
-                            Text(
-                                text = stringResource(R.string.f2fs_raw_format_note),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            Text(
-                                text = stringResource(R.string.image_container_format_label),
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                ImageContainerFormat.values().forEach { format ->
-                                    BuildOptionChip(
-                                        label = stringResource(
-                                            if (format == ImageContainerFormat.RAW) {
-                                                R.string.image_container_raw
-                                            } else {
-                                                R.string.image_container_sparse
-                                            }
-                                        ),
-                                        selected = opts.imageContainerFormat == format,
-                                        enabled = !vm.isBuilding && !vm.isPreparingAddons,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        vm.updateOptions(opts.copy(imageContainerFormat = format))
-                                    }
+                        Text(
+                            text = stringResource(R.string.image_container_format_label),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ImageContainerFormat.values().forEach { format ->
+                                BuildOptionChip(
+                                    label = stringResource(
+                                        if (format == ImageContainerFormat.RAW) {
+                                            R.string.image_container_raw
+                                        } else {
+                                            R.string.image_container_sparse
+                                        }
+                                    ),
+                                    selected = opts.imageContainerFormat == format,
+                                    enabled = !vm.isBuilding && !vm.isPreparingAddons,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    vm.updateOptions(opts.copy(imageContainerFormat = format))
                                 }
-                            }
-                            if (opts.outputFilesystem == OutputFilesystem.AUTOMATIC) {
-                                Text(
-                                    text = stringResource(R.string.f2fs_raw_format_note),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
                         }
                     }

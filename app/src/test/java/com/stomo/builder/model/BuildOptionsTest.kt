@@ -44,7 +44,7 @@ class BuildOptionsTest {
         assertEquals(8, expected.erofsLevel)
         assertEquals(ImageContainerFormat.SPARSE, expected.imageContainerFormat)
         assertEquals(ImageSizeMode.AUTOMATIC, expected.imageSizeMode)
-        assertFalse(expected.ext4ReadOnly)
+        assertTrue(expected.ext4ReadOnly)
         assertEquals(16 * 1024, expected.erofsClusterSizeBytes)
     }
 }

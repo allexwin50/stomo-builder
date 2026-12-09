@@ -22,7 +22,7 @@
 #   --size <bytes>             tamanho ext4/f2fs; sem isso, dimensiona pelo conteúdo
 #   --shrink                   ext4: reduz a imagem ao mínimo (resize2fs -M)
 #   --comp <lz4hc|lz4|lzma>    erofs: algoritmo (padrão: lz4hc)
-#   --level <0-9>              erofs: nível; f2fs: log de blocos por cluster (padrão: 8)
+#   --level <0-9>              erofs: nível de compressão (padrão: 8)
 #   --cluster-size <bytes>     erofs: tamanho do cluster (padrão: 16384, DNA Tools)
 #   --fsconfig <arquivo>       fs_config (uid gid modo) já pronto
 #   --contexts <arquivo>       file_contexts para rótulos SELinux
@@ -101,6 +101,62 @@ gen_fsconfig() {  # <pasta> <nome_particao> <saida>
       esac
       printf '/%s/%s %s %s %s\n' "$partition" "$p" "$uid" "$gid" "$mode"
     done ) > "$3"
+}
+
+complete_fsconfig() {  # <config original> <pasta> <partição> <saída>
+  ORIGINAL="$1"
+  SOURCE="$2"
+  PARTITION="$3"
+  GENERATED="$TMP/fs_config.generated"
+  [ -r "$ORIGINAL" ] || die "fs_config original não pode ser lido: $ORIGINAL"
+  gen_fsconfig "$SOURCE" "$PARTITION" "$GENERATED" ||
+    die "falha ao gerar metadados padrão para caminhos ausentes no fs_config"
+  awk -v partition="$PARTITION" '
+    function path_key(path) {
+      sub(/^\/+/, "", path)
+      return path
+    }
+    function mount_path(path) {
+      path = path_key(path)
+      if (path == "") return "/" partition
+      if (path == partition || index(path, partition "/") == 1) return "/" path
+      return "/" partition "/" path
+    }
+    FILENAME == ARGV[1] {
+      original[++original_count] = $0
+      if ($0 !~ /^[[:space:]]*#/ && NF >= 4) {
+        key = path_key($1)
+        present[key] = 1
+      }
+      next
+    }
+    FILENAME == ARGV[2] {
+      generated[++generated_count] = $0
+      next
+    }
+    END {
+      for (i = 1; i <= original_count; i++) print original[i]
+      for (i = 1; i <= original_count; i++) {
+        line = original[i]
+        if (line ~ /^[[:space:]]*#/ || split(line, fields) < 4) continue
+        alias = mount_path(fields[1])
+        key = path_key(alias)
+        if (!(key in present)) {
+          sub(/^[^[:space:]]+[[:space:]]*/, "", line)
+          print alias " " line
+          present[key] = 1
+        }
+      }
+      for (i = 1; i <= generated_count; i++) {
+        split(generated[i], fields)
+        key = path_key(fields[1])
+        if (!(key in present)) {
+          print generated[i]
+          present[key] = 1
+        }
+      }
+    }
+  ' "$ORIGINAL" "$GENERATED" > "$4" || die "falha ao completar fs_config original"
 }
 
 # ---------- UNPACK ---------------------------------------------------------
@@ -307,20 +363,21 @@ do_pack() {
     esac
   fi
 
-  [ -n "$FSCONF" ] || {
+  if [ -n "$FSCONF" ]; then
+    ORIGINAL_FSCONF="$FSCONF"
+    FSCONF="$TMP/fs_config.complete"
+    info "preservando metadados originais e completando caminhos ausentes no fs_config"
+    complete_fsconfig "$ORIGINAL_FSCONF" "$SRC" "$PART" "$FSCONF"
+  else
     FSCONF="$TMP/fs_config"
     info "gerando fs_config"
     gen_fsconfig "$SRC" "$PART" "$FSCONF" || die "falha ao gerar fs_config"
-  }
+  fi
   USED=$(du -sb "$SRC" | awk '{print $1}')
   RAWOUT="$TMP/out.img"
   if [ -n "$CLUSTER_SIZE" ] && [ "$FST" != "erofs" ]; then
     die "--cluster-size só pode ser usado com EROFS"
   fi
-  if [ "$FST" = "f2fs" ] && [ "$FORMAT" != "raw" ]; then
-    die "F2FS deve ser gerado em formato RAW"
-  fi
-
   case "$FST" in
     erofs)
       need mkfs.erofs
@@ -367,15 +424,13 @@ do_pack() {
 
     f2fs)
       need mkfs.f2fs sload_f2fs
-      case "$LEVEL" in ''|*[!0-9]*) die "nível de compressão F2FS inválido: $LEVEL";; esac
-      [ "$LEVEL" -le 9 ] || die "nível de compressão F2FS fora do intervalo 0..9: $LEVEL"
       [ -n "$SIZE" ] || SIZE=$(( USED + USED/4 + 96*1024*1024 ))  # f2fs exige mais folga
       SIZE=$(( (SIZE + 4095) / 4096 * 4096 ))
       : > "$RAWOUT"; dd if=/dev/zero of="$RAWOUT" bs=1 count=0 seek="$SIZE" 2>/dev/null
-      mkfs.f2fs -f -l "$PART" -O compression,extra_attr,inode_checksum,sb_checksum,project_quota \
+      mkfs.f2fs -f -l "$PART" -O extra_attr,inode_checksum,sb_checksum,project_quota \
         "$RAWOUT" >/dev/null 2>&1 || die "mkfs.f2fs falhou"
       CT=""; [ -f "$CTX" ] && CT="-s $CTX"
-      sload_f2fs -c -L "$LEVEL" -f "$SRC" -C "$FSCONF" $CT -T "$TS" -t "/$PART" "$RAWOUT" \
+      sload_f2fs -f "$SRC" -C "$FSCONF" $CT -T "$TS" -t "/$PART" "$RAWOUT" \
         || die "sload_f2fs falhou" ;;
 
     *) die "tipo inválido: $FST (use erofs, ext4 ou f2fs)";;

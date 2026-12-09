@@ -55,7 +55,7 @@ data class BuildOptions(
     val rebuildSystemImage: Boolean = true,
     val rebuildSystemExtImage: Boolean = true,
     val rebuildVendorImage: Boolean = true,
-    val ext4ReadOnly: Boolean = false,
+    val ext4ReadOnly: Boolean = true,
     val ext4Shrink: Boolean = false,
     val maintainer: String = "",
     val patchScreenCapture: Boolean = true,
