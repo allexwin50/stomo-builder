@@ -935,13 +935,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
-                            title = stringResource(R.string.opt_debloater),
-                            desc = stringResource(R.string.opt_debloater_desc),
-                            checked = opts.enableDebloater,
-                            onCheckedChange = { vm.updateOptions(opts.copy(enableDebloater = it)) },
-                            enabled = !vm.isBuilding && !vm.isPreparingAddons
-                        )
-                        PatchSwitchRow(
                             title = stringResource(R.string.opt_sysconfig),
                             desc = stringResource(R.string.opt_sysconfig_desc),
                             checked = opts.optSysconfig,
