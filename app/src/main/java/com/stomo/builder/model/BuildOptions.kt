@@ -51,6 +51,7 @@ data class BuildOptions(
     val patchReinstallAuto: Boolean = true,
     val enableDebloater: Boolean = true,
     val debloatCarrier: Boolean = true,
+    val enableSetupWizard: Boolean = true,
     val optBuildProp: Boolean = true,
     val optSysconfig: Boolean = true,
     val optXmlGames: Boolean = true,
@@ -71,10 +72,11 @@ data class BuildOptions(
         "PATCH_CONFIANCA_RUNTIME" to if (patchRuntimeTrust) "1" else "0",
         "PATCH_REINSTALL_SIG_AUTO" to if (patchReinstallAuto) "1" else "0",
         "OPT_DEBLOAT_CARRIER" to if (debloatCarrier) "1" else "0",
-        "OPT_BUILD_PROP" to if (optBuildProp) "1" else "0",
+        "OPT_BUILD_PROP" to "1",
+        "OPT_SETUP_WIZARD_MODE" to if (enableSetupWizard) "OPTIONAL" else "DISABLED",
         "OPT_SYSCONFIG" to if (optSysconfig) "1" else "0",
         "OPT_XML_GAMES" to if (optXmlGames) "1" else "0",
-        "OPT_REMOVE_OEMCRYPTO" to if (optRemoveOemCrypto) "1" else "0"
+        "OPT_REMOVE_OEMCRYPTO" to "1"
     )
 
     fun shouldRebuildImage(partition: String): Boolean {
