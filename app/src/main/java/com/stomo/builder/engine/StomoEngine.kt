@@ -80,7 +80,10 @@ class StomoEngine(private val context: Context) {
         "mkfs.f2fs" to "libmkfs.f2fs.so",
         "resize2fs" to "libresize2fs.so",
         "simg2img" to "libsimg2img.so",
-        "sload_f2fs" to "libsload.f2fs.so"
+        "sload.f2fs" to "libsload.f2fs.so",
+        "sload_f2fs" to "libsload.f2fs.so",
+        "fsck.f2fs" to "libsload.f2fs.so",
+        "dump.f2fs" to "libsload.f2fs.so"
     )
 
     suspend fun prepareAddonPackages(
@@ -101,10 +104,10 @@ class StomoEngine(private val context: Context) {
             throw IllegalStateException("Não foi possível criar ${addonRoot.absolutePath}.")
         }
         if (stomoBaseUri != null) {
-            extractZipFromUri(stomoBaseUri, baseAddonDir, "Stomo Base", onLog)
+            importAddonPackage(stomoBaseUri, baseAddonDir, "Stomo Base", onLog)
         }
         if (stomoDevicesUri != null) {
-            extractZipFromUri(stomoDevicesUri, devicesAddonDir, "Stomo Devices", onLog)
+            importAddonPackage(stomoDevicesUri, devicesAddonDir, "Stomo Devices", onLog)
         }
 
         AddonPackageCatalog(
@@ -248,45 +251,68 @@ class StomoEngine(private val context: Context) {
             imageWorkDir.mkdirs()
             prepareRomToolLinks(onLog)
 
-            onLog(">>> [1/11] Extraindo a Stock: arquivos originais e sparsechunks de super...")
-            unzipStockToBuildDirs(stockUri, romOutputDir, stockRawDir, onLog)
+            val targetPartitions = listOf("product_a", "system_a", "system_ext_a", "vendor_a")
+            onLog(">>> [1/11] Preparando a Stock: arquivos originais e imagens de partição...")
+            unzipStockToBuildDirs(stockUri, romOutputDir, stockRawDir, superWorkDir, onLog)
 
-            onLog(">>> [2/11] Mesclando os sparsechunks de super...")
-            val sparseChunks = stockRawDir.walkTopDown()
-                .filter { it.isFile && it.name.startsWith("super.img_sparsechunk") }
-                .sortedBy { it.name.substringAfterLast(".").toIntOrNull() ?: 0 }
-                .toList()
-            val superImg = File(superWorkDir, "super.img")
-            if (sparseChunks.isNotEmpty()) {
-                onLog("Encontrados ${sparseChunks.size} sparsechunks. Mesclando com simg2img...")
+            val hasPreExtractedImages = targetPartitions.all { File(superWorkDir, "$it.img").isFile }
+            if (hasPreExtractedImages) {
+                onLog("[INFO] Imagens .img já extraídas detectadas na Stock (product, system, system_ext, vendor).")
+                onLog(">>> [2/11] Pulando mesclagem de sparsechunks (imagens .img já prontas).")
+                onLog(">>> [3/11] Pulando extração de super.img (imagens .img já prontas).")
+                deleteWorkspacePath(stockRawDir, onLog)
+            } else {
+                onLog(">>> [2/11] Mesclando os sparsechunks de super...")
+                val sparseChunks = stockRawDir.walkTopDown()
+                    .filter { it.isFile && it.name.startsWith("super.img_sparsechunk") }
+                    .sortedBy { it.name.substringAfterLast(".").toIntOrNull() ?: 0 }
+                    .toList()
+                val superImg = File(superWorkDir, "super.img")
+                if (sparseChunks.isNotEmpty()) {
+                    onLog("Encontrados ${sparseChunks.size} sparsechunks. Mesclando com simg2img...")
+                    runProcess(
+                        listOf(simg2imgBin) + sparseChunks.map { it.absolutePath } + superImg.absolutePath,
+                        emptyMap(),
+                        onLog
+                    )
+                } else {
+                    val rawSuper = stockRawDir.walkTopDown().firstOrNull { it.name == "super.img" }
+                        ?: throw IllegalStateException(
+                            "Nenhum super.img, sparsechunk ou conjunto completo de imagens .img (product/system/system_ext/vendor) foi encontrado na Stock."
+                        )
+                    rawSuper.copyTo(superImg, overwrite = true)
+                }
+                deleteWorkspacePath(stockRawDir, onLog)
+
+                onLog(">>> [3/11] Extraindo de super somente as partições _a...")
                 runProcess(
-                    listOf(simg2imgBin) + sparseChunks.map { it.absolutePath } + superImg.absolutePath,
+                    listOf(lpunpackBin, "--slot=0", superImg.absolutePath, superWorkDir.absolutePath),
                     emptyMap(),
                     onLog
                 )
-            } else {
-                val rawSuper = stockRawDir.walkTopDown().firstOrNull { it.name == "super.img" }
-                    ?: throw IllegalStateException("Nenhum super.img ou sparsechunk encontrado na Stock.")
-                rawSuper.copyTo(superImg, overwrite = true)
+                deleteWorkspacePath(superImg, onLog)
             }
-            deleteWorkspacePath(stockRawDir, onLog)
-
-            onLog(">>> [3/11] Extraindo de super somente as partições _a...")
-            runProcess(
-                listOf(lpunpackBin, "--slot=0", superImg.absolutePath, superWorkDir.absolutePath),
-                emptyMap(),
-                onLog
-            )
-            deleteWorkspacePath(superImg, onLog)
 
             onLog(">>> [4/11] Extraindo o conteúdo das quatro imagens e preservando metadados...")
-            val targetPartitions = listOf("product_a", "system_a", "system_ext_a", "vendor_a")
             val partitionTypes = linkedMapOf<String, PartitionSourceInfo>()
             for (partition in targetPartitions) {
                 checkBuildCancellation()
-                val imageFile = File(superWorkDir, "$partition.img")
+                var imageFile = File(superWorkDir, "$partition.img")
                 if (!imageFile.isFile) {
                     throw IllegalStateException("$partition.img não encontrada no slot _a de super.")
+                }
+                if (isAndroidSparseImage(imageFile)) {
+                    val rawImage = File(superWorkDir, "$partition.raw.img")
+                    onLog("[INFO] Convertendo imagem sparse $partition.img para raw antes da extração...")
+                    runProcess(
+                        listOf(simg2imgBin, imageFile.absolutePath, rawImage.absolutePath),
+                        emptyMap(),
+                        onLog
+                    )
+                    deleteWorkspacePath(imageFile, onLog)
+                    if (!rawImage.renameTo(imageFile)) {
+                        imageFile = rawImage
+                    }
                 }
                 val partitionDir = File(extractedDir, partition.removeSuffix("_a")).apply { mkdirs() }
                 val fsType = unpackWithRomTool(
@@ -366,12 +392,21 @@ class StomoEngine(private val context: Context) {
                 onLog("[INFO] 03-fix_wallpapers.sh desativado pelas opções.")
             }
 
-            val flashXml = findStockFile("flashfile.xml")
-            val serviceXml = findStockFile("servicefile.xml")
-            if (flashXml.parentFile.canonicalPath != serviceXml.parentFile.canonicalPath) {
-                throw IllegalStateException("flashfile.xml e servicefile.xml devem estar na mesma pasta da Stock.")
+            val flashXml = findStockFileOrNull("flashfile.xml")
+            val serviceXml = findStockFileOrNull("servicefile.xml")
+            val hasStockXmls = flashXml != null && serviceXml != null
+            val firmwareDir = if (hasStockXmls) {
+                if (flashXml!!.parentFile.canonicalPath != serviceXml!!.parentFile.canonicalPath) {
+                    throw IllegalStateException("flashfile.xml e servicefile.xml devem estar na mesma pasta da Stock.")
+                }
+                flashXml.parentFile
+            } else if (hasPreExtractedImages) {
+                onLog("[AVISO] flashfile.xml/servicefile.xml não encontrados; usando a raiz de saída para as imagens recompiladas.")
+                romOutputDir
+            } else {
+                val missing = if (flashXml == null) "flashfile.xml" else "servicefile.xml"
+                throw IllegalStateException("$missing não encontrado na Stock ROM.")
             }
-            val firmwareDir = flashXml.parentFile
 
             onLog(">>> [9/11] Recompilando as quatro imagens...")
             val fileContexts = prepareFileContexts(
@@ -426,14 +461,18 @@ class StomoEngine(private val context: Context) {
                 onLog("[INFO] Patch de VBMeta desativado.")
             }
 
-            onLog("Gerando scripts Fastboot .sh/.bat a partir dos XML da Stock...")
-            MotorolaFlashScripts.generate(
-                listOf(flashXml, serviceXml),
-                firmwareDir,
-                rebuiltPartitionSizes,
-                archiveMetadata.identity,
-                onLog
-            )
+            if (hasStockXmls) {
+                onLog("Gerando scripts Fastboot .sh/.bat a partir dos XML da Stock...")
+                MotorolaFlashScripts.generate(
+                    listOf(flashXml!!, serviceXml!!),
+                    firmwareDir,
+                    rebuiltPartitionSizes,
+                    archiveMetadata.identity,
+                    onLog
+                )
+            } else {
+                onLog("[AVISO] Scripts Fastboot .sh/.bat ignorados porque flashfile.xml/servicefile.xml não estavam presentes.")
+            }
 
             onLog(">>> [11/11] Recriando o ZIP da ROM...")
             if (!buildOutputDir.isDirectory && !buildOutputDir.mkdirs()) {
@@ -680,17 +719,86 @@ class StomoEngine(private val context: Context) {
         }
     }
 
+    private fun resolvePreExtractedPartitionName(fileName: String): String? =
+        when (fileName.lowercase(Locale.US)) {
+            "product.img", "product_a.img" -> "product_a"
+            "system.img", "system_a.img" -> "system_a"
+            "system_ext.img", "system_ext_a.img" -> "system_ext_a"
+            "vendor.img", "vendor_a.img" -> "vendor_a"
+            else -> null
+        }
+
+    private fun collectPreExtractedPartitionsInTree(
+        treeUri: Uri,
+        parentDocumentId: String,
+        foundPartitions: MutableSet<String>
+    ) {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocumentId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        val cursor = context.contentResolver.query(childrenUri, projection, null, null, null) ?: return
+        cursor.use {
+            while (it.moveToNext()) {
+                checkBuildCancellation()
+                val documentId = it.getString(0) ?: continue
+                val name = it.getString(1) ?: continue
+                val mimeType = it.getString(2) ?: continue
+                if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    collectPreExtractedPartitionsInTree(treeUri, documentId, foundPartitions)
+                } else {
+                    resolvePreExtractedPartitionName(name)?.let { partition ->
+                        foundPartitions.add(partition)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun treeHasAllTargetPartitionImages(treeUri: Uri, rootDocumentId: String): Boolean {
+        val required = setOf("product_a", "system_a", "system_ext_a", "vendor_a")
+        val found = mutableSetOf<String>()
+        collectPreExtractedPartitionsInTree(treeUri, rootDocumentId, found)
+        return found.containsAll(required)
+    }
+
     private fun unzipStockToBuildDirs(
         stockUri: Uri,
         outputDir: File,
         superDir: File,
+        extractedImagesDir: File,
         onLog: (String) -> Unit
     ) {
         if (DocumentsContract.isTreeUri(stockUri)) {
-            copyStockFolderToBuildDirs(stockUri, outputDir, superDir, onLog)
+            copyStockFolderToBuildDirs(stockUri, outputDir, superDir, extractedImagesDir, onLog)
             return
         }
         extractZipFromUri(stockUri, outputDir, "Stock ROM", onLog)
+
+        val preExtractedFiles = linkedMapOf<String, File>()
+        outputDir.walkTopDown()
+            .filter { it.isFile }
+            .forEach { file ->
+                val partition = resolvePreExtractedPartitionName(file.name)
+                if (partition != null && !preExtractedFiles.containsKey(partition)) {
+                    preExtractedFiles[partition] = file
+                }
+            }
+        val required = listOf("product_a", "system_a", "system_ext_a", "vendor_a")
+        if (required.all { preExtractedFiles.containsKey(it) }) {
+            for (partition in required) {
+                checkBuildCancellation()
+                val srcFile = preExtractedFiles.getValue(partition)
+                val destFile = File(extractedImagesDir, "$partition.img")
+                if (!srcFile.renameTo(destFile)) {
+                    srcFile.copyTo(destFile, overwrite = true)
+                    srcFile.delete()
+                }
+            }
+        }
+
         val superFiles = outputDir.walkTopDown()
             .filter { it.isFile && it.name.startsWith("super") }
             .toList()
@@ -712,11 +820,25 @@ class StomoEngine(private val context: Context) {
         treeUri: Uri,
         outputDir: File,
         superDir: File,
+        extractedImagesDir: File,
         onLog: (String) -> Unit
     ) {
-        onLog("[INFO] Copiando os arquivos da pasta Stock selecionada...")
         val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
-        copyStockFolderContents(treeUri, rootDocumentId, "", outputDir, superDir)
+        val usePreExtracted = treeHasAllTargetPartitionImages(treeUri, rootDocumentId)
+        if (usePreExtracted) {
+            onLog("[INFO] Pasta Stock já contém as 4 imagens .img; copiando imagens e pulando super/sparsechunks...")
+        } else {
+            onLog("[INFO] Copiando os arquivos da pasta Stock selecionada...")
+        }
+        copyStockFolderContents(
+            treeUri = treeUri,
+            parentDocumentId = rootDocumentId,
+            relativeParent = "",
+            outputDir = outputDir,
+            superDir = superDir,
+            extractedImagesDir = extractedImagesDir,
+            usePreExtractedImages = usePreExtracted
+        )
     }
 
     private fun copyStockFolderContents(
@@ -724,7 +846,9 @@ class StomoEngine(private val context: Context) {
         parentDocumentId: String,
         relativeParent: String,
         outputDir: File,
-        superDir: File
+        superDir: File,
+        extractedImagesDir: File,
+        usePreExtractedImages: Boolean
     ) {
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocumentId)
         val projection = arrayOf(
@@ -746,25 +870,45 @@ class StomoEngine(private val context: Context) {
                 val relativePath = if (relativeParent.isEmpty()) name else "$relativeParent/$name"
                 val isDirectory = mimeType == DocumentsContract.Document.MIME_TYPE_DIR
                 val isSuperInput = name.startsWith("super")
-                val destinationRoot = if (isSuperInput) superDir else outputDir
-                val destination = File(destinationRoot, relativePath)
-                val destinationPath = destinationRoot.canonicalPath + File.separator
-                if (!destination.canonicalPath.startsWith(destinationPath)) {
-                    throw SecurityException("Caminho inválido na pasta Stock: $relativePath")
-                }
 
                 if (isDirectory) {
+                    val destination = File(outputDir, relativePath)
+                    val outputPrefix = outputDir.canonicalPath + File.separator
+                    if (!destination.canonicalPath.startsWith(outputPrefix)) {
+                        throw SecurityException("Caminho inválido na pasta Stock: $relativePath")
+                    }
                     if (!isSuperInput && !destination.isDirectory && !destination.mkdirs()) {
                         throw IllegalStateException("Não foi possível criar ${destination.absolutePath}.")
                     }
                     copyStockFolderContents(
-                        treeUri,
-                        documentId,
-                        relativePath,
-                        outputDir,
-                        superDir
+                        treeUri = treeUri,
+                        parentDocumentId = documentId,
+                        relativeParent = relativePath,
+                        outputDir = outputDir,
+                        superDir = superDir,
+                        extractedImagesDir = extractedImagesDir,
+                        usePreExtractedImages = usePreExtractedImages
                     )
                 } else {
+                    if (usePreExtractedImages && isSuperInput) {
+                        continue
+                    }
+                    val preExtractedPartition = if (usePreExtractedImages) {
+                        resolvePreExtractedPartitionName(name)
+                    } else {
+                        null
+                    }
+                    val destination = if (preExtractedPartition != null) {
+                        File(extractedImagesDir, "$preExtractedPartition.img")
+                    } else {
+                        val destinationRoot = if (isSuperInput) superDir else outputDir
+                        val candidate = File(destinationRoot, relativePath)
+                        val rootPrefix = destinationRoot.canonicalPath + File.separator
+                        if (!candidate.canonicalPath.startsWith(rootPrefix)) {
+                            throw SecurityException("Caminho inválido na pasta Stock: $relativePath")
+                        }
+                        candidate
+                    }
                     destination.parentFile?.let { parent ->
                         if (!parent.isDirectory && !parent.mkdirs()) {
                             throw IllegalStateException("Não foi possível criar ${parent.absolutePath}.")
@@ -773,6 +917,88 @@ class StomoEngine(private val context: Context) {
                     val documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
                     val input = context.contentResolver.openInputStream(documentUri)
                         ?: throw IllegalStateException("Não foi possível abrir $relativePath.")
+                    input.use { source ->
+                        FileOutputStream(destination).use { target ->
+                            copyWithCancellation(source, target)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun importAddonPackage(
+        uri: Uri,
+        destination: File,
+        label: String,
+        onLog: (String) -> Unit
+    ) {
+        if (DocumentsContract.isTreeUri(uri)) {
+            copyAddonFolderToDir(uri, destination, label, onLog)
+        } else {
+            extractZipFromUri(uri, destination, label, onLog)
+        }
+    }
+
+    private fun copyAddonFolderToDir(
+        treeUri: Uri,
+        destination: File,
+        label: String,
+        onLog: (String) -> Unit
+    ) {
+        onLog("[INFO] Copiando pasta selecionada de $label para ${destination.absolutePath}...")
+        runRootProcess(listOf("rm", "-rf", destination.absolutePath), emptyMap(), onLog)
+        if (!destination.mkdirs() && !destination.isDirectory) {
+            throw IllegalStateException("Não foi possível criar ${destination.absolutePath}.")
+        }
+        val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
+        copyTreeContentsToDir(treeUri, rootDocumentId, "", destination, label)
+    }
+
+    private fun copyTreeContentsToDir(
+        treeUri: Uri,
+        parentDocumentId: String,
+        relativeParent: String,
+        destinationRoot: File,
+        label: String
+    ) {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocumentId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        val cursor = context.contentResolver.query(childrenUri, projection, null, null, null)
+            ?: throw IllegalStateException("Não foi possível listar a pasta selecionada de $label.")
+        val rootPrefix = destinationRoot.canonicalPath + File.separator
+        cursor.use {
+            while (it.moveToNext()) {
+                checkBuildCancellation()
+                val documentId = it.getString(0)
+                    ?: throw IllegalStateException("A pasta de $label contém um item sem identificador.")
+                val name = it.getString(1)
+                    ?: throw IllegalStateException("A pasta de $label contém um item sem nome.")
+                val mimeType = it.getString(2)
+                    ?: throw IllegalStateException("Não foi possível identificar o tipo de $name em $label.")
+                val relativePath = if (relativeParent.isEmpty()) name else "$relativeParent/$name"
+                val destination = File(destinationRoot, relativePath)
+                if (!destination.canonicalPath.startsWith(rootPrefix)) {
+                    throw SecurityException("Caminho inválido na pasta de $label: $relativePath")
+                }
+                if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    if (!destination.isDirectory && !destination.mkdirs()) {
+                        throw IllegalStateException("Não foi possível criar ${destination.absolutePath}.")
+                    }
+                    copyTreeContentsToDir(treeUri, documentId, relativePath, destinationRoot, label)
+                } else {
+                    destination.parentFile?.let { parent ->
+                        if (!parent.isDirectory && !parent.mkdirs()) {
+                            throw IllegalStateException("Não foi possível criar ${parent.absolutePath}.")
+                        }
+                    }
+                    val documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
+                    val input = context.contentResolver.openInputStream(documentUri)
+                        ?: throw IllegalStateException("Não foi possível abrir $relativePath em $label.")
                     input.use { source ->
                         FileOutputStream(destination).use { target ->
                             copyWithCancellation(source, target)
@@ -1146,10 +1372,14 @@ class StomoEngine(private val context: Context) {
         return magic.contentEquals(byteArrayOf(0x3a, 0xff.toByte(), 0x26, 0xed.toByte()))
     }
 
-    private fun findStockFile(name: String): File =
+    private fun findStockFileOrNull(name: String): File? =
         romOutputDir.walkTopDown().firstOrNull {
             it.isFile && it.name.equals(name, ignoreCase = true)
-        } ?: throw IllegalStateException("$name não encontrado na Stock ROM.")
+        }
+
+    private fun findStockFile(name: String): File =
+        findStockFileOrNull(name)
+            ?: throw IllegalStateException("$name não encontrado na Stock ROM.")
 
     private fun extractZipFromUri(
         uri: Uri,
