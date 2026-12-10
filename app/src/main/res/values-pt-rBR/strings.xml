@@ -46,6 +46,8 @@
     <string name="opt_sysconfig_desc">Limpa exceções do Google Play Services no sysconfig</string>
     <string name="opt_xml_games">Otimização Extrema de XMLs (Games/Boost)</string>
     <string name="opt_xml_games_desc">Limpa limitadores e ativa Wi-Fi LLM</string>
+    <string name="opt_setup_wizard">Incluir Setup Inicial (SetupWizard)</string>
+    <string name="opt_setup_wizard_desc">Ligado: ro.setupwizard.mode=OPTIONAL (com setup) · Desligado: DISABLED (sem setup)</string>
     <string name="opt_drm_fix">Fix DRM L1 (Remover liboemcrypto.so)</string>
     <string name="opt_drm_fix_desc">Evita falhas de reprodução com bootloader desbloqueado</string>
     <string name="opt_wallpapers">Padronizar Wallpapers</string>
@@ -116,9 +118,15 @@
     <string name="package_select_source_title">Selecionar origem de %1$s</string>
     <string name="log_build_init">[INIT] Iniciando compilação da Stomo...</string>
     <string name="log_build_elapsed_time">[RESULTADO] Tempo total de compilação: %1$s</string>
+    <string name="link_youtube_cd">Abrir YouTube</string>
     <string name="link_telegram_cd">Abrir Telegram</string>
     <string name="link_github_cd">Abrir GitHub</string>
     <string name="link_drive_cd">Abrir Google Drive</string>
     <string name="link_platform_tools_cd">Abrir Platform-Tools (Android)</string>
     <string name="link_open_error">Não foi possível abrir o link.</string>
+    <string name="section_questions">Dúvidas:</string>
+    <string name="question_about_project">Sobre o Projeto</string>
+    <string name="question_changelog">Mudanças</string>
+    <string name="question_spoofs">Spoofs</string>
+    <string name="footer_thanks">Obrigado por utilizar o Stomo Builder e por confiar no meu projeto.</string>
 </resources>
