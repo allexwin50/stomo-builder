@@ -14,15 +14,12 @@ if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
     echo "[ERRO] Tag $TAG não corresponde à versão do app v$VERSION." >&2
     exit 1
   fi
-  PRERELEASE_FLAG=""
 else
   BASE_TAG="v$VERSION"
   if gh release view "$BASE_TAG" >/dev/null 2>&1; then
     TAG="${BASE_TAG}-build.${GITHUB_RUN_NUMBER:-1}"
-    PRERELEASE_FLAG="--prerelease"
   else
     TAG="$BASE_TAG"
-    PRERELEASE_FLAG=""
   fi
 fi
 
@@ -31,17 +28,18 @@ cp "$APK_PATH" "$OUT_APK"
 sha256sum "$OUT_APK" > SHA256SUMS.txt
 
 if gh release view "$TAG" >/dev/null 2>&1; then
-  echo "[INFO] Atualizando assets da release existente $TAG..."
+  echo "[INFO] Atualizando assets da release existente $TAG e garantindo status Latest (não pré-release)..."
   gh release upload "$TAG" "$OUT_APK" SHA256SUMS.txt --clobber
+  gh release edit "$TAG" --prerelease=false --latest
 else
-  echo "[INFO] Publicando nova release $TAG (versionCode=${VERSION_CODE:-?})..."
-  # shellcheck disable=SC2086
+  echo "[INFO] Publicando nova release oficial $TAG (versionCode=${VERSION_CODE:-?})..."
   gh release create "$TAG" \
     "$OUT_APK" \
     SHA256SUMS.txt \
     --title "Stomo Builder $TAG" \
     --generate-notes \
-    $PRERELEASE_FLAG
+    --prerelease=false \
+    --latest
 fi
 
-echo "[OK] Release $TAG publicada com $OUT_APK."
+echo "[OK] Release oficial $TAG publicada como Latest com $OUT_APK."
