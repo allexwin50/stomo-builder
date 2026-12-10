@@ -2,6 +2,7 @@ package com.stomo.builder.engine
 
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
 import android.provider.DocumentsContract
 import com.stomo.builder.model.BuildOptions
 import com.stomo.builder.model.ImageContainerFormat
@@ -15,12 +16,17 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.channels.FileChannel
+import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
+import java.util.zip.ZipInputStream
 import kotlin.concurrent.withLock
 
 data class AddonPackageCatalog(
@@ -92,35 +98,29 @@ class StomoEngine(private val context: Context) {
         onLog: (String) -> Unit
     ): AddonPackageCatalog = withContext(Dispatchers.IO) {
         cancellationRequested.set(false)
-        requireRoot(onLog)
-        prepareStomoStorage(onLog)
-        runRootProcess(
-            listOf("rm", "-rf", addonRoot.absolutePath),
-            emptyMap(),
-            onLog,
-            allowDuringCancellation = true
-        )
-        if (!addonRoot.mkdirs() && !addonRoot.isDirectory) {
-            throw IllegalStateException("Não foi possível criar ${addonRoot.absolutePath}.")
+        val androidVersions = when {
+            stomoBaseUri == null -> emptyList()
+            DocumentsContract.isTreeUri(stomoBaseUri) ->
+                listDirectSubfolderNames(stomoBaseUri, "Stomo Base")
+                    .filter { it.matches(Regex("android_\\d+")) }
+                    .sorted()
+            else ->
+                listTopLevelZipFolders(stomoBaseUri, "Stomo Base")
+                    .filter { it.matches(Regex("android_\\d+")) }
+                    .sorted()
         }
-        if (stomoBaseUri != null) {
-            importAddonPackage(stomoBaseUri, baseAddonDir, "Stomo Base", onLog)
-        }
-        if (stomoDevicesUri != null) {
-            importAddonPackage(stomoDevicesUri, devicesAddonDir, "Stomo Devices", onLog)
+
+        val deviceVariants = when {
+            stomoDevicesUri == null -> emptyList()
+            DocumentsContract.isTreeUri(stomoDevicesUri) ->
+                listDirectSubfolderNames(stomoDevicesUri, "Stomo Devices").sorted()
+            else ->
+                listTopLevelZipFolders(stomoDevicesUri, "Stomo Devices").sorted()
         }
 
         AddonPackageCatalog(
-            androidVersions = baseAddonDir.listFiles()
-                .orEmpty()
-                .filter { it.isDirectory && it.name.matches(Regex("android_\\d+")) }
-                .map { it.name }
-                .sorted(),
-            deviceVariants = devicesAddonDir.listFiles()
-                .orEmpty()
-                .filter { it.isDirectory }
-                .map { it.name }
-                .sorted()
+            androidVersions = androidVersions,
+            deviceVariants = deviceVariants
         )
     }
 
@@ -816,6 +816,199 @@ class StomoEngine(private val context: Context) {
         }
     }
 
+    private fun resolveTreeUriToLocalDir(treeUri: Uri): File? {
+        if (!DocumentsContract.isTreeUri(treeUri)) return null
+        if (treeUri.authority != "com.android.externalstorage.documents") return null
+        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri) ?: return null
+        val separatorIndex = treeDocId.indexOf(':')
+        if (separatorIndex <= 0) return null
+        val volumeId = treeDocId.substring(0, separatorIndex)
+        val relativePath = treeDocId.substring(separatorIndex + 1).trimStart('/')
+        val basePath = if (volumeId.equals("primary", ignoreCase = true)) {
+            Environment.getExternalStorageDirectory().absolutePath
+        } else {
+            "/storage/$volumeId"
+        }
+        val resolved = if (relativePath.isEmpty()) File(basePath) else File(basePath, relativePath)
+        return resolved.takeIf { it.isDirectory && it.canRead() }
+    }
+
+    private fun resolveDocumentUriToLocalFile(uri: Uri): File? {
+        if (uri.scheme == "file") {
+            return uri.path?.let(::File)?.takeIf { it.isFile && it.canRead() }
+        }
+        if (DocumentsContract.isTreeUri(uri)) return null
+        if (uri.authority != "com.android.externalstorage.documents") return null
+        if (!DocumentsContract.isDocumentUri(context, uri)) return null
+        val docId = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull() ?: return null
+        val separatorIndex = docId.indexOf(':')
+        if (separatorIndex <= 0) return null
+        val volumeId = docId.substring(0, separatorIndex)
+        val relativePath = docId.substring(separatorIndex + 1).trimStart('/')
+        if (relativePath.isEmpty()) return null
+        val basePath = if (volumeId.equals("primary", ignoreCase = true)) {
+            Environment.getExternalStorageDirectory().absolutePath
+        } else {
+            "/storage/$volumeId"
+        }
+        return File(basePath, relativePath).takeIf { it.isFile && it.canRead() }
+    }
+
+    private fun listTopLevelZipFolders(uri: Uri, label: String): List<String> {
+        readTopLevelZipFoldersFromCentralDirectory(uri)?.let { return it }
+        return readTopLevelZipFoldersFromStream(uri, label)
+    }
+
+    private fun readTopLevelZipFoldersFromCentralDirectory(uri: Uri): List<String>? {
+        val pfd = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
+            ?: return null
+        return pfd.use { descriptor ->
+            runCatching {
+                FileInputStream(descriptor.fileDescriptor).use { fis ->
+                    readTopLevelZipFoldersFromChannel(fis.channel)
+                }
+            }.getOrNull()
+        }
+    }
+
+    private fun readTopLevelZipFoldersFromChannel(channel: FileChannel): List<String>? {
+        val fileSize = channel.size()
+        if (fileSize < 22L) return null
+        val tailLength = minOf(fileSize, 65557L).toInt()
+        val tailStart = fileSize - tailLength
+        val tailBytes = readChannelFully(channel, tailStart, tailLength)
+        if (tailBytes.size < 22) return null
+        val tail = ByteBuffer.wrap(tailBytes).order(ByteOrder.LITTLE_ENDIAN)
+
+        var eocdIdx = -1
+        for (i in (tailBytes.size - 22) downTo 0) {
+            if (tail.getInt(i) == 0x06054b50) {
+                val commentLen = tail.getShort(i + 20).toInt() and 0xFFFF
+                if (i + 22 + commentLen == tailBytes.size) {
+                    eocdIdx = i
+                    break
+                }
+            }
+        }
+        if (eocdIdx < 0) return null
+
+        var cdSize = tail.getInt(eocdIdx + 12).toLong() and 0xFFFFFFFFL
+        var cdOffset = tail.getInt(eocdIdx + 16).toLong() and 0xFFFFFFFFL
+        val eocdFilePos = tailStart + eocdIdx
+        if ((cdOffset == 0xFFFFFFFFL || cdSize == 0xFFFFFFFFL) && eocdFilePos >= 20L) {
+            val locatorBytes = readChannelFully(channel, eocdFilePos - 20L, 20)
+            if (locatorBytes.size == 20) {
+                val locator = ByteBuffer.wrap(locatorBytes).order(ByteOrder.LITTLE_ENDIAN)
+                if (locator.getInt(0) == 0x07064b50) {
+                    val zip64EocdOffset = locator.getLong(8)
+                    if (zip64EocdOffset in 0L..(fileSize - 56L)) {
+                        val z64Bytes = readChannelFully(channel, zip64EocdOffset, 56)
+                        if (z64Bytes.size == 56) {
+                            val z64 = ByteBuffer.wrap(z64Bytes).order(ByteOrder.LITTLE_ENDIAN)
+                            if (z64.getInt(0) == 0x06064b50) {
+                                cdSize = z64.getLong(40)
+                                cdOffset = z64.getLong(48)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (cdSize <= 0L || cdSize > 64L * 1024L * 1024L || cdOffset < 0L || cdOffset + cdSize > fileSize) {
+            return null
+        }
+        val cdBytes = readChannelFully(channel, cdOffset, cdSize.toInt())
+        val cd = ByteBuffer.wrap(cdBytes).order(ByteOrder.LITTLE_ENDIAN)
+        val folders = LinkedHashSet<String>()
+        var pos = 0
+        while (pos + 46 <= cdBytes.size) {
+            checkBuildCancellation()
+            if (cd.getInt(pos) != 0x02014b50) break
+            val nameLen = cd.getShort(pos + 28).toInt() and 0xFFFF
+            val extraLen = cd.getShort(pos + 30).toInt() and 0xFFFF
+            val commentLen = cd.getShort(pos + 32).toInt() and 0xFFFF
+            val nameStart = pos + 46
+            if (nameStart + nameLen > cdBytes.size) break
+            val entryName = String(cdBytes, nameStart, nameLen, StandardCharsets.UTF_8)
+            extractTopLevelZipFolderName(entryName)?.let { folders.add(it) }
+            pos = nameStart + nameLen + extraLen + commentLen
+        }
+        return folders.toList()
+    }
+
+    private fun readTopLevelZipFoldersFromStream(uri: Uri, label: String): List<String> {
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Não foi possível abrir o ZIP de $label.")
+        val folders = LinkedHashSet<String>()
+        input.use { source ->
+            ZipInputStream(source).use { zis ->
+                while (true) {
+                    checkBuildCancellation()
+                    val entry = zis.nextEntry ?: break
+                    extractTopLevelZipFolderName(entry.name)?.let { folders.add(it) }
+                    zis.closeEntry()
+                }
+            }
+        }
+        return folders.toList()
+    }
+
+    private fun extractTopLevelZipFolderName(entryName: String): String? {
+        var normalized = entryName.replace('\\', '/')
+        while (normalized.startsWith("./")) {
+            normalized = normalized.removePrefix("./")
+        }
+        normalized = normalized.trimStart('/')
+        val slashIndex = normalized.indexOf('/')
+        if (slashIndex <= 0) return null
+        val topFolder = normalized.substring(0, slashIndex)
+        if (topFolder == "." || topFolder == ".." || topFolder == "__MACOSX") return null
+        return topFolder
+    }
+
+    private fun readChannelFully(channel: FileChannel, filePos: Long, length: Int): ByteArray {
+        val out = ByteArray(length)
+        val buffer = ByteBuffer.wrap(out)
+        var offset = filePos
+        while (buffer.hasRemaining()) {
+            checkBuildCancellation()
+            val read = channel.read(buffer, offset)
+            if (read <= 0) break
+            offset += read
+        }
+        return if (buffer.hasRemaining()) out.copyOf(buffer.position()) else out
+    }
+
+    private fun listDirectSubfolderNames(treeUri: Uri, label: String): List<String> {
+        resolveTreeUriToLocalDir(treeUri)?.let { localDir ->
+            return localDir.listFiles()
+                .orEmpty()
+                .filter { it.isDirectory }
+                .map { it.name }
+        }
+        val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootDocumentId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        val cursor = context.contentResolver.query(childrenUri, projection, null, null, null)
+            ?: throw IllegalStateException("Não foi possível listar a pasta selecionada de $label.")
+        val folders = mutableListOf<String>()
+        cursor.use {
+            while (it.moveToNext()) {
+                checkBuildCancellation()
+                val name = it.getString(0) ?: continue
+                val mimeType = it.getString(1) ?: continue
+                if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    folders.add(name)
+                }
+            }
+        }
+        return folders
+    }
+
     private fun copyStockFolderToBuildDirs(
         treeUri: Uri,
         outputDir: File,
@@ -823,6 +1016,10 @@ class StomoEngine(private val context: Context) {
         extractedImagesDir: File,
         onLog: (String) -> Unit
     ) {
+        resolveTreeUriToLocalDir(treeUri)?.let { localDir ->
+            copyLocalStockFolderToBuildDirs(localDir, outputDir, superDir, extractedImagesDir, onLog)
+            return
+        }
         val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
         val usePreExtracted = treeHasAllTargetPartitionImages(treeUri, rootDocumentId)
         if (usePreExtracted) {
@@ -839,6 +1036,81 @@ class StomoEngine(private val context: Context) {
             extractedImagesDir = extractedImagesDir,
             usePreExtractedImages = usePreExtracted
         )
+    }
+
+    private fun copyLocalStockFolderToBuildDirs(
+        sourceRoot: File,
+        outputDir: File,
+        superDir: File,
+        extractedImagesDir: File,
+        onLog: (String) -> Unit
+    ) {
+        val required = setOf("product_a", "system_a", "system_ext_a", "vendor_a")
+        val foundPartitions = mutableSetOf<String>()
+        sourceRoot.walkTopDown().forEach { file ->
+            checkBuildCancellation()
+            if (file.isFile) {
+                resolvePreExtractedPartitionName(file.name)?.let { foundPartitions.add(it) }
+            }
+        }
+        val usePreExtracted = foundPartitions.containsAll(required)
+        if (usePreExtracted) {
+            onLog("[INFO] Pasta local da Stock já contém as 4 imagens .img; cópia direta sem SAF e pulando super/sparsechunks...")
+        } else {
+            onLog("[INFO] Copiando arquivos da pasta local da Stock (acesso direto)...")
+        }
+
+        val outputPrefix = outputDir.canonicalPath + File.separator
+        val superPrefix = superDir.canonicalPath + File.separator
+        sourceRoot.walkTopDown().forEach { entry ->
+            checkBuildCancellation()
+            if (entry == sourceRoot) return@forEach
+            val relativePath = entry.relativeTo(sourceRoot).path
+            val isSuperInput = entry.name.startsWith("super")
+            if (entry.isDirectory) {
+                if (!isSuperInput) {
+                    val destDir = File(outputDir, relativePath)
+                    if (!destDir.canonicalPath.startsWith(outputPrefix)) {
+                        throw SecurityException("Caminho inválido na pasta Stock: $relativePath")
+                    }
+                    if (!destDir.isDirectory && !destDir.mkdirs()) {
+                        throw IllegalStateException("Não foi possível criar ${destDir.absolutePath}.")
+                    }
+                }
+                return@forEach
+            }
+            if (usePreExtracted && isSuperInput) return@forEach
+            val preExtractedPartition = if (usePreExtracted) {
+                resolvePreExtractedPartitionName(entry.name)
+            } else {
+                null
+            }
+            val destination = if (preExtractedPartition != null) {
+                File(extractedImagesDir, "$preExtractedPartition.img")
+            } else if (isSuperInput) {
+                File(superDir, relativePath).also { candidate ->
+                    if (!candidate.canonicalPath.startsWith(superPrefix)) {
+                        throw SecurityException("Caminho inválido na pasta Stock: $relativePath")
+                    }
+                }
+            } else {
+                File(outputDir, relativePath).also { candidate ->
+                    if (!candidate.canonicalPath.startsWith(outputPrefix)) {
+                        throw SecurityException("Caminho inválido na pasta Stock: $relativePath")
+                    }
+                }
+            }
+            destination.parentFile?.let { parent ->
+                if (!parent.isDirectory && !parent.mkdirs()) {
+                    throw IllegalStateException("Não foi possível criar ${parent.absolutePath}.")
+                }
+            }
+            FileInputStream(entry).use { input ->
+                FileOutputStream(destination).use { output ->
+                    copyWithCancellation(input, output)
+                }
+            }
+        }
     }
 
     private fun copyStockFolderContents(
@@ -927,34 +1199,6 @@ class StomoEngine(private val context: Context) {
         }
     }
 
-    private fun importAddonPackage(
-        uri: Uri,
-        destination: File,
-        label: String,
-        onLog: (String) -> Unit
-    ) {
-        if (DocumentsContract.isTreeUri(uri)) {
-            copyAddonFolderToDir(uri, destination, label, onLog)
-        } else {
-            extractZipFromUri(uri, destination, label, onLog)
-        }
-    }
-
-    private fun copyAddonFolderToDir(
-        treeUri: Uri,
-        destination: File,
-        label: String,
-        onLog: (String) -> Unit
-    ) {
-        onLog("[INFO] Copiando pasta selecionada de $label para ${destination.absolutePath}...")
-        runRootProcess(listOf("rm", "-rf", destination.absolutePath), emptyMap(), onLog)
-        if (!destination.mkdirs() && !destination.isDirectory) {
-            throw IllegalStateException("Não foi possível criar ${destination.absolutePath}.")
-        }
-        val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
-        copyTreeContentsToDir(treeUri, rootDocumentId, "", destination, label)
-    }
-
     private fun copyTreeContentsToDir(
         treeUri: Uri,
         parentDocumentId: String,
@@ -1009,23 +1253,170 @@ class StomoEngine(private val context: Context) {
         }
     }
 
+    private fun copySelectedSafBaseToStage(
+        treeUri: Uri,
+        baseVersion: String?,
+        stageDir: File
+    ) {
+        val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootDocumentId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        val cursor = context.contentResolver.query(childrenUri, projection, null, null, null)
+            ?: throw IllegalStateException("Não foi possível listar a pasta selecionada de Stomo Base.")
+        val rootPrefix = stageDir.canonicalPath + File.separator
+        var selectedVersionDocId: String? = null
+        cursor.use {
+            while (it.moveToNext()) {
+                checkBuildCancellation()
+                val documentId = it.getString(0) ?: continue
+                val name = it.getString(1) ?: continue
+                val mimeType = it.getString(2) ?: continue
+                val isDir = mimeType == DocumentsContract.Document.MIME_TYPE_DIR
+                if (isDir && name.matches(Regex("android_\\d+"))) {
+                    if (name == baseVersion) {
+                        selectedVersionDocId = documentId
+                    }
+                    continue
+                }
+                val destination = File(stageDir, name)
+                if (!destination.canonicalPath.startsWith(rootPrefix)) {
+                    throw SecurityException("Caminho inválido na pasta de Stomo Base: $name")
+                }
+                if (isDir) {
+                    if (!destination.isDirectory && !destination.mkdirs()) {
+                        throw IllegalStateException("Não foi possível criar ${destination.absolutePath}.")
+                    }
+                    copyTreeContentsToDir(treeUri, documentId, name, stageDir, "Stomo Base")
+                } else {
+                    val documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
+                    val input = context.contentResolver.openInputStream(documentUri)
+                        ?: throw IllegalStateException("Não foi possível abrir $name em Stomo Base.")
+                    input.use { source ->
+                        FileOutputStream(destination).use { target ->
+                            copyWithCancellation(source, target)
+                        }
+                    }
+                }
+            }
+        }
+        if (baseVersion != null) {
+            val docId = selectedVersionDocId
+                ?: throw IllegalArgumentException("Versão selecionada não encontrada em Stomo Base: $baseVersion")
+            copyTreeContentsToDir(treeUri, docId, "", stageDir, "Stomo Base/$baseVersion")
+        }
+    }
+
+    private fun copySelectedSafDeviceToStage(
+        treeUri: Uri,
+        deviceVariant: String,
+        stageDir: File
+    ) {
+        val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootDocumentId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        val cursor = context.contentResolver.query(childrenUri, projection, null, null, null)
+            ?: throw IllegalStateException("Não foi possível listar a pasta selecionada de Stomo Devices.")
+        var targetDocId: String? = null
+        cursor.use {
+            while (it.moveToNext()) {
+                checkBuildCancellation()
+                val documentId = it.getString(0) ?: continue
+                val name = it.getString(1) ?: continue
+                val mimeType = it.getString(2) ?: continue
+                if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR && name == deviceVariant) {
+                    targetDocId = documentId
+                    break
+                }
+            }
+        }
+        val docId = targetDocId
+            ?: throw IllegalArgumentException("Variante selecionada não encontrada em Stomo Devices: $deviceVariant")
+        copyTreeContentsToDir(treeUri, docId, "", stageDir, "Stomo Devices/$deviceVariant")
+    }
+
+    private fun mergeNormalizedStageIntoExtracted(stageDir: File, onLog: (String) -> Unit) {
+        val stagePath = shellQuote(stageDir.absolutePath)
+        val destPath = shellQuote(extractedDir.absolutePath)
+        val cmd = buildString {
+            append("if [ -d ").append(stagePath).append(" ] && [ -n \"\$(ls -A ").append(stagePath).append(" 2>/dev/null)\" ]; then ")
+            append("chown -R 0:0 ").append(stagePath)
+            append(" && find ").append(stagePath).append(" -type d -exec chmod 0755 {} +")
+            append(" && find ").append(stagePath).append(" -type f -exec chmod 0644 {} +")
+            append(" && find ").append(stagePath).append(" -type f \\( -path '*/bin/*' -o -path '*/xbin/*' -o -name '*.sh' \\) -exec chmod 0755 {} +")
+            append(" && mkdir -p ").append(destPath)
+            append(" && cp -a ").append(stagePath).append("/. ").append(destPath).append("/.")
+            append("; fi")
+        }
+        runRootProcess(listOf("/system/bin/sh", "-c", cmd), emptyMap(), onLog)
+    }
+
     private fun copySelectedBaseAddons(
         stomoBaseUri: Uri?,
         baseVersion: String?,
         onLog: (String) -> Unit
     ) {
-        if (stomoBaseUri != null) {
-            onLog("Copiando arquivos comuns de Stomo Base...")
-            baseAddonDir.listFiles().orEmpty()
-                .filterNot { it.isDirectory && it.name.matches(Regex("android_\\d+")) }
-                .forEach { copyAddonSource(it, extractedDir, includeFolderName = true, onLog = onLog) }
-            if (baseVersion != null) {
-                val versionDir = selectedAddonDir(baseAddonDir, baseVersion)
-                onLog("Copiando arquivos específicos de $baseVersion...")
-                copyAddonSource(versionDir, extractedDir, includeFolderName = false, onLog = onLog)
-            }
-        } else {
+        if (stomoBaseUri == null) {
             onLog("[INFO] Stomo Base não foi selecionado.")
+            return
+        }
+        if (DocumentsContract.isTreeUri(stomoBaseUri)) {
+            val stageDir = File(workRoot, "stage_base")
+            runRootProcess(listOf("rm", "-rf", stageDir.absolutePath), emptyMap(), onLog)
+            if (!stageDir.mkdirs() && !stageDir.isDirectory) {
+                throw IllegalStateException("Não foi possível criar ${stageDir.absolutePath}.")
+            }
+            try {
+                val localDir = resolveTreeUriToLocalDir(stomoBaseUri)
+                if (localDir != null) {
+                    onLog("Copiando diretamente da pasta local Stomo Base (arquivos comuns${baseVersion?.let { " + $it" } ?: ""})...")
+                    localDir.listFiles().orEmpty()
+                        .filterNot { it.isDirectory && it.name.matches(Regex("android_\\d+")) }
+                        .forEach { copyAddonSource(it, stageDir, includeFolderName = true, onLog = onLog) }
+                    if (baseVersion != null) {
+                        val versionDir = selectedAddonDir(localDir, baseVersion)
+                        copyAddonSource(versionDir, stageDir, includeFolderName = false, onLog = onLog)
+                    }
+                } else {
+                    onLog("Copiando somente os arquivos selecionados da pasta Stomo Base...")
+                    copySelectedSafBaseToStage(stomoBaseUri, baseVersion, stageDir)
+                }
+                mergeNormalizedStageIntoExtracted(stageDir, onLog)
+            } finally {
+                deleteWorkspacePath(stageDir, onLog)
+            }
+            return
+        }
+
+        val excludedVersions = runCatching {
+            listTopLevelZipFolders(stomoBaseUri, "Stomo Base")
+                .filter { it.matches(Regex("android_\\d+")) && it != baseVersion }
+        }.getOrDefault(emptyList())
+        val excludeArgs = excludedVersions.flatMap { version ->
+            listOf("-x!$version", "-x!$version/*", "-x!./$version/*")
+        }
+        extractZipFromUri(
+            uri = stomoBaseUri,
+            destination = baseAddonDir,
+            label = "Stomo Base",
+            onLog = onLog,
+            extraSevenZipArgs = excludeArgs
+        )
+        onLog("Copiando arquivos comuns de Stomo Base...")
+        baseAddonDir.listFiles().orEmpty()
+            .filterNot { it.isDirectory && it.name.matches(Regex("android_\\d+")) }
+            .forEach { copyAddonSource(it, extractedDir, includeFolderName = true, onLog = onLog) }
+        if (baseVersion != null) {
+            val versionDir = selectedAddonDir(baseAddonDir, baseVersion)
+            onLog("Copiando arquivos específicos de $baseVersion...")
+            copyAddonSource(versionDir, extractedDir, includeFolderName = false, onLog = onLog)
         }
     }
 
@@ -1034,13 +1425,46 @@ class StomoEngine(private val context: Context) {
         deviceVariant: String?,
         onLog: (String) -> Unit
     ) {
-        if (stomoDevicesUri != null && deviceVariant != null) {
-            val deviceDir = selectedAddonDir(devicesAddonDir, deviceVariant)
-            onLog("Copiando arquivos exclusivos de $deviceVariant...")
-            copyAddonSource(deviceDir, extractedDir, includeFolderName = false, onLog = onLog)
-        } else {
+        if (stomoDevicesUri == null || deviceVariant == null) {
             onLog("[INFO] Nenhuma variante Stomo Devices foi selecionada.")
+            return
         }
+        if (DocumentsContract.isTreeUri(stomoDevicesUri)) {
+            val stageDir = File(workRoot, "stage_device")
+            runRootProcess(listOf("rm", "-rf", stageDir.absolutePath), emptyMap(), onLog)
+            if (!stageDir.mkdirs() && !stageDir.isDirectory) {
+                throw IllegalStateException("Não foi possível criar ${stageDir.absolutePath}.")
+            }
+            try {
+                val localDir = resolveTreeUriToLocalDir(stomoDevicesUri)
+                if (localDir != null) {
+                    val deviceDir = selectedAddonDir(localDir, deviceVariant)
+                    onLog("Copiando diretamente da pasta local Stomo Devices ($deviceVariant)...")
+                    copyAddonSource(deviceDir, stageDir, includeFolderName = false, onLog = onLog)
+                } else {
+                    onLog("Copiando somente a variante $deviceVariant da pasta Stomo Devices...")
+                    copySelectedSafDeviceToStage(stomoDevicesUri, deviceVariant, stageDir)
+                }
+                mergeNormalizedStageIntoExtracted(stageDir, onLog)
+            } finally {
+                deleteWorkspacePath(stageDir, onLog)
+            }
+            return
+        }
+
+        extractZipFromUri(
+            uri = stomoDevicesUri,
+            destination = devicesAddonDir,
+            label = "Stomo Devices ($deviceVariant)",
+            onLog = onLog,
+            includePatterns = listOf(deviceVariant, "$deviceVariant/*")
+        )
+        if (!File(devicesAddonDir, deviceVariant).isDirectory) {
+            extractZipFromUri(stomoDevicesUri, devicesAddonDir, "Stomo Devices", onLog)
+        }
+        val deviceDir = selectedAddonDir(devicesAddonDir, deviceVariant)
+        onLog("Copiando arquivos exclusivos de $deviceVariant...")
+        copyAddonSource(deviceDir, extractedDir, includeFolderName = false, onLog = onLog)
     }
 
     private fun copyAddonSource(
@@ -1385,40 +1809,50 @@ class StomoEngine(private val context: Context) {
         uri: Uri,
         destination: File,
         label: String,
-        onLog: (String) -> Unit
+        onLog: (String) -> Unit,
+        extraSevenZipArgs: List<String> = emptyList(),
+        includePatterns: List<String> = emptyList()
     ) {
-        val archive = File.createTempFile("stomo-import-", ".zip", appFilesDir)
+        val localArchive = resolveDocumentUriToLocalFile(uri)
+        val tempArchive = if (localArchive == null) {
+            File.createTempFile("stomo-import-", ".zip", appFilesDir)
+        } else {
+            null
+        }
+        val archive = localArchive ?: tempArchive!!
         var extractionFailure: Exception? = null
         try {
-            val input = context.contentResolver.openInputStream(uri)
-                ?: throw IllegalStateException("Não foi possível abrir o ZIP de $label.")
-            input.use { source ->
-                FileOutputStream(archive).use { target ->
-                    copyWithCancellation(source, target)
+            if (tempArchive != null) {
+                val input = context.contentResolver.openInputStream(uri)
+                    ?: throw IllegalStateException("Não foi possível abrir o ZIP de $label.")
+                input.use { source ->
+                    FileOutputStream(tempArchive).use { target ->
+                        copyWithCancellation(source, target)
+                    }
                 }
             }
 
-            onLog("[INFO] Extraindo $label em ${destination.absolutePath} com os modos do arquivo ZIP.")
+            val modeNote = if (localArchive != null) " (acesso direto sem cópia temporária)" else ""
+            onLog("[INFO] Extraindo $label em ${destination.absolutePath} com os modos do arquivo ZIP$modeNote.")
             runRootProcess(listOf("rm", "-rf", destination.absolutePath), emptyMap(), onLog)
             if (!destination.mkdirs() && !destination.isDirectory) {
                 throw IllegalStateException("Não foi possível criar ${destination.absolutePath}.")
             }
-            runRootProcess(
-                listOf(
-                    sevenZipBin,
-                    "x",
-                    "-y",
-                    "-o${destination.absolutePath}",
-                    archive.absolutePath
-                ),
-                emptyMap(),
-                onLog
-            )
+            val command = buildList {
+                add(sevenZipBin)
+                add("x")
+                add("-y")
+                add("-o${destination.absolutePath}")
+                addAll(extraSevenZipArgs)
+                add(archive.absolutePath)
+                addAll(includePatterns)
+            }
+            runRootProcess(command, emptyMap(), onLog)
         } catch (error: Exception) {
             extractionFailure = error
             throw error
         } finally {
-            if (archive.exists() && !archive.delete()) {
+            if (tempArchive != null && tempArchive.exists() && !tempArchive.delete()) {
                 val cleanupFailure = IllegalStateException("Não foi possível remover o ZIP temporário de $label.")
                 extractionFailure?.addSuppressed(cleanupFailure) ?: throw cleanupFailure
             }
@@ -1476,7 +1910,7 @@ class StomoEngine(private val context: Context) {
     }
 
     private fun copyWithCancellation(input: InputStream, output: OutputStream) {
-        val buffer = ByteArray(256 * 1024)
+        val buffer = ByteArray(4 * 1024 * 1024)
         while (true) {
             checkBuildCancellation()
             val count = input.read(buffer)
