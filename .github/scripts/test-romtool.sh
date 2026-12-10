@@ -105,9 +105,13 @@ SH
 
 cat > "$TOOLS/extract.f2fs" <<'SH'
 #!/bin/sh
-printf 'extract.f2fs\n' >> "$TEST_CALLS"
+printf 'extract.f2fs %s\n' "$*" >> "$TEST_CALLS"
+if [ "$1" = "-o" ]; then
+  echo "[ERRO] extract.f2fs não aceita -o; use sintaxe posicional: extract.f2fs <img_raw> <dir>" >&2
+  exit 1
+fi
+image="$1"
 output="$2"
-image="$3"
 "$TEST_TOOLS/extract-tree" "$image" "$output"
 SH
 
@@ -192,9 +196,12 @@ for arg do
   [ "$previous" = -C ] && fsconfig="$arg"
   previous="$arg"
 done
-grep -Fxq '/ 0 0 0755' "$fsconfig"
+grep -Fxq ' 0 0 0755' "$fsconfig"
 if [ "${TEST_SKIP_PACKED_PREFIX:-0}" != 1 ]; then
-  grep -Fxq '/packed-ext4 0 0 0755' "$fsconfig"
+  grep -Fxq 'packed-ext4 0 0 0755' "$fsconfig"
+fi
+if [ "${TEST_EXPECT_CANNED_CAP:-0}" = 1 ]; then
+  grep -Fxq 'system/bin/run-as 0 2000 0750 capabilities=0xc0' "$fsconfig"
 fi
 source=""
 image=""
@@ -219,18 +226,21 @@ for arg do last="$arg"; done
 "$TEST_TOOLS/write-signature" f2fs "$last"
 SH
 
-cat > "$TOOLS/sload_f2fs" <<'SH'
+cat > "$TOOLS/sload.f2fs" <<'SH'
 #!/bin/sh
-printf 'sload_f2fs %s\n' "$*" >> "$TEST_CALLS"
+printf 'sload.f2fs %s\n' "$*" >> "$TEST_CALLS"
 fsconfig=""
 previous=""
 for arg do
   [ "$previous" = -C ] && fsconfig="$arg"
   previous="$arg"
 done
-grep -Fxq '/ 0 0 0755' "$fsconfig"
+grep -Fxq ' 0 0 0755' "$fsconfig"
 if [ "${TEST_SKIP_PACKED_PREFIX:-0}" != 1 ]; then
-  grep -Fxq '/packed-f2fs 0 0 0755' "$fsconfig"
+  grep -Fxq 'packed-f2fs 0 0 0755' "$fsconfig"
+fi
+if [ "${TEST_EXPECT_CANNED_CAP:-0}" = 1 ]; then
+  grep -Fxq 'system/bin/run-as 0 2000 0750 capabilities=0xc0' "$fsconfig"
 fi
 source=""
 image=""
@@ -241,6 +251,12 @@ for arg do
   image="$arg"
 done
 "$TEST_TOOLS/store-tree" "$image" "$source"
+SH
+
+cat > "$TOOLS/fsck.f2fs" <<'SH'
+#!/bin/sh
+printf 'fsck.f2fs %s\n' "$*" >> "$TEST_CALLS"
+exit 0
 SH
 
 chmod +x "$TOOLS"/*
@@ -460,7 +476,8 @@ grep -q '^mkfs.erofs ' "$TEST_CALLS"
 grep -q '^mke2fs ' "$TEST_CALLS"
 grep -q '^e2fsdroid ' "$TEST_CALLS"
 grep -q '^mkfs.f2fs ' "$TEST_CALLS"
-grep -q '^sload_f2fs ' "$TEST_CALLS"
+grep -q '^sload\.f2fs ' "$TEST_CALLS"
+grep -q '^fsck\.f2fs ' "$TEST_CALLS"
 
 vbmeta="$TEST_ROOT/vbmeta image.img"
 dd if=/dev/zero of="$vbmeta" bs=256 count=1 status=none
@@ -500,15 +517,15 @@ if grep -Fq -- "--mount-point=/system" <<< "$sar_erofs_call" || grep -Fq -- "--m
   exit 1
 fi
 
-TEST_SKIP_PACKED_PREFIX=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+TEST_SKIP_PACKED_PREFIX=1 TEST_EXPECT_CANNED_CAP=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
   sh "$ROMTOOL" pack "$SAR_SRC" ext4 "$TEST_ROOT/system-sar-ext4.img" \
-    --raw --ro --mountpoint / --size 16777216 >/dev/null
+    --raw --ro --mountpoint / --source-name system_a --fsconfig "$SAR_ORIG_FSCONF" --size 16777216 >/dev/null
 grep -q '^mke2fs .* -L / -M / ' "$TEST_CALLS"
 grep -q '^e2fsdroid .* -a / ' "$TEST_CALLS"
 
-TEST_SKIP_PACKED_PREFIX=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+TEST_SKIP_PACKED_PREFIX=1 TEST_EXPECT_CANNED_CAP=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
   sh "$ROMTOOL" pack "$SAR_SRC" f2fs "$TEST_ROOT/system-sar-f2fs.img" \
-    --raw --mountpoint / --size 16777216 >/dev/null
-grep -q '^sload_f2fs .* -t / ' "$TEST_CALLS"
+    --raw --mountpoint / --source-name system_a --fsconfig "$SAR_ORIG_FSCONF" --size 16777216 >/dev/null
+grep -q '^sload\.f2fs .* -t / ' "$TEST_CALLS"
 
 echo "[OK] romtool.sh detect, unpack, pack EROFS/EXT4/F2FS, SAR and VBMeta passed."
