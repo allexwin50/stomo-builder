@@ -46,6 +46,8 @@
     <string name="opt_sysconfig_desc">Limpia excepciones de GMS en sysconfig</string>
     <string name="opt_xml_games">Optimización de XMLs (Juegos/Boost)</string>
     <string name="opt_xml_games_desc">Limpia limitadores y activa Wi-Fi LLM</string>
+    <string name="opt_setup_wizard">Incluir Configuración Inicial (SetupWizard)</string>
+    <string name="opt_setup_wizard_desc">Activado: ro.setupwizard.mode=OPTIONAL (con setup) · Desactivado: DISABLED (sin setup)</string>
     <string name="opt_drm_fix">Fix DRM L1 (Eliminar liboemcrypto.so)</string>
     <string name="opt_drm_fix_desc">Evita fallos multimedia con bootloader desbloqueado</string>
     <string name="opt_wallpapers">Estandarizar Wallpapers</string>
@@ -94,6 +96,13 @@
     <string name="btn_copy_log">Copiar registro</string>
     <string name="directory_open_error">Ningún gestor de archivos pudo abrir %1$s.</string>
     <string name="console_copied">Registro completo copiado.</string>
+    <string name="confirm_start_build_title">¿Iniciar compilación?</string>
+    <string name="confirm_start_build_message">La compilación se ejecutará en segundo plano y sobrescribirá el espacio de trabajo temporal anterior.</string>
+    <string name="confirm_cancel_build_title">¿Cancelar compilación?</string>
+    <string name="confirm_cancel_build_message">Se detendrá el proceso actual y se limpiarán los archivos temporales.</string>
+    <string name="console_copied_truncated">Registro copiado (recortado al límite del portapapeles).</string>
+    <string name="console_copy_failed">No se pudo copiar el registro al portapapeles.</string>
+    <string name="console_truncated_header">[Mostrando las últimas %1$d líneas de %2$d; el registro completo se guarda al finalizar]</string>
     <string name="perm_storage_banner">Se requiere acceso al almacenamiento para leer los ZIP.</string>
     <string name="btn_grant">Permitir</string>
     <string name="notification_channel_name">Compilación de ROM</string>
@@ -109,9 +118,15 @@
     <string name="package_select_source_title">Seleccionar origen de %1$s</string>
     <string name="log_build_init">[INIT] Iniciando compilación de Stomo...</string>
     <string name="log_build_elapsed_time">[RESULTADO] Tiempo total de compilación: %1$s</string>
+    <string name="link_youtube_cd">Abrir YouTube</string>
     <string name="link_telegram_cd">Abrir Telegram</string>
     <string name="link_github_cd">Abrir GitHub</string>
     <string name="link_drive_cd">Abrir Google Drive</string>
     <string name="link_platform_tools_cd">Abrir Platform-Tools (Android)</string>
     <string name="link_open_error">No se pudo abrir el enlace.</string>
+    <string name="section_questions">Dudas:</string>
+    <string name="question_about_project">Sobre el Proyecto</string>
+    <string name="question_changelog">Cambios</string>
+    <string name="question_spoofs">Spoofs</string>
+    <string name="footer_thanks">Gracias por usar Stomo Builder y por confiar en mi proyecto.</string>
 </resources>
