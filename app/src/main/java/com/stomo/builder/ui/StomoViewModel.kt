@@ -36,9 +36,13 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
 
     var stomoDevicesUri by mutableStateOf<Uri?>(null)
     var stomoDevicesName by mutableStateOf<String?>(null)
+    var stomoDevicesIsFolder by mutableStateOf(false)
+        private set
 
     var stomoBaseUri by mutableStateOf<Uri?>(null)
     var stomoBaseName by mutableStateOf<String?>(null)
+    var stomoBaseIsFolder by mutableStateOf(false)
+        private set
 
     var options by mutableStateOf(
         BuildOptions(
