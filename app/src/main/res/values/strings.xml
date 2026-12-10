@@ -46,6 +46,8 @@
     <string name="opt_sysconfig_desc">Cleans GMS power-save whitelist in sysconfig</string>
     <string name="opt_xml_games">Game &amp; App XML Optimization</string>
     <string name="opt_xml_games_desc">Strips throttling configs and enables Wi-Fi LLM</string>
+    <string name="opt_setup_wizard">Include Initial Setup (SetupWizard)</string>
+    <string name="opt_setup_wizard_desc">On: ro.setupwizard.mode=OPTIONAL (with setup) · Off: DISABLED (skip setup)</string>
     <string name="opt_drm_fix">DRM L1 Fix (Remove liboemcrypto.so)</string>
     <string name="opt_drm_fix_desc">Prevents media crashes on unlocked bootloaders</string>
     <string name="opt_wallpapers">Standardize Wallpapers</string>
@@ -115,10 +117,16 @@
     <string name="startup_root_denied">Root access is required to build a ROM.</string>
     <string name="package_select_source_title">Select %1$s source</string>
     <string name="log_build_init">[INIT] Starting Stomo compilation...</string>
-    <string name="log_build_elapsed_time">[RESULTADO] Total build time: %1$s</string>
+    <string name="log_build_elapsed_time">[RESULT] Total build time: %1$s</string>
+    <string name="link_youtube_cd">Open YouTube</string>
     <string name="link_telegram_cd">Open Telegram</string>
     <string name="link_github_cd">Open GitHub</string>
     <string name="link_drive_cd">Open Google Drive</string>
     <string name="link_platform_tools_cd">Open Android Platform-Tools</string>
     <string name="link_open_error">Could not open link.</string>
+    <string name="section_questions">Questions:</string>
+    <string name="question_about_project">About the Project</string>
+    <string name="question_changelog">Changelog</string>
+    <string name="question_spoofs">Spoofs</string>
+    <string name="footer_thanks">Thank you for using Stomo Builder and for trusting my project.</string>
 </resources>
