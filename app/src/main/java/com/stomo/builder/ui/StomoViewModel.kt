@@ -3,7 +3,6 @@ package com.stomo.builder.ui
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
-import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -14,6 +13,7 @@ import androidx.lifecycle.viewModelScope
 import com.stomo.builder.R
 import com.stomo.builder.engine.AddonPackageCatalog
 import com.stomo.builder.engine.StomoEngine
+import com.stomo.builder.i18n.stomoTr
 import com.stomo.builder.model.BuildOptions
 import com.stomo.builder.model.OutputFilesystem
 import com.stomo.builder.model.sanitizeMaintainerName
@@ -31,18 +31,12 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
 
     var stockUri by mutableStateOf<Uri?>(null)
     var stockName by mutableStateOf<String?>(null)
-    var stockIsFolder by mutableStateOf(false)
-        private set
 
     var stomoDevicesUri by mutableStateOf<Uri?>(null)
     var stomoDevicesName by mutableStateOf<String?>(null)
-    var stomoDevicesIsFolder by mutableStateOf(false)
-        private set
 
     var stomoBaseUri by mutableStateOf<Uri?>(null)
     var stomoBaseName by mutableStateOf<String?>(null)
-    var stomoBaseIsFolder by mutableStateOf(false)
-        private set
 
     var options by mutableStateOf(
         BuildOptions(
@@ -115,7 +109,6 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         if (uri == null || buildLocked) return
         persistReadPermission(uri)
         stockUri = uri
-        stockIsFolder = DocumentsContract.isTreeUri(uri)
         stockName = resolveDisplayName(uri)
     }
 
@@ -123,7 +116,6 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         if (uri == null || buildLocked) return
         persistReadPermission(uri)
         stomoDevicesUri = uri
-        stomoDevicesIsFolder = DocumentsContract.isTreeUri(uri)
         stomoDevicesName = resolveDisplayName(uri)
         onAddonPackageChanged()
     }
@@ -132,7 +124,6 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         if (uri == null || buildLocked) return
         persistReadPermission(uri)
         stomoBaseUri = uri
-        stomoBaseIsFolder = DocumentsContract.isTreeUri(uri)
         stomoBaseName = resolveDisplayName(uri)
         onAddonPackageChanged()
     }
@@ -178,7 +169,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     fun cancelBuild() {
         if (!isBuilding || isCancellingBuild) return
         BuildRuntime.requestCancellation()
-        BuildRuntime.appendLog("[INFO] Cancelamento da build solicitado...")
+        BuildRuntime.appendLog(stomoTr("[INFO] Cancelamento da compilação solicitado.", "[INFO] Build cancellation requested.", "[INFO] Cancelación de la compilación solicitada."))
         getApplication<Application>().startService(
             Intent(getApplication(), BuildForegroundService::class.java)
                 .setAction(BuildForegroundService.ACTION_CANCEL)
@@ -258,8 +249,8 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
                     throw e
                 } catch (e: Exception) {
                     if (request == addonPreparationRequest) {
-                        addonPreparationError = e.message ?: "Falha ao ler os pacotes Stomo."
-                        logs.add("[ERRO] ${addonPreparationError}")
+                        addonPreparationError = e.message ?: stomoTr("Falha ao ler os pacotes Stomo.", "Failed to read Stomo packages.", "Error al leer los paquetes Stomo.")
+                        logs.add(stomoTr("[ERRO] ${addonPreparationError}", "[ERROR] ${addonPreparationError}", "[ERROR] ${addonPreparationError}"))
                     }
                 } finally {
                     if (request == addonPreparationRequest) {
@@ -292,17 +283,21 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun reportServiceStartFailure(error: Exception) {
-        BuildRuntime.appendLog("[ERRO FATAL] Não foi possível iniciar o serviço: ${error.message}")
+        BuildRuntime.appendLog(stomoTr("[ERRO FATAL] Não foi possível iniciar o serviço: ${error.message}", "[FATAL ERROR] Could not start build service: ${error.message}", "[ERROR FATAL] No se pudo iniciar el servicio: ${error.message}"))
         viewModelScope.launch {
             try {
                 val logFile = engine.persistBuildLog(
                     BuildRuntime.logFileName(),
                     BuildRuntime.logsSnapshot()
                 )
-                BuildRuntime.appendLog("[LOG] Registro da build salvo em ${logFile.absolutePath}")
+                BuildRuntime.appendLog(stomoTr("[LOG] Registro completo salvo em: ${logFile.absolutePath}", "[LOG] Full log saved to: ${logFile.absolutePath}", "[LOG] Registro completo guardado en: ${logFile.absolutePath}"))
             } catch (saveError: Exception) {
                 BuildRuntime.appendLog(
-                    "[ERRO] Não foi possível salvar o registro da build: ${saveError.message}"
+                    stomoTr(
+                        "[ERRO] Não foi possível salvar o registro da build: ${saveError.message}",
+                        "[ERROR] Could not save build log: ${saveError.message}",
+                        "[ERROR] No se pudo guardar el registro de compilación: ${saveError.message}"
+                    )
                 )
             } finally {
                 BuildRuntime.finish()
@@ -325,17 +320,12 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
                 Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
         } catch (e: SecurityException) {
-            logs.add("[AVISO] O acesso persistente ao arquivo não foi concedido: ${e.message}")
+            logs.add(stomoTr("[AVISO] O acesso persistente ao arquivo não foi concedido: ${e.message}", "[WARN] Persistent file access was not granted: ${e.message}", "[AVISO] No se concedió acceso persistente al archivo: ${e.message}"))
         }
     }
 
     private fun resolveDisplayName(uri: Uri): String {
-        val queryUri = if (DocumentsContract.isTreeUri(uri)) {
-            DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
-        } else {
-            uri
-        }
-        val cursor = getApplication<Application>().contentResolver.query(queryUri, null, null, null, null)
+        val cursor = getApplication<Application>().contentResolver.query(uri, null, null, null, null)
         cursor?.use {
             if (it.moveToFirst()) {
                 val idx = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
