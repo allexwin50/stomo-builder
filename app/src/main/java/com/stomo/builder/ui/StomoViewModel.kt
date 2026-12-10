@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.stomo.builder.R
 import com.stomo.builder.engine.AddonPackageCatalog
 import com.stomo.builder.engine.StomoEngine
 import com.stomo.builder.model.BuildOptions
@@ -118,6 +119,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         if (uri == null || buildLocked) return
         persistReadPermission(uri)
         stomoDevicesUri = uri
+        stomoDevicesIsFolder = DocumentsContract.isTreeUri(uri)
         stomoDevicesName = resolveDisplayName(uri)
         onAddonPackageChanged()
     }
@@ -126,6 +128,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         if (uri == null || buildLocked) return
         persistReadPermission(uri)
         stomoBaseUri = uri
+        stomoBaseIsFolder = DocumentsContract.isTreeUri(uri)
         stomoBaseName = resolveDisplayName(uri)
         onAddonPackageChanged()
     }
@@ -274,7 +277,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
             putExtra(BuildForegroundService.EXTRA_DEVICE_VARIANT, selectedDeviceVariant)
             putExtra(BuildForegroundService.EXTRA_OPTIONS, options)
         }
-        BuildRuntime.start()
+        BuildRuntime.start(ctx.getString(R.string.log_build_init))
         try {
             ctx.startForegroundService(serviceIntent)
         } catch (e: IllegalStateException) {
