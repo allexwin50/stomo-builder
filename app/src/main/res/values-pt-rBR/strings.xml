@@ -119,5 +119,6 @@
     <string name="link_telegram_cd">Abrir Telegram</string>
     <string name="link_github_cd">Abrir GitHub</string>
     <string name="link_drive_cd">Abrir Google Drive</string>
+    <string name="link_platform_tools_cd">Abrir Platform-Tools (Android)</string>
     <string name="link_open_error">Não foi possível abrir o link.</string>
 </resources>
