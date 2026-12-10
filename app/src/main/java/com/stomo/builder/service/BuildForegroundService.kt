@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import com.stomo.builder.MainActivity
 import com.stomo.builder.R
 import com.stomo.builder.engine.StomoEngine
+import com.stomo.builder.i18n.stomoTr
 import com.stomo.builder.model.BuildOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -65,8 +66,19 @@ class BuildForegroundService : Service() {
                     pauseRequested = shouldPause
                     engine?.setBuildPaused(shouldPause)
                     BuildRuntime.appendLog(
-                        if (shouldPause) "[INFO] Build pausada no próximo ponto seguro."
-                        else "[INFO] Build retomada."
+                        if (shouldPause) {
+                            stomoTr(
+                                "[INFO] Compilação pausada no próximo ponto seguro.",
+                                "[INFO] Build paused at the next safe checkpoint.",
+                                "[INFO] Compilación pausada en el próximo punto seguro."
+                            )
+                        } else {
+                            stomoTr(
+                                "[INFO] Compilação retomada.",
+                                "[INFO] Build resumed.",
+                                "[INFO] Compilación reanudada."
+                            )
+                        }
                     )
                 }
                 START_NOT_STICKY
@@ -76,7 +88,7 @@ class BuildForegroundService : Service() {
                 START_REDELIVER_INTENT
             }
             else -> {
-                BuildRuntime.appendLog("[ERRO] Solicitação de build inválida.")
+                BuildRuntime.appendLog(stomoTr("[ERRO] Solicitação de build inválida.", "[ERROR] Invalid build request.", "[ERROR] Solicitud de compilación no válida."))
                 BuildRuntime.finish()
                 stopSelf()
                 START_NOT_STICKY
@@ -101,12 +113,12 @@ class BuildForegroundService : Service() {
             activeEngine.setBuildPaused(pauseRequested)
             engine = activeEngine
             try {
-                if (cancellationRequested) throw CancellationException("Build cancelada pelo usuário.")
+                if (cancellationRequested) throw CancellationException(stomoTr("Build cancelada pelo usuário.", "Build cancelled by user.", "Compilación cancelada por el usuario."))
                 val stockUri = intent.getStringExtra(EXTRA_STOCK_URI)
                     ?.let(android.net.Uri::parse)
-                    ?: throw IllegalArgumentException("Stock ROM não informada.")
+                    ?: throw IllegalArgumentException(stomoTr("Stock ROM não informada.", "Stock ROM not provided.", "Stock ROM no proporcionada."))
                 val options = intent.getBuildOptions()
-                    ?: throw IllegalArgumentException("Opções da build não informadas.")
+                    ?: throw IllegalArgumentException(stomoTr("Opções da build não informadas.", "Build options not provided.", "Opciones de compilación no proporcionadas."))
                 val output = activeEngine.runFullBuild(
                     stockUri = stockUri,
                     stomoBaseUri = intent.getStringExtra(EXTRA_BASE_URI)?.let(android.net.Uri::parse),
@@ -116,14 +128,27 @@ class BuildForegroundService : Service() {
                     options = options,
                     onLog = ::onBuildLog
                 )
-                onBuildLog("[RESULTADO] Build concluída: ${output.name}")
+                onBuildLog(
+                    stomoTr(
+                        "[RESULTADO] Compilação concluída com sucesso.",
+                        "[RESULT] Build completed successfully.",
+                        "[RESULTADO] Compilación completada con éxito."
+                    )
+                )
+                onBuildLog(
+                    stomoTr(
+                        "[RESULTADO] Arquivo salvo em: Download/STOMO_BUILD/${output.name}",
+                        "[RESULT] Saved to: Download/STOMO_BUILD/${output.name}",
+                        "[RESULTADO] Archivo guardado en: Download/STOMO_BUILD/${output.name}"
+                    )
+                )
                 showCompletionNotification(getString(R.string.notification_build_complete), true)
             } catch (e: CancellationException) {
-                onBuildLog("[RESULTADO] Build cancelada.")
+                onBuildLog(stomoTr("[RESULTADO] Compilação cancelada pelo usuário.", "[RESULT] Build cancelled by user.", "[RESULTADO] Compilación cancelada por el usuario."))
                 showCompletionNotification(getString(R.string.notification_build_cancelled), false)
             } catch (e: Exception) {
-                onBuildLog("[ERRO FATAL] ${e.message}")
-                onBuildLog("[RESULTADO] Build não concluída.")
+                onBuildLog(stomoTr("[ERRO FATAL] ${e.message}", "[FATAL ERROR] ${e.message}", "[ERROR FATAL] ${e.message}"))
+                onBuildLog(stomoTr("[RESULTADO] Compilação interrompida por erro.", "[RESULT] Build failed.", "[RESULTADO] Compilación detenida por error."))
                 showCompletionNotification(getString(R.string.notification_build_failed), false)
             } finally {
                 val totalElapsedMs = SystemClock.elapsedRealtime() - buildStartElapsedMs
@@ -134,9 +159,9 @@ class BuildForegroundService : Service() {
                             BuildRuntime.logFileName(),
                             BuildRuntime.logsSnapshot()
                         )
-                        BuildRuntime.appendLog("[LOG] Registro da build salvo em ${logFile.absolutePath}")
+                        BuildRuntime.appendLog(stomoTr("[LOG] Registro completo salvo em: ${logFile.absolutePath}", "[LOG] Full log saved to: ${logFile.absolutePath}", "[LOG] Registro completo guardado en: ${logFile.absolutePath}"))
                     } catch (e: Exception) {
-                        BuildRuntime.appendLog("[ERRO] Não foi possível salvar o registro da build: ${e.message}")
+                        BuildRuntime.appendLog(stomoTr("[ERRO] Não foi possível salvar o registro da build: ${e.message}", "[ERROR] Could not save build log: ${e.message}", "[ERROR] No se pudo guardar el registro de compilación: ${e.message}"))
                     }
                 }
                 engine = null
@@ -150,7 +175,7 @@ class BuildForegroundService : Service() {
 
     private fun onBuildLog(line: String) {
         BuildRuntime.appendLog(line)
-        if (line.startsWith(">>>") || line.startsWith("[RESULTADO]")) {
+        if (line.startsWith(">>>") || line.startsWith("[RESULTADO]") || line.startsWith("[RESULT]")) {
             getSystemService(NotificationManager::class.java)
                 .notify(NOTIFICATION_ID, buildNotification(line, true))
         }
