@@ -258,7 +258,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
                     throw e
                 } catch (e: Exception) {
                     if (request == addonPreparationRequest) {
-                        addonPreparationError = e.message ?: "Falha ao extrair os pacotes Stomo."
+                        addonPreparationError = e.message ?: "Falha ao ler os pacotes Stomo."
                         logs.add("[ERRO] ${addonPreparationError}")
                     }
                 } finally {
