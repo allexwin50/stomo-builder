@@ -1,8 +1,16 @@
 #!/system/bin/sh
 
+stomo_msg() {
+    case "${STOMO_LANG:-pt}" in
+        pt*) printf '%s\n' "$1" ;;
+        es*) printf '%s\n' "$3" ;;
+        *)   printf '%s\n' "$2" ;;
+    esac
+}
+
 BASE_DIR="${STOMO_WORK_DIR:-$1}"
 if [ -z "$BASE_DIR" ] || [ ! -d "$BASE_DIR" ]; then
-    echo "[ERRO] Diretorio de trabalho invalido: '$BASE_DIR'"
+    stomo_msg "[ERRO] Diretorio de trabalho invalido: '$BASE_DIR'" "[ERROR] Invalid work directory: '$BASE_DIR'" "[ERROR] Directorio de trabajo invalido: '$BASE_DIR'"
     exit 1
 fi
 
@@ -199,12 +207,12 @@ TrafficStatsProvider
 ITEMS_TO_DELETE="${CUSTOM_DEBLOAT_LIST:-$DEFAULT_ITEMS}"
 REMOVE_CARRIER="${OPT_DEBLOAT_CARRIER:-1}"
 
-echo "Iniciando Debloat em $BASE_DIR"
+stomo_msg "Iniciando Debloat em $BASE_DIR" "Starting Debloat in $BASE_DIR" "Iniciando Debloat en $BASE_DIR"
 
 if [ "$REMOVE_CARRIER" = "1" ]; then
     find "$BASE_DIR" -type d -path "*/product/carrier" 2>/dev/null | while read -r path; do
         rm -rf "$path"
-        echo "[EXCLUIDO] $path"
+        stomo_msg "[EXCLUIDO] $path" "[DELETED] $path" "[ELIMINADO] $path"
     done
 fi
 
@@ -212,8 +220,8 @@ for item in $ITEMS_TO_DELETE; do
     case "$item" in \#*) continue ;; esac
     find "$BASE_DIR" -name "$item" 2>/dev/null | while read -r path; do
         rm -rf "$path"
-        echo "[EXCLUIDO] $path"
+        stomo_msg "[EXCLUIDO] $path" "[DELETED] $path" "[ELIMINADO] $path"
     done
 done
 
-echo "Debloat concluido!"
+stomo_msg "Debloat concluido!" "Debloat complete!" "Debloat completado!"
