@@ -6,7 +6,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
-import android.provider.DocumentsContract
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -55,6 +54,8 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
@@ -71,21 +72,19 @@ import com.stomo.builder.model.ErofsCompression
 import com.stomo.builder.model.ImageContainerFormat
 import com.stomo.builder.model.ImageSizeMode
 import com.stomo.builder.model.OutputFilesystem
-import com.stomo.builder.model.VbmetaPatchMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private enum class PackageSourceTarget {
-    STOCK,
-    STOMO_DEVICES,
-    STOMO_BASE
-}
-
-private const val URL_TELEGRAM = "https://t.me/getstomo"
-private const val URL_GITHUB = "https://github.com/allexwin50/stomo-builder"
+private const val URL_YOUTUBE = ""
 private const val URL_GOOGLE_DRIVE = "https://drive.google.com/drive/folders/1T54Qh6_FJrtXd5uB8K8-HIU57K32ZdrW"
 private const val URL_PLATFORM_TOOLS = "https://developer.android.com/tools/releases/platform-tools"
+private const val URL_GITHUB = "https://github.com/allexwin50/stomo-builder"
+private const val URL_TELEGRAM = "https://t.me/getstomo"
+private const val URL_ABOUT_PROJECT = "https://educated-knife-638.notion.site/Project-Stomo-355c3544aef580579119d11fe2513ca1?source=copy_link"
+private const val URL_CHANGELOG = "https://educated-knife-638.notion.site/Hist-rico-completo-de-mudan-as-3b0c3544aef580aeb4d7ea84cab5d18f?source=copy_link"
+private const val URL_SPOOFS = "https://educated-knife-638.notion.site/Spoofs-por-aplicativo-404c3544aef5800ebd2be5720c3c20ea?source=copy_link"
+private const val URL_AUTHOR_TELEGRAM = "https://t.me/allexwin50"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -116,7 +115,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val copiedMessage = stringResource(R.string.console_copied)
-    var pendingSourceTarget by remember { mutableStateOf<PackageSourceTarget?>(null) }
     var showStartBuildConfirmation by remember { mutableStateOf(false) }
     var showCancelBuildConfirmation by remember { mutableStateOf(false) }
     var consolePointerPressed by remember { mutableStateOf(false) }
@@ -149,22 +147,14 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val zipMimeTypes = remember { arrayOf("application/zip", "application/octet-stream") }
     val stockZipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        vm.onSelectStock(uri)
-    }
-    val stockFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         vm.onSelectStock(uri)
     }
     val devicesZipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         vm.onSelectStomoDevices(uri)
     }
-    val devicesFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        vm.onSelectStomoDevices(uri)
-    }
     val baseZipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        vm.onSelectStomoBase(uri)
-    }
-    val baseFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         vm.onSelectStomoBase(uri)
     }
     LaunchedEffect(consoleLogs.size) {
@@ -210,43 +200,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
             dismissButton = {
                 TextButton(onClick = { showCancelBuildConfirmation = false }) {
                     Text(stringResource(R.string.addon_cancel))
-                }
-            }
-        )
-    }
-
-    pendingSourceTarget?.takeIf { !vm.isBuilding && !vm.isPreparingAddons }?.let { target ->
-        val packageLabel = when (target) {
-            PackageSourceTarget.STOCK -> stringResource(R.string.btn_stock_rom)
-            PackageSourceTarget.STOMO_DEVICES -> stringResource(R.string.btn_stomo_devices)
-            PackageSourceTarget.STOMO_BASE -> stringResource(R.string.btn_stomo_base)
-        }
-        AlertDialog(
-            onDismissRequest = { pendingSourceTarget = null },
-            title = { DialogTitle(stringResource(R.string.package_select_source_title, packageLabel)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingSourceTarget = null
-                    val zipMimes = arrayOf("application/zip", "application/octet-stream")
-                    when (target) {
-                        PackageSourceTarget.STOCK -> stockZipPicker.launch(zipMimes)
-                        PackageSourceTarget.STOMO_DEVICES -> devicesZipPicker.launch(zipMimes)
-                        PackageSourceTarget.STOMO_BASE -> baseZipPicker.launch(zipMimes)
-                    }
-                }) {
-                    Text(stringResource(R.string.stock_select_zip))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    pendingSourceTarget = null
-                    when (target) {
-                        PackageSourceTarget.STOCK -> stockFolderPicker.launch(null)
-                        PackageSourceTarget.STOMO_DEVICES -> devicesFolderPicker.launch(null)
-                        PackageSourceTarget.STOMO_BASE -> baseFolderPicker.launch(null)
-                    }
-                }) {
-                    Text(stringResource(R.string.stock_select_folder))
                 }
             }
         )
@@ -362,21 +315,22 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         }
     }
 
+    val openExternalUrl: (String) -> Unit = { url ->
+        try {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: ActivityNotFoundException) {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar(context.getString(R.string.link_open_error))
+            }
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            val openExternalUrl: (String) -> Unit = { url ->
-                try {
-                    context.startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                } catch (_: ActivityNotFoundException) {
-                    coroutineScope.launch {
-                        snackbarHostState.showSnackbar(context.getString(R.string.link_open_error))
-                    }
-                }
-            }
             TopAppBar(
                 title = {
                     Column {
@@ -397,21 +351,19 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                 },
                 actions = {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(end = 8.dp)
+                        modifier = Modifier.padding(end = 6.dp)
                     ) {
                         HeaderLinkIconButton(
-                            icon = remember { telegramIconVector() },
-                            contentDescription = stringResource(R.string.link_telegram_cd),
-                            tint = Color(0xFF229ED9),
-                            onClick = { openExternalUrl(URL_TELEGRAM) }
-                        )
-                        HeaderLinkIconButton(
-                            icon = remember { githubIconVector() },
-                            contentDescription = stringResource(R.string.link_github_cd),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            onClick = { openExternalUrl(URL_GITHUB) }
+                            icon = remember { youtubeIconVector() },
+                            contentDescription = stringResource(R.string.link_youtube_cd),
+                            tint = Color.Unspecified,
+                            onClick = {
+                                if (URL_YOUTUBE.isNotBlank()) {
+                                    openExternalUrl(URL_YOUTUBE)
+                                }
+                            }
                         )
                         HeaderLinkIconButton(
                             icon = remember { googleDriveIconVector() },
@@ -424,6 +376,18 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             contentDescription = stringResource(R.string.link_platform_tools_cd),
                             tint = Color(0xFF3DDC84),
                             onClick = { openExternalUrl(URL_PLATFORM_TOOLS) }
+                        )
+                        HeaderLinkIconButton(
+                            icon = remember { githubIconVector() },
+                            contentDescription = stringResource(R.string.link_github_cd),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            onClick = { openExternalUrl(URL_GITHUB) }
+                        )
+                        HeaderLinkIconButton(
+                            icon = remember { telegramIconVector() },
+                            contentDescription = stringResource(R.string.link_telegram_cd),
+                            tint = Color(0xFF229ED9),
+                            onClick = { openExternalUrl(URL_TELEGRAM) }
                         )
                     }
                 },
@@ -675,51 +639,33 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
             item {
                 ZipSelectorCard(
                     title = stringResource(R.string.btn_stock_rom),
-                    subtitle = vm.stockName?.let { name ->
-                        if (vm.stockIsFolder) {
-                            stringResource(R.string.stock_folder_selected, name)
-                        } else {
-                            name
-                        }
-                    } ?: stringResource(R.string.not_selected),
+                    subtitle = vm.stockName ?: stringResource(R.string.not_selected),
                     icon = Icons.Rounded.SystemUpdate,
                     isSelected = vm.stockUri != null,
                     enabled = !vm.isBuilding && !vm.isPreparingAddons,
-                    onClick = { pendingSourceTarget = PackageSourceTarget.STOCK }
+                    onClick = { stockZipPicker.launch(zipMimeTypes) }
                 )
             }
 
             item {
                 ZipSelectorCard(
                     title = stringResource(R.string.btn_stomo_devices),
-                    subtitle = vm.stomoDevicesName?.let { name ->
-                        if (vm.stomoDevicesIsFolder) {
-                            stringResource(R.string.stock_folder_selected, name)
-                        } else {
-                            name
-                        }
-                    } ?: stringResource(R.string.optional_not_selected),
+                    subtitle = vm.stomoDevicesName ?: stringResource(R.string.optional_not_selected),
                     icon = Icons.Rounded.Smartphone,
                     isSelected = vm.stomoDevicesUri != null,
                     enabled = !vm.isBuilding && !vm.isPreparingAddons,
-                    onClick = { pendingSourceTarget = PackageSourceTarget.STOMO_DEVICES }
+                    onClick = { devicesZipPicker.launch(zipMimeTypes) }
                 )
             }
 
             item {
                 ZipSelectorCard(
                     title = stringResource(R.string.btn_stomo_base),
-                    subtitle = vm.stomoBaseName?.let { name ->
-                        if (vm.stomoBaseIsFolder) {
-                            stringResource(R.string.stock_folder_selected, name)
-                        } else {
-                            name
-                        }
-                    } ?: stringResource(R.string.optional_not_selected),
+                    subtitle = vm.stomoBaseName ?: stringResource(R.string.optional_not_selected),
                     icon = Icons.Rounded.Layers,
                     isSelected = vm.stomoBaseUri != null,
                     enabled = !vm.isBuilding && !vm.isPreparingAddons,
-                    onClick = { pendingSourceTarget = PackageSourceTarget.STOMO_BASE }
+                    onClick = { baseZipPicker.launch(zipMimeTypes) }
                 )
             }
 
@@ -996,13 +942,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
-                            title = stringResource(R.string.opt_build_prop),
-                            desc = stringResource(R.string.opt_build_prop_desc),
-                            checked = opts.optBuildProp,
-                            onCheckedChange = { vm.updateOptions(opts.copy(optBuildProp = it)) },
-                            enabled = !vm.isBuilding && !vm.isPreparingAddons
-                        )
-                        PatchSwitchRow(
                             title = stringResource(R.string.opt_sysconfig),
                             desc = stringResource(R.string.opt_sysconfig_desc),
                             checked = opts.optSysconfig,
@@ -1017,50 +956,12 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
                         PatchSwitchRow(
-                            title = stringResource(R.string.opt_drm_fix),
-                            desc = stringResource(R.string.opt_drm_fix_desc),
-                            checked = opts.optRemoveOemCrypto,
-                            onCheckedChange = { vm.updateOptions(opts.copy(optRemoveOemCrypto = it)) },
+                            title = stringResource(R.string.opt_setup_wizard),
+                            desc = stringResource(R.string.opt_setup_wizard_desc),
+                            checked = opts.enableSetupWizard,
+                            onCheckedChange = { vm.updateOptions(opts.copy(enableSetupWizard = it)) },
                             enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
-                        PatchSwitchRow(
-                            title = stringResource(R.string.opt_wallpapers),
-                            desc = stringResource(R.string.opt_wallpapers_desc),
-                            checked = opts.fixWallpapers,
-                            onCheckedChange = { vm.updateOptions(opts.copy(fixWallpapers = it)) },
-                            enabled = !vm.isBuilding && !vm.isPreparingAddons
-                        )
-                        PatchSwitchRow(
-                            title = stringResource(R.string.opt_vbmeta),
-                            desc = stringResource(R.string.opt_vbmeta_desc),
-                            checked = opts.patchVbmeta,
-                            onCheckedChange = { vm.updateOptions(opts.copy(patchVbmeta = it)) },
-                            enabled = !vm.isBuilding && !vm.isPreparingAddons
-                        )
-                        if (opts.patchVbmeta) {
-                            Text(
-                                text = stringResource(R.string.vbmeta_mode_label),
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                VbmetaPatchMode.values().forEach { mode ->
-                                    AddonRadioOption(
-                                        label = stringResource(
-                                            when (mode) {
-                                                VbmetaPatchMode.VERITY -> R.string.vbmeta_mode_verity
-                                                VbmetaPatchMode.VERIFICATION -> R.string.vbmeta_mode_verification
-                                                VbmetaPatchMode.BOTH -> R.string.vbmeta_mode_both
-                                            }
-                                        ),
-                                        selected = opts.vbmetaPatchMode == mode,
-                                        enabled = !vm.isBuilding && !vm.isPreparingAddons
-                                    ) {
-                                        vm.updateOptions(opts.copy(vbmetaPatchMode = mode))
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -1096,6 +997,90 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii)
                     )
+                }
+            }
+
+            item {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.section_questions),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    )
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        QuestionLinkRow(
+                            icon = Icons.Rounded.Info,
+                            title = stringResource(R.string.question_about_project),
+                            onClick = { openExternalUrl(URL_ABOUT_PROJECT) }
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        )
+                        QuestionLinkRow(
+                            icon = Icons.Rounded.History,
+                            title = stringResource(R.string.question_changelog),
+                            onClick = { openExternalUrl(URL_CHANGELOG) }
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        )
+                        QuestionLinkRow(
+                            icon = Icons.Rounded.VerifiedUser,
+                            title = stringResource(R.string.question_spoofs),
+                            onClick = { openExternalUrl(URL_SPOOFS) }
+                        )
+                    }
+                }
+            }
+
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp, bottom = 16.dp, start = 8.dp, end = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.footer_thanks),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(role = Role.Button) { openExternalUrl(URL_AUTHOR_TELEGRAM) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = remember { telegramIconVector() },
+                            contentDescription = null,
+                            tint = Color(0xFF229ED9),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "David Allex",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            textDecoration = TextDecoration.Underline
+                        )
+                    }
                 }
             }
 
@@ -1291,6 +1276,42 @@ private fun PatchSwitchRow(
 }
 
 @Composable
+private fun QuestionLinkRow(
+    icon: ImageVector,
+    title: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            imageVector = Icons.Rounded.OpenInNew,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
 private fun HeaderLinkIconButton(
     icon: ImageVector,
     contentDescription: String,
@@ -1302,7 +1323,7 @@ private fun HeaderLinkIconButton(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        modifier = Modifier.size(34.dp)
+        modifier = Modifier.size(32.dp)
     ) {
         Box(
             modifier = Modifier.fillMaxSize(),
@@ -1312,7 +1333,7 @@ private fun HeaderLinkIconButton(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = tint,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(17.dp)
             )
         }
     }
@@ -1426,5 +1447,29 @@ private fun androidPlatformToolsIconVector(): ImageVector =
             ).toNodes(),
             pathFillType = PathFillType.EvenOdd,
             fill = SolidColor(Color.Black)
+        )
+    }.build()
+
+private fun youtubeIconVector(): ImageVector =
+    ImageVector.Builder(
+        name = "YouTubeIcon",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        addPath(
+            pathData = PathParser().parsePathString(
+                "M23.5 6.19 a3.02 3.02 0 0 0 -2.12 -2.14 C19.5 3.55 12 3.55 12 3.55 s-7.5 0 -9.38 0.5 A3.02 3.02 0 0 0 0.5 6.19 C0 8.07 0 12 0 12 s0 3.93 0.5 5.81 a3.02 3.02 0 0 0 2.12 2.14 c1.88 0.5 9.38 0.5 9.38 0.5 s7.5 0 9.38 -0.5 a3.02 3.02 0 0 0 2.12 -2.14 C24 15.93 24 12 24 12 s0 -3.93 -0.5 -5.81 z"
+            ).toNodes(),
+            pathFillType = PathFillType.NonZero,
+            fill = SolidColor(Color(0xFFFF0000))
+        )
+        addPath(
+            pathData = PathParser().parsePathString(
+                "M9.55 15.57 V8.43 L15.82 12 L9.55 15.57 z"
+            ).toNodes(),
+            pathFillType = PathFillType.NonZero,
+            fill = SolidColor(Color.White)
         )
     }.build()
