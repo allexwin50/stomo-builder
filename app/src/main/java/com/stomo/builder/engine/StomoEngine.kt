@@ -366,11 +366,7 @@ class StomoEngine(private val context: Context) {
                 put("STOMO_ZIP_BIN", zipBin)
                 put("STOMO_LANG", stomoScriptLang())
             }
-            if (options.enableDebloater) {
-                runScript("01-debloater.sh", scriptEnv, onLog, asRoot = true)
-            } else {
-                onLog(stomoTr("[INFO] 01-debloater.sh desativado pelas opções.", "[INFO] 01-debloater.sh disabled by options.", "[INFO] 01-debloater.sh desactivado por las opciones."))
-            }
+            runScript("01-debloater.sh", scriptEnv, onLog, asRoot = true)
 
             val hasJarPatches = options.patchScreenCapture ||
                 options.patchGamesSpoof ||
