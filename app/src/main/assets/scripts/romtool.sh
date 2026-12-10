@@ -1,15 +1,13 @@
-#!/system/bin/sh
-# romtool.sh - desempacotar/empacotar EroFS, Ext4, F2FS e patch de vbmeta
-# Compatível com mksh/ash do Android (terminal, Termux, MT Manager).
-# Suporte completo a System-as-Root (SAR) no padrão DNA Android Tools
-# + otimizações de desempenho (stat em lote e multi-threading EROFS).
+#!/bin/sh
+# romtool.sh - extrai/recompila imagens Android (EROFS / EXT4 / F2FS) e patcha vbmeta
+# Compatível com Android (root/su ou Termux) e Linux/WSL.
 #
-# Dependências (binários ARM64 estáticos em $TOOLS):
-#   busybox        (od, dd, stat, find, du, awk, tr, nproc)
-#   simg2img       (libsparse)   img2simg
-#   mkfs.erofs     extract.erofs (ou fsck.erofs)   -> erofs-utils
-#   mke2fs  e2fsck  resize2fs  debugfs  e2fsdroid  -> e2fsprogs + AOSP
-#   mkfs.f2fs  sload_f2fs  extract.f2fs (ou dump.f2fs) -> f2fs-tools
+# Dependências (em $TOOLS ou no $PATH):
+#   simg2img   img2simg                        -> android-tools
+#   extract.erofs (ou fsck.erofs)  mkfs.erofs  -> erofs-utils
+#   mke2fs     e2fsdroid  e2fsck   resize2fs   -> e2fsprogs / android-tools
+#   debugfs    (opcional: extrair ext4 sem root)
+#   mkfs.f2fs  sload.f2fs (ou sload_f2fs)  extract.f2fs (ou dump.f2fs) -> f2fs-tools
 #
 # Uso:
 #   romtool.sh unpack <img> [pasta_saida] [mountpoint]
@@ -25,11 +23,11 @@
 #   --shrink                   ext4: reduz a imagem ao mínimo (resize2fs -M)
 #   --comp <lz4hc|lz4|lzma>    erofs: algoritmo (padrão: lz4hc)
 #   --level <0-9>              erofs: nível de compressão (padrão: 8)
-#   --workers <N>              erofs: número de threads (padrão: auto até 8)
-#   --fsconfig <arquivo>       fs_config original (preserva capabilities=0x...)
+#   --workers <1-8>            erofs: threads para mkfs.erofs (padrão: auto)
+#   --fsconfig <arquivo>       fs_config (uid gid modo [capabilities]) original para mesclar
 #   --contexts <arquivo>       file_contexts para rótulos SELinux
 #   --uuid <uuid>              erofs: UUID da imagem de origem
-#   --mountpoint <nome|/>      nome da partição ou "/" para system SAR
+#   --mountpoint <nome>        nome da partição ou "/" para system SAR
 #   --source-name <nome>       nome físico da imagem de origem (ex.: system_a)
 #   --ts <epoch>               timestamp fixo (padrão: 1230768000)
 
@@ -89,6 +87,22 @@ is_sar_tree() {  # Detecta Android 10+ System-as-Root (SAR)
   )
 }
 
+# Calcula o maior entre tamanho aparente (du -sb) e blocos reais alocados (du -sk * 1024)
+# para evitar ENOSPC em EXT4/F2FS devido a milhares de arquivos pequenos em blocos de 4 KiB.
+measure_tree_bytes() {
+  dir="$1"
+  apparent="$(du -sb "$dir" 2>/dev/null | awk '{print $1}')"
+  allocated_kb="$(du -sk "$dir" 2>/dev/null | awk '{print $1}')"
+  case "$apparent" in ''|*[!0-9]*) apparent=0 ;; esac
+  case "$allocated_kb" in ''|*[!0-9]*) allocated_kb=0 ;; esac
+  allocated=$(( allocated_kb * 1024 ))
+  if [ "$allocated" -gt "$apparent" ]; then
+    echo "$allocated"
+  else
+    echo "$apparent"
+  fi
+}
+
 # ---------- fs_config rápido em lote (evita milhares de forks de stat) -----
 gen_fsconfig() {  # <pasta> <prefixo_ou_vazio> <saida>
   source_dir="$1"
@@ -136,7 +150,7 @@ gen_fsconfig() {  # <pasta> <prefixo_ou_vazio> <saida>
   return "$status"
 }
 
-# Mescla fs_config original do extract.erofs (preservando capabilities=0x...),
+# Mescla fs_config original do extract.erofs/extract.f2fs (preservando capabilities=0x...),
 # removendo o prefixo físico (ex.: system_a/) e completando caminhos novos.
 complete_fsconfig() {  # <original> <pasta> <prefixo_ou_vazio> <nome_origem> <saida>
   ORIGINAL="$1"
@@ -191,6 +205,32 @@ complete_fsconfig() {  # <original> <pasta> <prefixo_ou_vazio> <nome_origem> <sa
   ' "$ORIGINAL" "$GENERATED" > "$OUT_FILE" || die "falha ao completar fs_config original"
 }
 
+# AOSP canned_fs_config (usado por e2fsdroid -C e sload.f2fs -C) faz bsearch em caminhos
+# SEM barra inicial (ex.: "system/bin/init 0 2000 0755 capabilities=0x..."), com raiz "/ 0 0 0755"
+# mapeada como " 0 0 0755" (caminho vazio). Já mkfs.erofs aceita barra inicial.
+to_canned_fsconfig() {  # <fsconfig_entrada> <canned_saida>
+  IN_FILE="$1"
+  OUT_FILE="$2"
+  awk '
+    /^[[:space:]]*$/ || /^[[:space:]]*#/ { next }
+    {
+      path = $1
+      rest = $0
+      sub(/^[^[:space:]]+[[:space:]]+/, "", rest)
+      sub(/^\/+/, "", path)
+      if (path == "") {
+        if (!seen_root) {
+          seen_root = 1
+          print " " rest
+        }
+      } else if (!(path in seen)) {
+        seen[path] = 1
+        print path " " rest
+      }
+    }
+  ' "$IN_FILE" > "$OUT_FILE" || die "falha ao converter fs_config para formato canned (EXT4/F2FS)"
+}
+
 # ---------- UNPACK ---------------------------------------------------------
 do_unpack() {
   IMG="$1"; [ -f "$IMG" ] || die "arquivo não encontrado: $IMG"
@@ -224,47 +264,48 @@ do_unpack() {
       fi ;;
     f2fs)
       if command -v extract.f2fs >/dev/null 2>&1; then
-        extract.f2fs -o "$OUT" "$RAW" || die "extract.f2fs falhou"
+        # Binário DNA/AOSP extract.f2fs usa sintaxe posicional: extract.f2fs <imagem> [diretório]
+        extract.f2fs "$RAW" "$OUT" || die "extract.f2fs falhou"
       elif command -v dump.f2fs >/dev/null 2>&1; then
         dump.f2fs -r -o "$OUT" "$RAW" || die "dump.f2fs falhou"
       else die "precisa de extract.f2fs ou dump.f2fs"; fi ;;
     *) die "formato não reconhecido (pode ser boot/vbmeta/super: use lpunpack para super)";;
   esac
 
-  if [ "$FS" = "erofs" ]; then
+  if [ "$FS" = "erofs" ] || [ "$FS" = "f2fs" ]; then
     META_DIR="${OUT%/}.romtool-metadata"
     MOVED_METADATA=0
     for META_TYPE in file_contexts fs_config fs_options; do
       META_FILE="$OUT/config/${NAME}_${META_TYPE}"
       if [ -f "$META_FILE" ]; then
-        mkdir -p "$META_DIR" || die "falha ao criar diretório de metadados EROFS"
-        mv -f "$META_FILE" "$META_DIR/" || die "falha ao preservar metadados EROFS"
+        mkdir -p "$META_DIR" || die "falha ao criar diretório de metadados $FS"
+        mv -f "$META_FILE" "$META_DIR/" || die "falha ao preservar metadados $FS"
         MOVED_METADATA=1
       fi
     done
     if [ "$MOVED_METADATA" = 1 ] && [ -d "$OUT/config" ] &&
       [ -z "$(find "$OUT/config" -mindepth 1 -print -quit)" ]; then
-      rmdir "$OUT/config" || die "falha ao remover diretório de metadados EROFS vazio"
+      rmdir "$OUT/config" || die "falha ao remover diretório de metadados $FS vazio"
     fi
 
     WRAPPED_ROOT=""
-    if [ "$NAME" != "$MOUNT_POINT" ] && [ -d "$OUT/$NAME" ]; then
-      WRAPPED_ROOT="$OUT/$NAME"
-    elif [ -d "$OUT/$MOUNT_POINT" ]; then
+    if [ -d "$OUT/$MOUNT_POINT" ]; then
       WRAPPED_ROOT="$OUT/$MOUNT_POINT"
+    elif [ "$NAME" != "$MOUNT_POINT" ] && [ -d "$OUT/$NAME" ]; then
+      WRAPPED_ROOT="$OUT/$NAME"
     fi
     if [ -n "$WRAPPED_ROOT" ]; then
       OTHER_ENTRY="$(find "$OUT" -mindepth 1 -maxdepth 1 ! -path "$WRAPPED_ROOT" -print -quit)"
-      if [ -z "$OTHER_ENTRY" ]; then
+      if [ -z "$OTHER_ENTRY" ] && ! { [ "$MOUNT_POINT" = "system" ] && [ "$WRAPPED_ROOT" = "$OUT/system" ] && is_sar_tree "$OUT"; }; then
         STAGED_ROOT="${OUT%/}.romtool-root.$$"
         if [ -e "$STAGED_ROOT" ] || [ -L "$STAGED_ROOT" ]; then
           die "caminho temporário de normalização já existe: $STAGED_ROOT"
         fi
         mv "$WRAPPED_ROOT" "$STAGED_ROOT" ||
-          die "falha ao preparar a raiz EROFS para normalização"
+          die "falha ao preparar a raiz $FS para normalização"
         cp -a "$STAGED_ROOT"/. "$OUT"/ ||
           die "falha ao normalizar a raiz extraída; conteúdo preservado em $STAGED_ROOT"
-        rm -rf "$STAGED_ROOT" || die "falha ao remover raiz EROFS temporária"
+        rm -rf "$STAGED_ROOT" || die "falha ao remover raiz $FS temporária"
       else
         info "mantendo diretório $WRAPPED_ROOT: a extração também contém conteúdo na raiz"
       fi
@@ -424,7 +465,7 @@ do_pack() {
     gen_fsconfig "$SRC" "$FS_PREFIX" "$FSCONF" || die "falha ao gerar fs_config"
   fi
 
-  USED=$(du -sb "$SRC" | awk '{print $1}')
+  USED="$(measure_tree_bytes "$SRC")"
   RAWOUT="$TMP/out.img"
 
   case "$FST" in
@@ -447,33 +488,88 @@ do_pack() {
 
     ext4)
       need mke2fs e2fsdroid e2fsck
+      CANNED_FSCONF="$TMP/fs_config.canned"
+      to_canned_fsconfig "$FSCONF" "$CANNED_FSCONF"
+      if [ "$MODE" = ro ]; then
+        MIN_SIZE=$(( USED + USED/8 + 32*1024*1024 ))
+        MKE2FS_FEATURES="-O ext_attr,dir_index,filetype,extent,sparse_super,^has_journal"
+      else
+        MIN_SIZE=$(( USED + USED/7 + 64*1024*1024 ))
+        MKE2FS_FEATURES="-O ext_attr,dir_index,filetype,extent,sparse_super,has_journal"
+      fi
       if [ -z "$SIZE" ]; then
-        SIZE=$(( USED + USED/12 + 16*1024*1024 ))
+        SIZE="$MIN_SIZE"
+      elif [ "$USED" -ge 1048576 ] && [ "$SIZE" -lt "$MIN_SIZE" ]; then
+        echo "[AVISO] --size ($SIZE) menor que o mínimo seguro para EXT4 ($MIN_SIZE); ajustando automaticamente."
+        SIZE="$MIN_SIZE"
       fi
       BLOCKS=$(( (SIZE + 4095) / 4096 ))
-      INODES=$(( $(find "$SRC" | wc -l) + 512 ))
-      MKE2FS_FEATURES=""
-      [ "$MODE" = ro ] && MKE2FS_FEATURES="-O ^has_journal"
+      INODES=$(( $(find "$SRC" | wc -l) + 1024 ))
       mke2fs -t ext4 -b 4096 -m 0 -N "$INODES" $MKE2FS_FEATURES -L "$VOL_LABEL" -M "$MOUNT_ARG" \
-        "$RAWOUT" "$BLOCKS" >/dev/null 2>&1 || die "mke2fs falhou"
+        "$RAWOUT" "$BLOCKS" >"$TMP/mke2fs.log" 2>&1 || {
+          cat "$TMP/mke2fs.log" >&2
+          die "mke2fs falhou"
+        }
       CT=""; [ -f "$CTX" ] && CT="-S $CTX"
-      e2fsdroid -e -T "$TS" -C "$FSCONF" $CT -f "$SRC" -a "$MOUNT_ARG" "$RAWOUT" \
+      e2fsdroid -e -T "$TS" -C "$CANNED_FSCONF" $CT -f "$SRC" -a "$MOUNT_ARG" "$RAWOUT" \
         || die "e2fsdroid falhou"
-      e2fsck -fy "$RAWOUT" >/dev/null 2>&1
+      e2fsck -fy "$RAWOUT" >"$TMP/e2fsck.log" 2>&1
       FSCK_STATUS=$?
-      [ "$FSCK_STATUS" -le 3 ] || die "e2fsck falhou com código $FSCK_STATUS"
-      if [ "$SHRINK" = 1 ]; then need resize2fs; resize2fs -M "$RAWOUT" >/dev/null 2>&1; fi ;;
+      [ "$FSCK_STATUS" -le 3 ] || {
+        cat "$TMP/e2fsck.log" >&2
+        die "e2fsck falhou com código $FSCK_STATUS"
+      }
+      if [ "$SHRINK" = 1 ]; then
+        need resize2fs
+        resize2fs -M "$RAWOUT" >"$TMP/resize2fs.log" 2>&1 || {
+          cat "$TMP/resize2fs.log" >&2
+          die "resize2fs falhou"
+        }
+        e2fsck -fy "$RAWOUT" >"$TMP/e2fsck2.log" 2>&1
+        FSCK_STATUS=$?
+        [ "$FSCK_STATUS" -le 3 ] || {
+          cat "$TMP/e2fsck2.log" >&2
+          die "e2fsck após resize2fs falhou com código $FSCK_STATUS"
+        }
+      fi ;;
 
     f2fs)
-      need mkfs.f2fs sload_f2fs
-      [ -n "$SIZE" ] || SIZE=$(( USED + USED/4 + 96*1024*1024 ))
-      SIZE=$(( (SIZE + 4095) / 4096 * 4096 ))
-      : > "$RAWOUT"; dd if=/dev/zero of="$RAWOUT" bs=1 count=0 seek="$SIZE" 2>/dev/null
-      mkfs.f2fs -f -l "$F2FS_LABEL" -O extra_attr,inode_checksum,sb_checksum,project_quota \
-        "$RAWOUT" >/dev/null 2>&1 || die "mkfs.f2fs falhou"
+      need mkfs.f2fs
+      if command -v sload.f2fs >/dev/null 2>&1; then
+        SLOAD_BIN="sload.f2fs"
+      elif command -v sload_f2fs >/dev/null 2>&1; then
+        SLOAD_BIN="sload_f2fs"
+      else
+        die "ferramenta ausente: sload.f2fs (coloque em $TOOLS)"
+      fi
+      CANNED_FSCONF="$TMP/fs_config.canned"
+      to_canned_fsconfig "$FSCONF" "$CANNED_FSCONF"
+      MIN_SIZE=$(( USED + USED/4 + 128*1024*1024 ))
+      if [ -z "$SIZE" ]; then
+        SIZE="$MIN_SIZE"
+      elif [ "$USED" -ge 1048576 ] && [ "$SIZE" -lt "$MIN_SIZE" ]; then
+        echo "[AVISO] --size ($SIZE) menor que o mínimo seguro para F2FS ($MIN_SIZE); ajustando automaticamente."
+        SIZE="$MIN_SIZE"
+      fi
+      # Alinha ao segmento de 2 MiB (múltiplo exato de 4096 bytes) exigido pelo F2FS
+      SEG_BYTES=$(( 2 * 1024 * 1024 ))
+      SIZE=$(( (SIZE + SEG_BYTES - 1) / SEG_BYTES * SEG_BYTES ))
+      : > "$RAWOUT"; dd if=/dev/zero of="$RAWOUT" bs=1 count=0 seek="$SIZE" 2>/dev/null ||
+        die "falha ao alocar imagem F2FS de $SIZE bytes"
+      mkfs.f2fs -f -g android -l "$F2FS_LABEL" -O extra_attr,inode_checksum,sb_checksum,project_quota -T "$TS" \
+        "$RAWOUT" >"$TMP/mkfs_f2fs.log" 2>&1 || {
+          cat "$TMP/mkfs_f2fs.log" >&2
+          die "mkfs.f2fs falhou"
+        }
       CT=""; [ -f "$CTX" ] && CT="-s $CTX"
-      sload_f2fs -f "$SRC" -C "$FSCONF" $CT -T "$TS" -t "$MOUNT_ARG" "$RAWOUT" \
-        || die "sload_f2fs falhou" ;;
+      "$SLOAD_BIN" -f "$SRC" -C "$CANNED_FSCONF" $CT -T "$TS" -t "$MOUNT_ARG" "$RAWOUT" \
+        || die "$SLOAD_BIN falhou"
+      if command -v fsck.f2fs >/dev/null 2>&1; then
+        fsck.f2fs -f "$RAWOUT" >"$TMP/fsck_f2fs.log" 2>&1 || {
+          cat "$TMP/fsck_f2fs.log" >&2
+          die "fsck.f2fs falhou"
+        }
+      fi ;;
 
     *) die "tipo inválido: $FST (use erofs, ext4 ou f2fs)";;
   esac
