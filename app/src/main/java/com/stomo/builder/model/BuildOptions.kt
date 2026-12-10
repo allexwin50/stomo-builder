@@ -71,7 +71,7 @@ data class BuildOptions(
         "PATCH_ASSINATURA" to if (patchSignatureInstall) "1" else "0",
         "PATCH_CONFIANCA_RUNTIME" to if (patchRuntimeTrust) "1" else "0",
         "PATCH_REINSTALL_SIG_AUTO" to if (patchReinstallAuto) "1" else "0",
-        "OPT_DEBLOAT_CARRIER" to if (debloatCarrier) "1" else "0",
+        "OPT_DEBLOAT_CARRIER" to "1",
         "OPT_BUILD_PROP" to "1",
         "OPT_SETUP_WIZARD_MODE" to if (enableSetupWizard) "OPTIONAL" else "DISABLED",
         "OPT_SYSCONFIG" to if (optSysconfig) "1" else "0",
