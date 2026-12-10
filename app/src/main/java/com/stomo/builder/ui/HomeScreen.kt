@@ -415,7 +415,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                         HeaderLinkIconButton(
                             icon = remember { googleDriveIconVector() },
                             contentDescription = stringResource(R.string.link_drive_cd),
-                            tint = Color(0xFF1A73E8),
+                            tint = Color.Unspecified,
                             onClick = { openExternalUrl(URL_GOOGLE_DRIVE) }
                         )
                     }
@@ -1350,14 +1350,57 @@ private fun googleDriveIconVector(): ImageVector =
         name = "GoogleDriveIcon",
         defaultWidth = 24.dp,
         defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f
+        viewportWidth = 96f,
+        viewportHeight = 96f
     ).apply {
+        addGroup(translationX = 4.35f, translationY = 9f)
+        // Canto inferior esquerdo (azul escuro)
         addPath(
             pathData = PathParser().parsePathString(
-                "M8.57 3.5h6.86l6.57 11.4-3.43 5.6H5.43L2 14.9 8.57 3.5zm3.43 5.2-3.48 6.02h6.96L12 8.7zM9.2 4.7 3.4 14.75l2.74 4.55 5.8-10.05L9.2 4.7zm5.6 0-2.74 4.55 5.8 10.05 2.74-4.55L14.8 4.7zM6.84 19.3h10.32l-1.56-2.7H8.4l-1.56 2.7z"
+                "M6.6 66.85 l3.85 6.65 c0.8 1.4 1.95 2.5 3.3 3.3 l13.75 -23.8 h-27.5 c0 1.55 0.4 3.1 1.2 4.5 z"
             ).toNodes(),
             pathFillType = PathFillType.NonZero,
-            fill = SolidColor(Color.Black)
+            fill = SolidColor(Color(0xFF0066DA))
         )
+        // Faixa esquerda (verde)
+        addPath(
+            pathData = PathParser().parsePathString(
+                "M43.65 25 l-13.75 -23.8 c-1.35 0.8 -2.5 1.9 -3.3 3.3 l-25.4 44 a9.06 9.06 0 0 0 -1.2 4.5 h27.5 z"
+            ).toNodes(),
+            pathFillType = PathFillType.NonZero,
+            fill = SolidColor(Color(0xFF00AC47))
+        )
+        // Canto inferior direito (vermelho)
+        addPath(
+            pathData = PathParser().parsePathString(
+                "M73.55 76.8 c1.35 -0.8 2.5 -1.9 3.3 -3.3 l1.6 -2.75 l7.65 -13.25 c0.8 -1.4 1.2 -2.95 1.2 -4.5 h-27.502 l5.852 11.5 z"
+            ).toNodes(),
+            pathFillType = PathFillType.NonZero,
+            fill = SolidColor(Color(0xFFEA4335))
+        )
+        // Topo (verde escuro)
+        addPath(
+            pathData = PathParser().parsePathString(
+                "M43.65 25 l13.75 -23.8 c-1.35 -0.8 -2.9 -1.2 -4.5 -1.2 h-18.5 c-1.6 0 -3.15 0.45 -4.5 1.2 z"
+            ).toNodes(),
+            pathFillType = PathFillType.NonZero,
+            fill = SolidColor(Color(0xFF00832D))
+        )
+        // Barra inferior (azul)
+        addPath(
+            pathData = PathParser().parsePathString(
+                "M59.8 53 h-32.3 l-13.75 23.8 c1.35 0.8 2.9 1.2 4.5 1.2 h50.8 c1.6 0 3.15 -0.45 4.5 -1.2 z"
+            ).toNodes(),
+            pathFillType = PathFillType.NonZero,
+            fill = SolidColor(Color(0xFF2684FC))
+        )
+        // Faixa direita (amarelo)
+        addPath(
+            pathData = PathParser().parsePathString(
+                "M73.4 26.5 l-12.7 -22 c-0.8 -1.4 -1.95 -2.5 -3.3 -3.3 l-13.75 23.8 l16.15 28 h27.45 c0 -1.55 -0.4 -3.1 -1.2 -4.5 z"
+            ).toNodes(),
+            pathFillType = PathFillType.NonZero,
+            fill = SolidColor(Color(0xFFFFBA00))
+        )
+        clearGroup()
     }.build()
