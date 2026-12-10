@@ -37,9 +37,19 @@ TMP="${TMPDIR:-/data/local/tmp}/romtool.$$"
 mkdir -p "$TMP" || { echo "Sem permissão para criar $TMP"; exit 1; }
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
-die()  { echo "ERRO: $*" >&2; exit 1; }
+stomo_tr() {
+  case "${STOMO_LANG:-pt}" in
+    pt*) printf '%s' "$1" ;;
+    es*) printf '%s' "$3" ;;
+    *)   printf '%s' "$2" ;;
+  esac
+}
+die()  { printf '%s: %s\n' "$(stomo_tr "ERRO" "ERROR" "ERROR")" "$*" >&2; exit 1; }
+die_i18n() { die "$(stomo_tr "$1" "$2" "$3")"; }
 info() { echo "- $*"; }
-need() { for t in "$@"; do command -v "$t" >/dev/null 2>&1 || die "ferramenta ausente: $t (coloque em $TOOLS)"; done; }
+info_i18n() { info "$(stomo_tr "$1" "$2" "$3")"; }
+warn_i18n() { echo "$(stomo_tr "[AVISO] $1" "[WARN] $2" "[AVISO] $3")"; }
+need() { for t in "$@"; do command -v "$t" >/dev/null 2>&1 || die_i18n "ferramenta ausente: $t (coloque em $TOOLS)" "missing tool: $t (place in $TOOLS)" "herramienta ausente: $t (coloque en $TOOLS)"; done; }
 
 detect_threads() {
   if [ -n "${ROMTOOL_THREADS:-}" ]; then
@@ -233,7 +243,7 @@ to_canned_fsconfig() {  # <fsconfig_entrada> <canned_saida>
 
 # ---------- UNPACK ---------------------------------------------------------
 do_unpack() {
-  IMG="$1"; [ -f "$IMG" ] || die "arquivo não encontrado: $IMG"
+  IMG="$1"; [ -f "$IMG" ] || die_i18n "arquivo não encontrado: $IMG" "file not found: $IMG" "archivo no encontrado: $IMG"
   NAME="$(basename "$IMG")"; NAME="${NAME%.img}"
   MOUNT_POINT="${3:-$NAME}"
   OUT="${2:-$(dirname "$IMG")/$NAME}"
@@ -241,7 +251,7 @@ do_unpack() {
   RAW="$(to_raw "$IMG")"
   FS="$(detect_fs "$RAW")"
   THREADS="$(detect_threads)"
-  info "$NAME: sistema de arquivos detectado = $FS (threads=$THREADS)"
+  info_i18n "$NAME: sistema de arquivos detectado = $FS (threads=$THREADS)" "$NAME: detected filesystem = $FS (threads=$THREADS)" "$NAME: sistema de archivos detectado = $FS (threads=$THREADS)"
   printf 'ROMTOOL_FS=%s\n' "$FS"
   mkdir -p "$OUT"
 
@@ -269,7 +279,7 @@ do_unpack() {
       elif command -v dump.f2fs >/dev/null 2>&1; then
         dump.f2fs -r -o "$OUT" "$RAW" || die "dump.f2fs falhou"
       else die "precisa de extract.f2fs ou dump.f2fs"; fi ;;
-    *) die "formato não reconhecido (pode ser boot/vbmeta/super: use lpunpack para super)";;
+    *) die_i18n "formato não reconhecido (pode ser boot/vbmeta/super: use lpunpack para super)" "unrecognized format (may be boot/vbmeta/super: use lpunpack for super)" "formato no reconocido (puede ser boot/vbmeta/super: use lpunpack para super)";;
   esac
 
   if [ "$FS" = "erofs" ] || [ "$FS" = "f2fs" ]; then
@@ -311,7 +321,7 @@ do_unpack() {
       fi
     fi
   fi
-  info "extraído em: $OUT"
+  info_i18n "extraído em: $OUT" "unpacked to: $OUT" "extraído en: $OUT"
 }
 
 # ---------- validação de boot ---------------------------------------------
@@ -396,13 +406,13 @@ do_validate_boot() {
   COUNT="$(wc -l < "$TMP/source.manifest" | tr -d ' ')"
   [ "$COUNT" -gt 0 ] || die "partição $(basename "$DIR") recompilada está vazia"
   printf 'ROMTOOL_VALIDATE=OK\n'
-  info "imagem $(basename "$IMG") reextraída e validada: $FS, $COUNT entradas"
+  info_i18n "imagem $(basename "$IMG") reextraída e validada: $FS, $COUNT entradas" "image $(basename "$IMG") re-unpacked and validated: $FS, $COUNT entries" "imagen $(basename "$IMG") reextraída y validada: $FS, $COUNT entradas"
 }
 
 # ---------- PACK -----------------------------------------------------------
 do_pack() {
   SRC="$1"; FST="$2"; OUTIMG="$3"; shift 3
-  [ -d "$SRC" ] || die "pasta não encontrada: $SRC"
+  [ -d "$SRC" ] || die_i18n "pasta não encontrada: $SRC" "folder not found: $SRC" "carpeta no encontrada: $SRC"
   FORMAT=raw; MODE=ro; SIZE=""; SHRINK=0; COMP=lz4hc; LEVEL=8
   FSCONF=""; CTX=""; UUID=""; TS=1230768000; SRC_NAME=""
   WORKERS="$(detect_threads)"
@@ -442,7 +452,7 @@ do_pack() {
     FS_PREFIX=""
     VOL_LABEL="/"
     F2FS_LABEL="system"
-    info "System-as-Root (SAR) detectado -> mountpoint=/"
+    info_i18n "System-as-Root (SAR) detectado -> mountpoint=/" "System-as-Root (SAR) detected -> mountpoint=/" "System-as-Root (SAR) detectado -> mountpoint=/"
   else
     MOUNT_ARG="/$CLEAN_PART"
     FS_PREFIX="$CLEAN_PART"
@@ -457,11 +467,11 @@ do_pack() {
     fi
     ORIGINAL_FSCONF="$FSCONF"
     FSCONF="$TMP/fs_config.complete"
-    info "mesclando fs_config original (origem=$SRC_NAME, prefixo=${FS_PREFIX:-/})"
+    info_i18n "mesclando fs_config original (origem=$SRC_NAME, prefixo=${FS_PREFIX:-/})" "merging original fs_config (source=$SRC_NAME, prefix=${FS_PREFIX:-/})" "fusionando fs_config original (origen=$SRC_NAME, prefijo=${FS_PREFIX:-/})"
     complete_fsconfig "$ORIGINAL_FSCONF" "$SRC" "$FS_PREFIX" "$SRC_NAME" "$FSCONF"
   else
     FSCONF="$TMP/fs_config"
-    info "gerando fs_config em lote"
+    info_i18n "gerando fs_config em lote" "generating fs_config in batch" "generando fs_config en lote"
     gen_fsconfig "$SRC" "$FS_PREFIX" "$FSCONF" || die "falha ao gerar fs_config"
   fi
 
@@ -500,7 +510,7 @@ do_pack() {
       if [ -z "$SIZE" ]; then
         SIZE="$MIN_SIZE"
       elif [ "$USED" -ge 1048576 ] && [ "$SIZE" -lt "$MIN_SIZE" ]; then
-        echo "[AVISO] --size ($SIZE) menor que o mínimo seguro para EXT4 ($MIN_SIZE); ajustando automaticamente."
+        warn_i18n "--size ($SIZE) menor que o mínimo seguro para EXT4 ($MIN_SIZE); ajustando automaticamente." "--size ($SIZE) is smaller than safe EXT4 minimum ($MIN_SIZE); adjusting automatically." "--size ($SIZE) es menor que el mínimo seguro para EXT4 ($MIN_SIZE); ajustando automáticamente."
         SIZE="$MIN_SIZE"
       fi
       BLOCKS=$(( (SIZE + 4095) / 4096 ))
@@ -548,7 +558,7 @@ do_pack() {
       if [ -z "$SIZE" ]; then
         SIZE="$MIN_SIZE"
       elif [ "$USED" -ge 1048576 ] && [ "$SIZE" -lt "$MIN_SIZE" ]; then
-        echo "[AVISO] --size ($SIZE) menor que o mínimo seguro para F2FS ($MIN_SIZE); ajustando automaticamente."
+        warn_i18n "--size ($SIZE) menor que o mínimo seguro para F2FS ($MIN_SIZE); ajustando automaticamente." "--size ($SIZE) is smaller than safe F2FS minimum ($MIN_SIZE); adjusting automatically." "--size ($SIZE) es menor que el mínimo seguro para F2FS ($MIN_SIZE); ajustando automáticamente."
         SIZE="$MIN_SIZE"
       fi
       # Alinha ao segmento de 2 MiB (múltiplo exato de 4096 bytes) exigido pelo F2FS
@@ -577,7 +587,7 @@ do_pack() {
   if [ "$FORMAT" = sparse ]; then
     need img2simg; img2simg "$RAWOUT" "$OUTIMG" || die "img2simg falhou"
   else mv "$RAWOUT" "$OUTIMG"; fi
-  info "gerado: $OUTIMG ($(du -h "$OUTIMG" | awk '{print $1}'))"
+  info_i18n "gerado: $OUTIMG ($(du -h "$OUTIMG" | awk '{print $1}'))" "built: $OUTIMG ($(du -h "$OUTIMG" | awk '{print $1}'))" "generado: $OUTIMG ($(du -h "$OUTIMG" | awk '{print $1}'))"
 }
 
 # ---------- VBMETA ---------------------------------------------------------
@@ -585,9 +595,9 @@ do_vbmeta() {
   KIND="$1"; shift
   case "$KIND" in verity) ADD=1;; verification) ADD=2;; both) ADD=3;; *) die "use verity|verification|both";; esac
   for F in "$@"; do
-    [ -f "$F" ] || { echo "ignorado (não existe): $F"; continue; }
-    [ "$(stat -c '%s' "$F")" -ge 256 ] || { echo "ignorado (vbmeta incompleto): $F"; continue; }
-    [ "$(bytes_at "$F" 0 4)" = "65 86 66 48" ] || { echo "ignorado (não é vbmeta AVB0): $F"; continue; }
+    [ -f "$F" ] || { info_i18n "ignorado (não existe): $F" "skipped (not found): $F" "omitido (no existe): $F"; continue; }
+    [ "$(stat -c '%s' "$F")" -ge 256 ] || { info_i18n "ignorado (vbmeta incompleto): $F" "skipped (incomplete vbmeta): $F" "omitido (vbmeta incompleto): $F"; continue; }
+    [ "$(bytes_at "$F" 0 4)" = "65 86 66 48" ] || { info_i18n "ignorado (não é vbmeta AVB0): $F" "skipped (not AVB0 vbmeta): $F" "omitido (no es vbmeta AVB0): $F"; continue; }
     BACKUP=""
     if [ "${ROMTOOL_NO_BACKUP:-0}" != 1 ]; then
       cp "$F" "$F.bak"
