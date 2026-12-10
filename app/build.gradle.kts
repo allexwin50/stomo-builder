@@ -11,8 +11,13 @@ android {
         applicationId = "com.stomo.builder"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "1.0.8"
+        val ciVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull()
+            ?: System.getenv("APP_VERSION_CODE")?.toIntOrNull()
+        val ciVersionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() }
+            ?: System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
+
+        versionCode = ciVersionCode ?: 9
+        versionName = ciVersionName ?: "1.0.8"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
