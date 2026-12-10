@@ -1,6 +1,7 @@
 package com.stomo.builder.ui
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
@@ -33,7 +35,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -50,6 +55,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.Velocity
@@ -69,6 +75,16 @@ import com.stomo.builder.model.VbmetaPatchMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+
+private enum class PackageSourceTarget {
+    STOCK,
+    STOMO_DEVICES,
+    STOMO_BASE
+}
+
+private const val URL_TELEGRAM = "https://t.me/getstomo"
+private const val URL_GITHUB = "https://github.com/allexwin50/stomo-builder"
+private const val URL_GOOGLE_DRIVE = "https://drive.google.com/drive/folders/1T54Qh6_FJrtXd5uB8K8-HIU57K32ZdrW"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,7 +115,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val copiedMessage = stringResource(R.string.console_copied)
-    var showStockSourceDialog by remember { mutableStateOf(false) }
+    var pendingSourceTarget by remember { mutableStateOf<PackageSourceTarget?>(null) }
     var showStartBuildConfirmation by remember { mutableStateOf(false) }
     var showCancelBuildConfirmation by remember { mutableStateOf(false) }
     var consolePointerPressed by remember { mutableStateOf(false) }
@@ -138,10 +154,16 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     val stockFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         vm.onSelectStock(uri)
     }
-    val devicesPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val devicesZipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         vm.onSelectStomoDevices(uri)
     }
-    val basePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val devicesFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        vm.onSelectStomoDevices(uri)
+    }
+    val baseZipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        vm.onSelectStomoBase(uri)
+    }
+    val baseFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         vm.onSelectStomoBase(uri)
     }
     LaunchedEffect(consoleLogs.size) {
@@ -192,22 +214,36 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         )
     }
 
-    if (showStockSourceDialog && !vm.isBuilding) {
+    pendingSourceTarget?.takeIf { !vm.isBuilding && !vm.isPreparingAddons }?.let { target ->
+        val packageLabel = when (target) {
+            PackageSourceTarget.STOCK -> stringResource(R.string.btn_stock_rom)
+            PackageSourceTarget.STOMO_DEVICES -> stringResource(R.string.btn_stomo_devices)
+            PackageSourceTarget.STOMO_BASE -> stringResource(R.string.btn_stomo_base)
+        }
         AlertDialog(
-            onDismissRequest = { showStockSourceDialog = false },
-            title = { DialogTitle(stringResource(R.string.stock_select_source_title)) },
+            onDismissRequest = { pendingSourceTarget = null },
+            title = { DialogTitle(stringResource(R.string.package_select_source_title, packageLabel)) },
             confirmButton = {
                 TextButton(onClick = {
-                    showStockSourceDialog = false
-                    stockZipPicker.launch(arrayOf("application/zip", "application/octet-stream"))
+                    pendingSourceTarget = null
+                    val zipMimes = arrayOf("application/zip", "application/octet-stream")
+                    when (target) {
+                        PackageSourceTarget.STOCK -> stockZipPicker.launch(zipMimes)
+                        PackageSourceTarget.STOMO_DEVICES -> devicesZipPicker.launch(zipMimes)
+                        PackageSourceTarget.STOMO_BASE -> baseZipPicker.launch(zipMimes)
+                    }
                 }) {
                     Text(stringResource(R.string.stock_select_zip))
                 }
             },
             dismissButton = {
                 TextButton(onClick = {
-                    showStockSourceDialog = false
-                    stockFolderPicker.launch(null)
+                    pendingSourceTarget = null
+                    when (target) {
+                        PackageSourceTarget.STOCK -> stockFolderPicker.launch(null)
+                        PackageSourceTarget.STOMO_DEVICES -> devicesFolderPicker.launch(null)
+                        PackageSourceTarget.STOMO_BASE -> baseFolderPicker.launch(null)
+                    }
                 }) {
                     Text(stringResource(R.string.stock_select_folder))
                 }
@@ -329,17 +365,58 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
+            val openExternalUrl: (String) -> Unit = { url ->
+                try {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } catch (_: ActivityNotFoundException) {
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(context.getString(R.string.link_open_error))
+                    }
+                }
+            }
             TopAppBar(
                 title = {
                     Column {
                         Text(
                             text = stringResource(R.string.app_name),
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = stringResource(R.string.app_subtitle),
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                },
+                actions = {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(end = 10.dp)
+                    ) {
+                        HeaderLinkIconButton(
+                            icon = remember { telegramIconVector() },
+                            contentDescription = stringResource(R.string.link_telegram_cd),
+                            tint = Color(0xFF229ED9),
+                            onClick = { openExternalUrl(URL_TELEGRAM) }
+                        )
+                        HeaderLinkIconButton(
+                            icon = remember { githubIconVector() },
+                            contentDescription = stringResource(R.string.link_github_cd),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            onClick = { openExternalUrl(URL_GITHUB) }
+                        )
+                        HeaderLinkIconButton(
+                            icon = remember { googleDriveIconVector() },
+                            contentDescription = stringResource(R.string.link_drive_cd),
+                            tint = Color(0xFF1A73E8),
+                            onClick = { openExternalUrl(URL_GOOGLE_DRIVE) }
                         )
                     }
                 },
@@ -601,29 +678,41 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                     icon = Icons.Rounded.SystemUpdate,
                     isSelected = vm.stockUri != null,
                     enabled = !vm.isBuilding && !vm.isPreparingAddons,
-                    onClick = { showStockSourceDialog = true }
+                    onClick = { pendingSourceTarget = PackageSourceTarget.STOCK }
                 )
             }
 
             item {
                 ZipSelectorCard(
                     title = stringResource(R.string.btn_stomo_devices),
-                    subtitle = vm.stomoDevicesName ?: stringResource(R.string.optional_not_selected),
+                    subtitle = vm.stomoDevicesName?.let { name ->
+                        if (vm.stomoDevicesIsFolder) {
+                            stringResource(R.string.stock_folder_selected, name)
+                        } else {
+                            name
+                        }
+                    } ?: stringResource(R.string.optional_not_selected),
                     icon = Icons.Rounded.Smartphone,
                     isSelected = vm.stomoDevicesUri != null,
                     enabled = !vm.isBuilding && !vm.isPreparingAddons,
-                    onClick = { devicesPicker.launch(arrayOf("application/zip", "application/octet-stream")) }
+                    onClick = { pendingSourceTarget = PackageSourceTarget.STOMO_DEVICES }
                 )
             }
 
             item {
                 ZipSelectorCard(
                     title = stringResource(R.string.btn_stomo_base),
-                    subtitle = vm.stomoBaseName ?: stringResource(R.string.optional_not_selected),
+                    subtitle = vm.stomoBaseName?.let { name ->
+                        if (vm.stomoBaseIsFolder) {
+                            stringResource(R.string.stock_folder_selected, name)
+                        } else {
+                            name
+                        }
+                    } ?: stringResource(R.string.optional_not_selected),
                     icon = Icons.Rounded.Layers,
                     isSelected = vm.stomoBaseUri != null,
                     enabled = !vm.isBuilding && !vm.isPreparingAddons,
-                    onClick = { basePicker.launch(arrayOf("application/zip", "application/octet-stream")) }
+                    onClick = { pendingSourceTarget = PackageSourceTarget.STOMO_BASE }
                 )
             }
 
@@ -1193,3 +1282,82 @@ private fun PatchSwitchRow(
         Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
 }
+
+@Composable
+private fun HeaderLinkIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier.size(36.dp)
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+private fun telegramIconVector(): ImageVector =
+    ImageVector.Builder(
+        name = "TelegramIcon",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        addPath(
+            pathData = PathParser().parsePathString(
+                "M21.93 3.24a1.15 1.15 0 0 0-1.21-.18L2.58 10.17a1.08 1.08 0 0 0 .06 2.02l4.47 1.49 1.72 5.42a1.0 1.0 0 0 0 1.65.41l2.5-2.43 4.55 3.35a1.15 1.15 0 0 0 1.81-.68l2.77-15.43a1.15 1.15 0 0 0-.18-1.08zM18.67 6.82l-8.46 7.59-.35 3.26-1.36-4.26 10.17-6.59z"
+            ).toNodes(),
+            pathFillType = PathFillType.NonZero,
+            fill = SolidColor(Color.Black)
+        )
+    }.build()
+
+private fun githubIconVector(): ImageVector =
+    ImageVector.Builder(
+        name = "GitHubIcon",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        addPath(
+            pathData = PathParser().parsePathString(
+                "M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"
+            ).toNodes(),
+            pathFillType = PathFillType.EvenOdd,
+            fill = SolidColor(Color.Black)
+        )
+    }.build()
+
+private fun googleDriveIconVector(): ImageVector =
+    ImageVector.Builder(
+        name = "GoogleDriveIcon",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        addPath(
+            pathData = PathParser().parsePathString(
+                "M8.57 3.5h6.86l6.57 11.4-3.43 5.6H5.43L2 14.9 8.57 3.5zm3.43 5.2-3.48 6.02h6.96L12 8.7zM9.2 4.7 3.4 14.75l2.74 4.55 5.8-10.05L9.2 4.7zm5.6 0-2.74 4.55 5.8 10.05 2.74-4.55L14.8 4.7zM6.84 19.3h10.32l-1.56-2.7H8.4l-1.56 2.7z"
+            ).toNodes(),
+            pathFillType = PathFillType.NonZero,
+            fill = SolidColor(Color.Black)
+        )
+    }.build()
