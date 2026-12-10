@@ -10,9 +10,9 @@
     <string name="stock_folder_selected">Carpeta: %1$s</string>
     <string name="btn_stomo_devices">Stomo Devices</string>
     <string name="btn_stomo_base">Stomo Base</string>
-    <string name="addon_loading_title">Extrayendo paquetes Stomo</string>
+    <string name="addon_loading_title">Leyendo paquetes Stomo</string>
     <string name="addon_loading_message">Leyendo los paquetes seleccionados…</string>
-    <string name="addon_error_title">No se pudieron extraer los paquetes Stomo</string>
+    <string name="addon_error_title">No se pudieron leer los paquetes Stomo</string>
     <string name="addon_dialog_title">Elige el contenido Stomo</string>
     <string name="addon_dialog_description">Los archivos comunes de Stomo Base se aplican a todos los dispositivos. Elige una versión de Android y una variante de dispositivo para combinar con la raíz de la ROM.</string>
     <string name="addon_android_version">Versión de Android</string>
