@@ -11,7 +11,7 @@
     <string name="btn_stomo_devices">Stomo Devices</string>
     <string name="btn_stomo_base">Stomo Base</string>
     <string name="addon_loading_title">Extrayendo paquetes Stomo</string>
-    <string name="addon_loading_message">Leyendo los archivos ZIP seleccionados…</string>
+    <string name="addon_loading_message">Leyendo los paquetes seleccionados…</string>
     <string name="addon_error_title">No se pudieron extraer los paquetes Stomo</string>
     <string name="addon_dialog_title">Elige el contenido Stomo</string>
     <string name="addon_dialog_description">Los archivos comunes de Stomo Base se aplican a todos los dispositivos. Elige una versión de Android y una variante de dispositivo para combinar con la raíz de la ROM.</string>
@@ -23,8 +23,8 @@
     <string name="addon_no_device_folders">No se encontraron carpetas de dispositivos.</string>
     <string name="addon_confirm">Aplicar selección</string>
     <string name="addon_cancel">Cancelar</string>
-    <string name="not_selected">Toca para seleccionar el .zip</string>
-    <string name="optional_not_selected">Opcional — toca para seleccionar .zip</string>
+    <string name="not_selected">Toca para seleccionar .zip o carpeta</string>
+    <string name="optional_not_selected">Opcional — toca para seleccionar .zip o carpeta</string>
     <string name="section_patches">Menú de Parches y Optimizaciones</string>
     <string name="opt_screen_capture">Desbloquear Captura y Grabación de Pantalla</string>
     <string name="opt_screen_capture_desc">Elimina el bloqueo FLAG_SECURE en services.jar</string>
@@ -106,4 +106,11 @@
     <string name="notification_title_stopped">Compilación detenida</string>
     <string name="startup_root_granted">Permiso root concedido.</string>
     <string name="startup_root_denied">Se requiere acceso root para compilar una ROM.</string>
+    <string name="package_select_source_title">Seleccionar origen de %1$s</string>
+    <string name="log_build_init">[INIT] Iniciando compilación de Stomo...</string>
+    <string name="log_build_elapsed_time">[RESULTADO] Tiempo total de compilación: %1$s</string>
+    <string name="link_telegram_cd">Abrir Telegram</string>
+    <string name="link_github_cd">Abrir GitHub</string>
+    <string name="link_drive_cd">Abrir Google Drive</string>
+    <string name="link_open_error">No se pudo abrir el enlace.</string>
 </resources>
