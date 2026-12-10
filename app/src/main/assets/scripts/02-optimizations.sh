@@ -1,24 +1,37 @@
 #!/system/bin/sh
 
+stomo_msg() {
+    case "${STOMO_LANG:-pt}" in
+        pt*) printf '%s\n' "$1" ;;
+        es*) printf '%s\n' "$3" ;;
+        *)   printf '%s\n' "$2" ;;
+    esac
+}
+
 TARGET_DIR="${STOMO_WORK_DIR:-$1}"
 if [ -z "$TARGET_DIR" ] || [ ! -d "$TARGET_DIR" ]; then
-    echo "[ERRO] Diretorio de trabalho invalido: '$TARGET_DIR'"
+    stomo_msg "[ERRO] Diretorio de trabalho invalido: '$TARGET_DIR'" "[ERROR] Invalid work directory: '$TARGET_DIR'" "[ERROR] Directorio de trabajo invalido: '$TARGET_DIR'"
     exit 1
 fi
 
-OPT_BUILD_PROP="${OPT_BUILD_PROP:-1}"
+OPT_BUILD_PROP="1"
 OPT_SYSCONFIG="${OPT_SYSCONFIG:-1}"
 OPT_XML_GAMES="${OPT_XML_GAMES:-1}"
-OPT_REMOVE_OEMCRYPTO="${OPT_REMOVE_OEMCRYPTO:-1}"
+OPT_REMOVE_OEMCRYPTO="1"
+case "${OPT_SETUP_WIZARD_MODE:-OPTIONAL}" in
+    DISABLED|disabled|0) SETUP_WIZARD_MODE="DISABLED" ;;
+    *) SETUP_WIZARD_MODE="OPTIONAL" ;;
+esac
 
 if [ "$OPT_BUILD_PROP" = "1" ]; then
-    echo "ETAPA 1: Injecao no build.prop"
+    stomo_msg "ETAPA 1: Injecao no build.prop (ro.setupwizard.mode=$SETUP_WIZARD_MODE)" "STEP 1: Injecting build.prop tweaks (ro.setupwizard.mode=$SETUP_WIZARD_MODE)" "PASO 1: Inyeccion en build.prop (ro.setupwizard.mode=$SETUP_WIZARD_MODE)"
     find "$TARGET_DIR" -type f -name "build.prop" | while read -r target_file; do
         chmod 644 "$target_file" 2>/dev/null
         sed -i '/# === Tweaks de UI e transições ===/,/# === Tweaks de UI e transições ===/d' "$target_file"
+        sed -i '/^[[:space:]]*ro\.setupwizard\.mode=/d' "$target_file"
         [ -n "$(tail -c 1 "$target_file")" ] && echo "" >> "$target_file"
 
-        cat << 'EOF' >> "$target_file"
+        cat << EOF >> "$target_file"
 # === Tweaks de UI e transições ===
 ro.boot.vendor.overlay.theme=com.android.internal.systemui.navbar.gestural
 ro.config.alarm_alert=Fresh_start.ogg
@@ -27,7 +40,7 @@ ro.config.ringtone=Your_new_adventure.ogg
 ro.config.ringtone_2=Your_new_adventure.ogg
 ro.control_privapp_permissions=disable
 ro.product.locale=pt-BR
-ro.setupwizard.mode=OPTIONAL
+ro.setupwizard.mode=$SETUP_WIZARD_MODE
 ro.com.google.ime.number_row=true
 ro.com.google.ime.emoji_key=true
 ro.com.google.ime.vibration=true
@@ -57,21 +70,22 @@ ro.oem_unlock_supported=0
 persist.sys.usb.config=mtp,adb
 # === Tweaks de UI e transições ===
 EOF
-        echo " -> [INJETADO] ${target_file#$TARGET_DIR/}"
+        stomo_msg " -> [INJETADO] ${target_file#$TARGET_DIR/}" " -> [INJECTED] ${target_file#$TARGET_DIR/}" " -> [INYECTADO] ${target_file#$TARGET_DIR/}"
     done
 fi
 
 if [ "$OPT_SYSCONFIG" = "1" ]; then
-    echo "ETAPA 2: Limpeza sysconfig"
+    stomo_msg "ETAPA 2: Limpeza sysconfig" "STEP 2: Cleaning GMS sysconfig" "PASO 2: Limpieza de sysconfig"
     find "$TARGET_DIR" -type f -path "*/sysconfig/*" -name "*.xml" | while read -r target_file; do
         grep -q "com.google.android.gms" "$target_file" || continue
-        sed -i -e 's///g'                -e '/allow-in-power-save.*com\.google\.android\.gms/d'                -e '/allow-in-data-usage-save.*com\.google\.android\.gms/d' "$target_file" 2>/dev/null
-        echo " -> [LIMPO] $(basename "$target_file")"
+        sed -i -e 's/
+//g'                -e '/allow-in-power-save.*com\.google\.android\.gms/d'                -e '/allow-in-data-usage-save.*com\.google\.android\.gms/d' "$target_file" 2>/dev/null
+        stomo_msg " -> [LIMPO] $(basename "$target_file")" " -> [CLEANED] $(basename "$target_file")" " -> [LIMPIO] $(basename "$target_file")"
     done
 fi
 
 if [ "$OPT_XML_GAMES" = "1" ]; then
-    echo "ETAPA 3: Otimizacao XML"
+    stomo_msg "ETAPA 3: Otimizacao XML" "STEP 3: Optimizing Game/Boost XMLs" "PASO 3: Optimizacion de XML"
     find "$TARGET_DIR" -type f -path "*/product/etc/*.xml" 2>/dev/null | while read -r target_file; do
         filename=$(basename "$target_file")
         case "$filename" in
@@ -80,7 +94,7 @@ if [ "$OPT_XML_GAMES" = "1" ]; then
 <game-optimization version="1">
 </game-optimization>
 ' > "$target_file"
-                echo " -> [LIMPO] $filename" ;;
+                stomo_msg " -> [LIMPO] $filename" " -> [CLEANED] $filename" " -> [LIMPIO] $filename" ;;
             game_opt_config-*)
                 printf '<?xml version="1.0" encoding="utf-8"?>
 <game-optimization version="1">
@@ -89,29 +103,29 @@ if [ "$OPT_XML_GAMES" = "1" ]; then
     </devconfig>
 </game-optimization>
 ' > "$target_file"
-                echo " -> [LIMPO] $filename" ;;
+                stomo_msg " -> [LIMPO] $filename" " -> [CLEANED] $filename" " -> [LIMPIO] $filename" ;;
             app_opt_config-*)
                 printf '<?xml version="1.0" encoding="utf-8"?>
 <app-optimization version="1">
 </app-optimization>
 ' > "$target_file"
-                echo " -> [LIMPO] $filename" ;;
+                stomo_msg " -> [LIMPO] $filename" " -> [CLEANED] $filename" " -> [LIMPIO] $filename" ;;
             boost_opt_config-*)
                 printf '<?xml version="1.0" encoding="utf-8"?>
 <BoostConfigs version="1">
 </BoostConfigs>
 ' > "$target_file"
-                echo " -> [LIMPO] $filename" ;;
+                stomo_msg " -> [LIMPO] $filename" " -> [CLEANED] $filename" " -> [LIMPIO] $filename" ;;
         esac
     done
 fi
 
 if [ "$OPT_REMOVE_OEMCRYPTO" = "1" ]; then
-    echo "ETAPA 4: Remocao do liboemcrypto.so"
+    stomo_msg "ETAPA 4: Remocao do liboemcrypto.so" "STEP 4: Removing liboemcrypto.so (DRM Fix)" "PASO 4: Eliminacion de liboemcrypto.so"
     find "$TARGET_DIR" -type f -name "liboemcrypto.so" | while read -r target_file; do
         if echo "$target_file" | grep -qE "/vendor/lib/|/vendor/lib64/"; then
             rm -f "$target_file"
-            echo " -> [REMOVIDO] ${target_file#$TARGET_DIR/}"
+            stomo_msg " -> [REMOVIDO] ${target_file#$TARGET_DIR/}" " -> [REMOVED] ${target_file#$TARGET_DIR/}" " -> [ELIMINADO] ${target_file#$TARGET_DIR/}"
         fi
     done
 fi
