@@ -76,7 +76,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private const val URL_YOUTUBE = ""
+private const val URL_YOUTUBE = "https://youtu.be/0AqU8c44eDs"
 private const val URL_GOOGLE_DRIVE = "https://drive.google.com/drive/folders/1T54Qh6_FJrtXd5uB8K8-HIU57K32ZdrW"
 private const val URL_PLATFORM_TOOLS = "https://developer.android.com/tools/releases/platform-tools"
 private const val URL_GITHUB = "https://github.com/allexwin50/stomo-builder"
@@ -359,11 +359,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             icon = remember { youtubeIconVector() },
                             contentDescription = stringResource(R.string.link_youtube_cd),
                             tint = Color.Unspecified,
-                            onClick = {
-                                if (URL_YOUTUBE.isNotBlank()) {
-                                    openExternalUrl(URL_YOUTUBE)
-                                }
-                            }
+                            onClick = { openExternalUrl(URL_YOUTUBE) }
                         )
                         HeaderLinkIconButton(
                             icon = remember { googleDriveIconVector() },
