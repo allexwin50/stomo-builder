@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
+import com.stomo.builder.i18n.stomoScriptLang
+import com.stomo.builder.i18n.stomoTr
 import com.stomo.builder.model.BuildOptions
 import com.stomo.builder.model.ImageContainerFormat
 import com.stomo.builder.model.ImageSizeMode
@@ -142,7 +144,7 @@ class StomoEngine(private val context: Context) {
             }
             if (destName.endsWith(".sh")) outFile.setExecutable(true)
         }
-        onLog("[OK] Ambiente interno pronto em ${workRoot.absolutePath}")
+        onLog(stomoTr("[OK] Ambiente interno pronto em ${workRoot.absolutePath}", "[OK] Internal environment ready at ${workRoot.absolutePath}", "[OK] Entorno interno listo en ${workRoot.absolutePath}"))
     }
 
     fun cancelBuild() {
@@ -165,7 +167,11 @@ class StomoEngine(private val context: Context) {
 
     suspend fun persistBuildLog(fileName: String, lines: List<String>): File = withContext(Dispatchers.IO) {
         require(fileName.matches(Regex("StomoBuilder_\\d{8}_\\d{6}_\\d{3}\\.log"))) {
-            "Nome de arquivo de log inválido."
+            stomoTr(
+                "Nome de arquivo de log inválido.",
+                "Invalid build log file name.",
+                "Nombre de archivo de registro no válido."
+            )
         }
         val logContent = lines.joinToString(separator = "\n", postfix = "\n")
         try {
@@ -179,7 +185,7 @@ class StomoEngine(private val context: Context) {
             } catch (fallbackError: Exception) {
                 rootStorageError.addSuppressed(fallbackError)
                 throw IllegalStateException(
-                    "Não foi possível salvar o log em /data/STOMO nem no armazenamento privado do app.",
+                    stomoTr("Não foi possível salvar o log em /data/STOMO nem no armazenamento privado do app.", "Could not save build log to /data/STOMO or private app storage.", "No se pudo guardar el registro en /data/STOMO ni en el almacenamiento privado de la app."),
                     rootStorageError
                 )
             }
@@ -188,7 +194,7 @@ class StomoEngine(private val context: Context) {
 
     private fun writeBuildLog(directory: File, fileName: String, content: String): File {
         if (!directory.isDirectory && !directory.mkdirs()) {
-            throw IllegalStateException("Não foi possível criar o diretório de logs ${directory.absolutePath}.")
+            throw IllegalStateException(stomoTr("Não foi possível criar o diretório de logs ${directory.absolutePath}.", "Could not create logs directory ${directory.absolutePath}.", "No se pudo crear el directorio de registros ${directory.absolutePath}."))
         }
         val logFile = File(directory, fileName)
         FileOutputStream(logFile).bufferedWriter(Charsets.UTF_8).use { it.write(content) }
@@ -252,24 +258,24 @@ class StomoEngine(private val context: Context) {
             prepareRomToolLinks(onLog)
 
             val targetPartitions = listOf("product_a", "system_a", "system_ext_a", "vendor_a")
-            onLog(">>> [1/11] Preparando a Stock: arquivos originais e imagens de partição...")
+            onLog(stomoTr(">>> [1/11] Preparando a Stock ROM: arquivos originais e imagens de partição...", ">>> [1/11] Preparing Stock ROM: original files and partition images...", ">>> [1/11] Preparando la Stock ROM: archivos originales e imágenes de partición..."))
             unzipStockToBuildDirs(stockUri, romOutputDir, stockRawDir, superWorkDir, onLog)
 
             val hasPreExtractedImages = targetPartitions.all { File(superWorkDir, "$it.img").isFile }
             if (hasPreExtractedImages) {
-                onLog("[INFO] Imagens .img já extraídas detectadas na Stock (product, system, system_ext, vendor).")
-                onLog(">>> [2/11] Pulando mesclagem de sparsechunks (imagens .img já prontas).")
-                onLog(">>> [3/11] Pulando extração de super.img (imagens .img já prontas).")
+                onLog(stomoTr("[INFO] Imagens .img já extraídas detectadas na Stock (product, system, system_ext, vendor).", "[INFO] Pre-extracted .img images detected in Stock (product, system, system_ext, vendor).", "[INFO] Imágenes .img ya extraídas detectadas en la Stock (product, system, system_ext, vendor)."))
+                onLog(stomoTr(">>> [2/11] Mesclagem de sparsechunks ignorada (imagens .img já prontas).", ">>> [2/11] Sparsechunk merge skipped (.img images already ready).", ">>> [2/11] Fusión de sparsechunks omitida (imágenes .img ya listas)."))
+                onLog(stomoTr(">>> [3/11] Extração de super.img ignorada (imagens .img já prontas).", ">>> [3/11] super.img extraction skipped (.img images already ready).", ">>> [3/11] Extracción de super.img omitida (imágenes .img ya listas)."))
                 deleteWorkspacePath(stockRawDir, onLog)
             } else {
-                onLog(">>> [2/11] Mesclando os sparsechunks de super...")
+                onLog(stomoTr(">>> [2/11] Mesclando os arquivos sparsechunk de super...", ">>> [2/11] Merging super sparsechunk files...", ">>> [2/11] Fusionando los archivos sparsechunk de super..."))
                 val sparseChunks = stockRawDir.walkTopDown()
                     .filter { it.isFile && it.name.startsWith("super.img_sparsechunk") }
                     .sortedBy { it.name.substringAfterLast(".").toIntOrNull() ?: 0 }
                     .toList()
                 val superImg = File(superWorkDir, "super.img")
                 if (sparseChunks.isNotEmpty()) {
-                    onLog("Encontrados ${sparseChunks.size} sparsechunks. Mesclando com simg2img...")
+                    onLog(stomoTr("Encontrados ${sparseChunks.size} sparsechunks. Mesclando com simg2img...", "Found ${sparseChunks.size} sparsechunks. Merging with simg2img...", "Se encontraron ${sparseChunks.size} sparsechunks. Fusionando con simg2img..."))
                     runProcess(
                         listOf(simg2imgBin) + sparseChunks.map { it.absolutePath } + superImg.absolutePath,
                         emptyMap(),
@@ -278,13 +284,13 @@ class StomoEngine(private val context: Context) {
                 } else {
                     val rawSuper = stockRawDir.walkTopDown().firstOrNull { it.name == "super.img" }
                         ?: throw IllegalStateException(
-                            "Nenhum super.img, sparsechunk ou conjunto completo de imagens .img (product/system/system_ext/vendor) foi encontrado na Stock."
+                            stomoTr("Nenhum super.img, sparsechunk ou conjunto completo de imagens .img (product/system/system_ext/vendor) foi encontrado na Stock.", "No super.img, sparsechunks, or complete set of .img images (product/system/system_ext/vendor) found in Stock ROM.", "No se encontró super.img, sparsechunks ni el conjunto completo de imágenes .img (product/system/system_ext/vendor) en la Stock.")
                         )
                     rawSuper.copyTo(superImg, overwrite = true)
                 }
                 deleteWorkspacePath(stockRawDir, onLog)
 
-                onLog(">>> [3/11] Extraindo de super somente as partições _a...")
+                onLog(stomoTr(">>> [3/11] Extraindo as partições _a da imagem super...", ">>> [3/11] Extracting _a partitions from super image...", ">>> [3/11] Extrayendo las particiones _a de la imagen super..."))
                 runProcess(
                     listOf(lpunpackBin, "--slot=0", superImg.absolutePath, superWorkDir.absolutePath),
                     emptyMap(),
@@ -293,17 +299,17 @@ class StomoEngine(private val context: Context) {
                 deleteWorkspacePath(superImg, onLog)
             }
 
-            onLog(">>> [4/11] Extraindo o conteúdo das quatro imagens e preservando metadados...")
+            onLog(stomoTr(">>> [4/11] Extraindo o conteúdo das partições e preservando metadados...", ">>> [4/11] Extracting partition contents and preserving metadata...", ">>> [4/11] Extrayendo el contenido de las particiones y preservando metadatos..."))
             val partitionTypes = linkedMapOf<String, PartitionSourceInfo>()
             for (partition in targetPartitions) {
                 checkBuildCancellation()
                 var imageFile = File(superWorkDir, "$partition.img")
                 if (!imageFile.isFile) {
-                    throw IllegalStateException("$partition.img não encontrada no slot _a de super.")
+                    throw IllegalStateException(stomoTr("$partition.img não encontrada no slot _a de super.", "$partition.img not found in super slot _a.", "$partition.img no encontrada en el slot _a de super."))
                 }
                 if (isAndroidSparseImage(imageFile)) {
                     val rawImage = File(superWorkDir, "$partition.raw.img")
-                    onLog("[INFO] Convertendo imagem sparse $partition.img para raw antes da extração...")
+                    onLog(stomoTr("[INFO] Convertendo imagem sparse $partition.img para raw antes da extração...", "[INFO] Converting sparse image $partition.img to raw before unpacking...", "[INFO] Convirtiendo imagen sparse $partition.img a raw antes de extraer..."))
                     runProcess(
                         listOf(simg2imgBin, imageFile.absolutePath, rawImage.absolutePath),
                         emptyMap(),
@@ -323,7 +329,7 @@ class StomoEngine(private val context: Context) {
                 )
                 onLog("[FS] $partition.img -> $fsType")
                 if (fsType == FsType.UNKNOWN) {
-                    throw IllegalStateException("Tipo de filesystem desconhecido em $partition.img.")
+                    throw IllegalStateException(stomoTr("Tipo de filesystem desconhecido em $partition.img.", "Unknown filesystem type in $partition.img.", "Tipo de sistema de archivos desconocido en $partition.img."))
                 }
                 val erofsUuid = if (fsType == FsType.EROFS) {
                     FilesystemDetector.readErofsUuid(imageFile)
@@ -339,23 +345,31 @@ class StomoEngine(private val context: Context) {
             }
             deleteWorkspacePath(superWorkDir, onLog)
             onLog(
-                "[INFO] Filesystem de saída: ${options.outputFilesystem.name}; " +
-                    if (options.outputFilesystem == OutputFilesystem.AUTOMATIC) {
-                        "as quatro imagens manterão o formato detectado."
-                    } else {
-                        "as quatro imagens serão convertidas para ${options.outputFilesystem.name}."
-                    }
+                if (options.outputFilesystem == OutputFilesystem.AUTOMATIC) {
+                    stomoTr(
+                        "[INFO] Filesystem de saída: AUTOMATIC; as quatro imagens manterão o formato detectado.",
+                        "[INFO] Output filesystem: AUTOMATIC; all four images will keep their detected format.",
+                        "[INFO] Sistema de archivos de salida: AUTOMATIC; las cuatro imágenes mantendrán el formato detectado."
+                    )
+                } else {
+                    stomoTr(
+                        "[INFO] Filesystem de saída: ${options.outputFilesystem.name}; as quatro imagens serão convertidas para ${options.outputFilesystem.name}.",
+                        "[INFO] Output filesystem: ${options.outputFilesystem.name}; all four images will be converted to ${options.outputFilesystem.name}.",
+                        "[INFO] Sistema de archivos de salida: ${options.outputFilesystem.name}; las cuatro imágenes se convertirán a ${options.outputFilesystem.name}."
+                    )
+                }
             )
-            onLog(">>> [5/11] Executando os scripts ativos conforme as opções...")
+            onLog(stomoTr(">>> [5/11] Executando os scripts de modificação selecionados...", ">>> [5/11] Running selected modification scripts...", ">>> [5/11] Ejecutando los scripts de modificación seleccionados..."))
             val scriptEnv = options.toEnvironmentMap().toMutableMap().apply {
                 put("STOMO_WORK_DIR", extractedDir.absolutePath)
                 put("STOMO_APKTOOL_JAR", apktoolJar.absolutePath)
                 put("STOMO_ZIP_BIN", zipBin)
+                put("STOMO_LANG", stomoScriptLang())
             }
             if (options.enableDebloater) {
                 runScript("01-debloater.sh", scriptEnv, onLog, asRoot = true)
             } else {
-                onLog("[INFO] 01-debloater.sh desativado pelas opções.")
+                onLog(stomoTr("[INFO] 01-debloater.sh desativado pelas opções.", "[INFO] 01-debloater.sh disabled by options.", "[INFO] 01-debloater.sh desactivado por las opciones."))
             }
 
             val hasJarPatches = options.patchScreenCapture ||
@@ -366,49 +380,37 @@ class StomoEngine(private val context: Context) {
             if (hasJarPatches) {
                 runPatchScript(options, scriptEnv, onLog)
             } else {
-                onLog("[INFO] 00-patch_stomo_unificado.sh desativado pelas opções.")
+                onLog(stomoTr("[INFO] 00-patch_stomo_unificado.sh desativado pelas opções.", "[INFO] 00-patch_stomo_unificado.sh disabled by options.", "[INFO] 00-patch_stomo_unificado.sh desactivado por las opciones."))
             }
 
-            val hasOptimizations = options.optBuildProp ||
-                options.optSysconfig ||
-                options.optXmlGames ||
-                options.optRemoveOemCrypto
-            if (hasOptimizations) {
-                runScript("02-optimizations.sh", scriptEnv, onLog, asRoot = true)
-            } else {
-                onLog("[INFO] 02-optimizations.sh desativado pelas opções.")
-            }
+            runScript("02-optimizations.sh", scriptEnv, onLog, asRoot = true)
 
-            onLog(">>> [6/11] Copiando os arquivos comuns e a versão selecionada de Stomo Base...")
+            onLog(stomoTr(">>> [6/11] Aplicando os arquivos do pacote Stomo Base...", ">>> [6/11] Applying Stomo Base package files...", ">>> [6/11] Aplicando los archivos del paquete Stomo Base..."))
             copySelectedBaseAddons(stomoBaseUri, stomoBaseVersion, onLog)
 
-            onLog(">>> [7/11] Copiando os arquivos da variante selecionada de Stomo Devices...")
+            onLog(stomoTr(">>> [7/11] Aplicando os arquivos do pacote Stomo Devices...", ">>> [7/11] Applying Stomo Devices package files...", ">>> [7/11] Aplicando los archivos del paquete Stomo Devices..."))
             copySelectedDeviceAddons(stomoDevicesUri, stomoDeviceVariant, onLog)
 
-            if (options.fixWallpapers) {
-                onLog(">>> [8/11] Executando fix-wallpapers após as cópias...")
-                runScript("03-fix_wallpapers.sh", scriptEnv, onLog, asRoot = true)
-            } else {
-                onLog("[INFO] 03-fix_wallpapers.sh desativado pelas opções.")
-            }
+            onLog(stomoTr(">>> [8/11] Executando a padronização de wallpapers...", ">>> [8/11] Running wallpaper standardization...", ">>> [8/11] Ejecutando la estandarización de wallpapers..."))
+            runScript("03-fix_wallpapers.sh", scriptEnv, onLog, asRoot = true)
 
             val flashXml = findStockFileOrNull("flashfile.xml")
             val serviceXml = findStockFileOrNull("servicefile.xml")
             val hasStockXmls = flashXml != null && serviceXml != null
             val firmwareDir = if (hasStockXmls) {
                 if (flashXml!!.parentFile.canonicalPath != serviceXml!!.parentFile.canonicalPath) {
-                    throw IllegalStateException("flashfile.xml e servicefile.xml devem estar na mesma pasta da Stock.")
+                    throw IllegalStateException(stomoTr("flashfile.xml e servicefile.xml devem estar na mesma pasta da Stock.", "flashfile.xml and servicefile.xml must be in the same Stock folder.", "flashfile.xml y servicefile.xml deben estar en la misma carpeta de la Stock."))
                 }
                 flashXml.parentFile
             } else if (hasPreExtractedImages) {
-                onLog("[AVISO] flashfile.xml/servicefile.xml não encontrados; usando a raiz de saída para as imagens recompiladas.")
+                onLog(stomoTr("[AVISO] flashfile.xml/servicefile.xml não encontrados; usando a raiz de saída para as imagens recompiladas.", "[WARN] flashfile.xml/servicefile.xml not found; placing rebuilt images in output root.", "[AVISO] No se encontraron flashfile.xml/servicefile.xml; usando la raíz de salida para las imágenes recompiladas."))
                 romOutputDir
             } else {
                 val missing = if (flashXml == null) "flashfile.xml" else "servicefile.xml"
-                throw IllegalStateException("$missing não encontrado na Stock ROM.")
+                throw IllegalStateException(stomoTr("$missing não encontrado na Stock ROM.", "$missing not found in Stock ROM.", "$missing no encontrado en la Stock ROM."))
             }
 
-            onLog(">>> [9/11] Recompilando as quatro imagens...")
+            onLog(stomoTr(">>> [9/11] Recompilando as quatro imagens de partição...", ">>> [9/11] Rebuilding all four partition images...", ">>> [9/11] Recompilando las cuatro imágenes de partición..."))
             val fileContexts = prepareFileContexts(
                 required = partitionTypes.any { (partition, source) ->
                     options.shouldRebuildImage(partition) &&
@@ -438,31 +440,27 @@ class StomoEngine(private val context: Context) {
                 maintainer = options.maintainer
             )
             val finalFilename = archiveMetadata.filename
-            onLog("[INFO] Nome da ROM definido com o build.prop e filesystem(s) de saída: $finalFilename")
+            onLog(stomoTr("[INFO] Nome da ROM definido com o build.prop e filesystem(s) de saída: $finalFilename", "[INFO] ROM archive name resolved from build.prop and output filesystem(s): $finalFilename", "[INFO] Nombre de la ROM definido con build.prop y sistema(s) de archivos de salida: $finalFilename"))
             deleteWorkspacePath(extractedDir, onLog)
             deleteWorkspacePath(imageWorkDir, onLog)
 
-            onLog(">>> [10/11] Patcheando os vbmetas...")
-            if (options.patchVbmeta) {
-                val vbmetaFiles = romOutputDir.walkTopDown()
-                    .filter { it.isFile && it.name.startsWith("vbmeta") && it.name.endsWith(".img") }
-                    .map { it.absolutePath }
-                    .toList()
-                if (vbmetaFiles.isNotEmpty()) {
-                    runRomTool(
-                        listOf("vbmeta", options.vbmetaPatchMode.romtoolValue) + vbmetaFiles,
-                        onLog,
-                        noVbmetaBackup = true
-                    )
-                } else {
-                    onLog("[AVISO] Nenhum vbmeta*.img foi encontrado para patch.")
-                }
+            onLog(stomoTr(">>> [10/11] Aplicando patch nas imagens VBMeta (dm-verity e verification)...", ">>> [10/11] Patching VBMeta images (dm-verity and verification)...", ">>> [10/11] Aplicando parche en las imágenes VBMeta (dm-verity y verification)..."))
+            val vbmetaFiles = romOutputDir.walkTopDown()
+                .filter { it.isFile && it.name.startsWith("vbmeta") && it.name.endsWith(".img") }
+                .map { it.absolutePath }
+                .toList()
+            if (vbmetaFiles.isNotEmpty()) {
+                runRomTool(
+                    listOf("vbmeta", "both") + vbmetaFiles,
+                    onLog,
+                    noVbmetaBackup = true
+                )
             } else {
-                onLog("[INFO] Patch de VBMeta desativado.")
+                onLog(stomoTr("[AVISO] Nenhum vbmeta*.img foi encontrado para patch.", "[WARN] No vbmeta*.img found to patch.", "[AVISO] No se encontró ningún vbmeta*.img para parchear."))
             }
 
             if (hasStockXmls) {
-                onLog("Gerando scripts Fastboot .sh/.bat a partir dos XML da Stock...")
+                onLog(stomoTr("Gerando scripts Fastboot .sh/.bat a partir dos XML da Stock...", "Generating Fastboot .sh/.bat scripts from Stock XML files...", "Generando scripts Fastboot .sh/.bat a partir de los XML de la Stock..."))
                 MotorolaFlashScripts.generate(
                     listOf(flashXml!!, serviceXml!!),
                     firmwareDir,
@@ -471,15 +469,15 @@ class StomoEngine(private val context: Context) {
                     onLog
                 )
             } else {
-                onLog("[AVISO] Scripts Fastboot .sh/.bat ignorados porque flashfile.xml/servicefile.xml não estavam presentes.")
+                onLog(stomoTr("[AVISO] Scripts Fastboot .sh/.bat ignorados porque flashfile.xml/servicefile.xml não estavam presentes.", "[WARN] Skipped Fastboot .sh/.bat scripts because flashfile.xml/servicefile.xml were missing.", "[AVISO] Scripts Fastboot .sh/.bat omitidos porque faltaban flashfile.xml/servicefile.xml."))
             }
 
-            onLog(">>> [11/11] Recriando o ZIP da ROM...")
+            onLog(stomoTr(">>> [11/11] Empacotando o arquivo ZIP final da ROM...", ">>> [11/11] Packaging final ROM ZIP archive...", ">>> [11/11] Empaquetando el archivo ZIP final de la ROM..."))
             if (!buildOutputDir.isDirectory && !buildOutputDir.mkdirs()) {
-                throw IllegalStateException("Não foi possível criar o diretório de saída Downloads/STOMO_BUILD.")
+                throw IllegalStateException(stomoTr("Não foi possível criar o diretório de saída Download/STOMO_BUILD.", "Could not create output directory Download/STOMO_BUILD.", "No se pudo crear el directorio de salida Download/STOMO_BUILD."))
             }
             val finalZip = File(buildOutputDir, finalFilename)
-            onLog("Empacotando sem compressão a Stock sem super, as quatro imagens novas e os scripts em ${finalZip.absolutePath}...")
+            onLog(stomoTr("Empacotando sem compressão a Stock sem super, as quatro imagens novas e os scripts em ${finalZip.absolutePath}...", "Packaging uncompressed Stock (without super), the four rebuilt images, and scripts into ${finalZip.absolutePath}...", "Empaquetando sin compresión la Stock sin super, las cuatro imágenes nuevas y los scripts en ${finalZip.absolutePath}..."))
             try {
                 zipDirectory(romOutputDir, finalZip)
             } catch (e: Exception) {
@@ -503,8 +501,7 @@ class StomoEngine(private val context: Context) {
         }
 
         val finalZip = completedZip
-            ?: throw IllegalStateException("A build terminou sem gerar o ZIP final.")
-        onLog("=== BUILD STOMO CONCLUÍDA! Salvo em Downloads/${finalZip.name} ===")
+            ?: throw IllegalStateException(stomoTr("A build terminou sem gerar o ZIP final.", "Build finished without producing the final ZIP.", "La compilación terminó sin generar el ZIP final."))
         finalZip
     }
 
@@ -547,7 +544,7 @@ class StomoEngine(private val context: Context) {
             )
         } finally {
             if (configured.exists() && !configured.delete()) {
-                onLog("[AVISO] Não foi possível remover o script temporário ${configured.absolutePath}.")
+                onLog(stomoTr("[AVISO] Não foi possível remover o script temporário ${configured.absolutePath}.", "[WARN] Could not delete temporary script ${configured.absolutePath}.", "[AVISO] No se pudo eliminar el script temporal ${configured.absolutePath}."))
             }
         }
     }
@@ -584,15 +581,14 @@ class StomoEngine(private val context: Context) {
             if (!allowDuringCancellation) checkBuildCancellation()
             if (exitCode != 0) {
                 val processName = File(command.first()).name
-                onLog("[ERRO] Processo retornou código $exitCode: $processName")
-                throw IllegalStateException("$processName falhou com código $exitCode.")
+                throw IllegalStateException(stomoTr("$processName falhou com código $exitCode.", "$processName failed with exit code $exitCode.", "$processName falló con código $exitCode."))
             }
         } catch (e: CancellationException) {
             process.destroyForcibly()
             throw e
         } catch (e: Exception) {
             if (cancellationRequested.get()) {
-                throw CancellationException("Build cancelada pelo usuário.").also { it.initCause(e) }
+                throw CancellationException(stomoTr("Build cancelada pelo usuário.", "Build cancelled by user.", "Compilación cancelada por el usuario.")).also { it.initCause(e) }
             }
             throw e
         } finally {
@@ -647,7 +643,7 @@ class StomoEngine(private val context: Context) {
             .filter { !File(nativeLibDir, it).isFile }
         if (missingBinaries.isNotEmpty()) {
             throw IllegalStateException(
-                "Ferramentas ROM nativas ausentes no APK: ${missingBinaries.joinToString()}."
+                stomoTr("Ferramentas ROM nativas ausentes no APK: ${missingBinaries.joinToString()}.", "Native ROM tools missing from APK: ${missingBinaries.joinToString()}.", "Faltan herramientas ROM nativas en el APK: ${missingBinaries.joinToString()}.")
             )
         }
 
@@ -683,6 +679,7 @@ class StomoEngine(private val context: Context) {
             put("TOOLS", romToolDir.absolutePath)
             put("TMPDIR", workRoot.absolutePath)
             put("MKE2FS_CONFIG", File(scriptsDir, "mke2fs.conf").absolutePath)
+            put("STOMO_LANG", stomoScriptLang())
             if (noVbmetaBackup) put("ROMTOOL_NO_BACKUP", "1")
         }
         runRootProcess(
@@ -710,7 +707,7 @@ class StomoEngine(private val context: Context) {
             }
         )
         val detectedFilesystem = filesystem
-            ?: throw IllegalStateException("romtool.sh não informou o filesystem de ${imageFile.name}.")
+            ?: throw IllegalStateException(stomoTr("romtool.sh não informou o filesystem de ${imageFile.name}.", "romtool.sh did not report the filesystem of ${imageFile.name}.", "romtool.sh no informó el sistema de archivos de ${imageFile.name}."))
         return when (detectedFilesystem) {
             "erofs" -> FsType.EROFS
             "ext4" -> FsType.EXT4
@@ -939,7 +936,7 @@ class StomoEngine(private val context: Context) {
 
     private fun readTopLevelZipFoldersFromStream(uri: Uri, label: String): List<String> {
         val input = context.contentResolver.openInputStream(uri)
-            ?: throw IllegalStateException("Não foi possível abrir o ZIP de $label.")
+            ?: throw IllegalStateException(stomoTr("Não foi possível abrir o ZIP de $label.", "Could not open ZIP for $label.", "No se pudo abrir el ZIP de $label."))
         val folders = LinkedHashSet<String>()
         input.use { source ->
             ZipInputStream(source).use { zis ->
@@ -1023,9 +1020,9 @@ class StomoEngine(private val context: Context) {
         val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
         val usePreExtracted = treeHasAllTargetPartitionImages(treeUri, rootDocumentId)
         if (usePreExtracted) {
-            onLog("[INFO] Pasta Stock já contém as 4 imagens .img; copiando imagens e pulando super/sparsechunks...")
+            onLog(stomoTr("[INFO] Pasta Stock já contém as 4 imagens .img; copiando imagens e pulando super/sparsechunks...", "[INFO] Stock folder already contains all 4 .img images; copying images and skipping super/sparsechunks...", "[INFO] La carpeta Stock ya contiene las 4 imágenes .img; copiando imágenes y omitiendo super/sparsechunks..."))
         } else {
-            onLog("[INFO] Copiando os arquivos da pasta Stock selecionada...")
+            onLog(stomoTr("[INFO] Copiando os arquivos da pasta Stock selecionada...", "[INFO] Copying files from selected Stock folder...", "[INFO] Copiando archivos de la carpeta Stock seleccionada..."))
         }
         copyStockFolderContents(
             treeUri = treeUri,
@@ -1055,9 +1052,9 @@ class StomoEngine(private val context: Context) {
         }
         val usePreExtracted = foundPartitions.containsAll(required)
         if (usePreExtracted) {
-            onLog("[INFO] Pasta local da Stock já contém as 4 imagens .img; cópia direta sem SAF e pulando super/sparsechunks...")
+            onLog(stomoTr("[INFO] Pasta local da Stock já contém as 4 imagens .img; cópia direta sem SAF e pulando super/sparsechunks...", "[INFO] Local Stock folder already contains all 4 .img images; direct copy skipping super/sparsechunks...", "[INFO] La carpeta local de Stock ya contiene las 4 imágenes .img; copia directa omitiendo super/sparsechunks..."))
         } else {
-            onLog("[INFO] Copiando arquivos da pasta local da Stock (acesso direto)...")
+            onLog(stomoTr("[INFO] Copiando arquivos da pasta local da Stock (acesso direto)...", "[INFO] Copying files from local Stock folder (direct access)...", "[INFO] Copiando archivos de la carpeta local de Stock (acceso directo)..."))
         }
 
         val outputPrefix = outputDir.canonicalPath + File.separator
@@ -1364,7 +1361,7 @@ class StomoEngine(private val context: Context) {
         onLog: (String) -> Unit
     ) {
         if (stomoBaseUri == null) {
-            onLog("[INFO] Stomo Base não foi selecionado.")
+            onLog(stomoTr("[INFO] Stomo Base não foi selecionado.", "[INFO] Stomo Base was not selected.", "[INFO] Stomo Base no fue seleccionado."))
             return
         }
         if (DocumentsContract.isTreeUri(stomoBaseUri)) {
@@ -1376,7 +1373,7 @@ class StomoEngine(private val context: Context) {
             try {
                 val localDir = resolveTreeUriToLocalDir(stomoBaseUri)
                 if (localDir != null) {
-                    onLog("Copiando diretamente da pasta local Stomo Base (arquivos comuns${baseVersion?.let { " + $it" } ?: ""})...")
+                    onLog(stomoTr("Copiando diretamente da pasta local Stomo Base (arquivos comuns${baseVersion?.let { " + $it" } ?: ""})...", "Copying directly from local Stomo Base folder (common files${baseVersion?.let { " + $it" } ?: ""})...", "Copiando directamente desde la carpeta local Stomo Base (archivos comunes${baseVersion?.let { " + $it" } ?: ""})..."))
                     localDir.listFiles().orEmpty()
                         .filterNot { it.isDirectory && it.name.matches(Regex("android_\\d+")) }
                         .forEach { copyAddonSource(it, stageDir, includeFolderName = true, onLog = onLog) }
@@ -1385,7 +1382,7 @@ class StomoEngine(private val context: Context) {
                         copyAddonSource(versionDir, stageDir, includeFolderName = false, onLog = onLog)
                     }
                 } else {
-                    onLog("Copiando somente os arquivos selecionados da pasta Stomo Base...")
+                    onLog(stomoTr("Copiando somente os arquivos selecionados da pasta Stomo Base...", "Copying only selected files from Stomo Base folder...", "Copiando únicamente los archivos seleccionados de la carpeta Stomo Base..."))
                     copySelectedSafBaseToStage(stomoBaseUri, baseVersion, stageDir)
                 }
                 mergeNormalizedStageIntoExtracted(stageDir, onLog)
@@ -1409,13 +1406,13 @@ class StomoEngine(private val context: Context) {
             onLog = onLog,
             extraSevenZipArgs = excludeArgs
         )
-        onLog("Copiando arquivos comuns de Stomo Base...")
+        onLog(stomoTr("Copiando arquivos comuns de Stomo Base...", "Copying common Stomo Base files...", "Copiando archivos comunes de Stomo Base..."))
         baseAddonDir.listFiles().orEmpty()
             .filterNot { it.isDirectory && it.name.matches(Regex("android_\\d+")) }
             .forEach { copyAddonSource(it, extractedDir, includeFolderName = true, onLog = onLog) }
         if (baseVersion != null) {
             val versionDir = selectedAddonDir(baseAddonDir, baseVersion)
-            onLog("Copiando arquivos específicos de $baseVersion...")
+            onLog(stomoTr("Copiando arquivos específicos de $baseVersion...", "Copying files specific to $baseVersion...", "Copiando archivos específicos de $baseVersion..."))
             copyAddonSource(versionDir, extractedDir, includeFolderName = false, onLog = onLog)
         }
     }
@@ -1426,7 +1423,7 @@ class StomoEngine(private val context: Context) {
         onLog: (String) -> Unit
     ) {
         if (stomoDevicesUri == null || deviceVariant == null) {
-            onLog("[INFO] Nenhuma variante Stomo Devices foi selecionada.")
+            onLog(stomoTr("[INFO] Nenhuma variante Stomo Devices foi selecionada.", "[INFO] No Stomo Devices variant was selected.", "[INFO] No se seleccionó ninguna variante de Stomo Devices."))
             return
         }
         if (DocumentsContract.isTreeUri(stomoDevicesUri)) {
@@ -1439,10 +1436,10 @@ class StomoEngine(private val context: Context) {
                 val localDir = resolveTreeUriToLocalDir(stomoDevicesUri)
                 if (localDir != null) {
                     val deviceDir = selectedAddonDir(localDir, deviceVariant)
-                    onLog("Copiando diretamente da pasta local Stomo Devices ($deviceVariant)...")
+                    onLog(stomoTr("Copiando diretamente da pasta local Stomo Devices ($deviceVariant)...", "Copying directly from local Stomo Devices folder ($deviceVariant)...", "Copiando directamente desde la carpeta local Stomo Devices ($deviceVariant)..."))
                     copyAddonSource(deviceDir, stageDir, includeFolderName = false, onLog = onLog)
                 } else {
-                    onLog("Copiando somente a variante $deviceVariant da pasta Stomo Devices...")
+                    onLog(stomoTr("Copiando somente a variante $deviceVariant da pasta Stomo Devices...", "Copying only variant $deviceVariant from Stomo Devices folder...", "Copiando únicamente la variante $deviceVariant de la carpeta Stomo Devices..."))
                     copySelectedSafDeviceToStage(stomoDevicesUri, deviceVariant, stageDir)
                 }
                 mergeNormalizedStageIntoExtracted(stageDir, onLog)
@@ -1463,7 +1460,7 @@ class StomoEngine(private val context: Context) {
             extractZipFromUri(stomoDevicesUri, devicesAddonDir, "Stomo Devices", onLog)
         }
         val deviceDir = selectedAddonDir(devicesAddonDir, deviceVariant)
-        onLog("Copiando arquivos exclusivos de $deviceVariant...")
+        onLog(stomoTr("Copiando arquivos exclusivos de $deviceVariant...", "Copying exclusive files for $deviceVariant...", "Copiando archivos exclusivos de $deviceVariant..."))
         copyAddonSource(deviceDir, extractedDir, includeFolderName = false, onLog = onLog)
     }
 
@@ -1524,7 +1521,7 @@ class StomoEngine(private val context: Context) {
             }
 
             if (!options.shouldRebuildImage(partition)) {
-                onLog("[INFO] ${outputImage.name} omitida do ZIP conforme a seleção.")
+                onLog(stomoTr("[INFO] ${outputImage.name} omitida do ZIP conforme a seleção.", "[INFO] ${outputImage.name} omitted from ZIP per selection.", "[INFO] ${outputImage.name} omitida del ZIP según la selección."))
                 if (partition != "product_a") {
                     deleteWorkspacePath(partitionDir, onLog)
                 }
@@ -1536,11 +1533,11 @@ class StomoEngine(private val context: Context) {
                 FsType.EXT4 -> "ext4"
                 FsType.F2FS -> "f2fs"
                 FsType.UNKNOWN -> throw IllegalStateException(
-                    "Filesystem desconhecido ao compilar $partition."
+                    stomoTr("Filesystem desconhecido ao compilar $partition.", "Unknown filesystem when building $partition.", "Sistema de archivos desconocido al compilar $partition.")
                 )
             }
             if (fsType == FsType.EROFS && fileContexts == null) {
-                throw IllegalStateException("Arquivo de contextos SELinux ausente para $partition.")
+                throw IllegalStateException(stomoTr("Arquivo de contextos SELinux ausente para $partition.", "Missing SELinux file_contexts for $partition.", "Falta el archivo de contextos SELinux para $partition."))
             }
             val isSar = isSystemAsRoot(partitionName, partitionDir)
             val mountPointArg = if (isSar) "/" else partitionName
@@ -1557,10 +1554,10 @@ class StomoEngine(private val context: Context) {
                 "--source-name",
                 partition
             )
-            onLog("[FS] $partition: origem ${source.fsType}; saída $fsType; mountpoint=$mountPointArg.")
+            onLog(stomoTr("[FS] $partition: origem ${source.fsType}; saída $fsType; mountpoint=$mountPointArg.", "[FS] $partition: source ${source.fsType}; output $fsType; mountpoint=$mountPointArg.", "[FS] $partition: origen ${source.fsType}; salida $fsType; mountpoint=$mountPointArg."))
             if (sourceFsConfig.isFile) {
                 packArguments += listOf("--fsconfig", sourceFsConfig.absolutePath)
-                onLog("[METADADOS] Preservando e mesclando ${sourceFsConfig.name} (capabilities + uid/gid/mode).")
+                onLog(stomoTr("[METADADOS] Preservando e mesclando ${sourceFsConfig.name} (capabilities + uid/gid/mode).", "[METADATA] Preserving and merging ${sourceFsConfig.name} (capabilities + uid/gid/mode).", "[METADATOS] Preservando y fusionando ${sourceFsConfig.name} (capabilities + uid/gid/mode)."))
             }
             if (options.imageSizeMode == ImageSizeMode.ORIGINAL &&
                 (fsType == FsType.EXT4 || fsType == FsType.F2FS)
@@ -1586,10 +1583,10 @@ class StomoEngine(private val context: Context) {
             runRomTool(packArguments, onLog)
 
             if (!rawImage.isFile || rawImage.length() == 0L || rawImage.length() % 4096L != 0L) {
-                throw IllegalStateException("A imagem raw recompilada de $partition tem tamanho inválido.")
+                throw IllegalStateException(stomoTr("A imagem raw recompilada de $partition tem tamanho inválido.", "Rebuilt raw image for $partition has invalid size.", "La imagen raw recompilada de $partition tiene un tamaño inválido."))
             }
             if (FilesystemDetector.detect(rawImage) != fsType) {
-                throw IllegalStateException("A validação do filesystem recompilado de $partition falhou.")
+                throw IllegalStateException(stomoTr("A validação do filesystem recompilado de $partition falhou.", "Filesystem validation failed for rebuilt $partition.", "Falló la validación del sistema de archivos recompilado de $partition."))
             }
             val rawLength = rawImage.length()
             if (options.imageContainerFormat == ImageContainerFormat.SPARSE) {
@@ -1599,10 +1596,10 @@ class StomoEngine(private val context: Context) {
                     onLog
                 )
                 if (!outputImage.isFile || outputImage.length() == 0L) {
-                    throw IllegalStateException("A imagem sparse recompilada de $partition não foi gerada.")
+                    throw IllegalStateException(stomoTr("A imagem sparse recompilada de $partition não foi gerada.", "Rebuilt sparse image for $partition was not generated.", "No se generó la imagen sparse recompilada de $partition."))
                 }
                 if (!isAndroidSparseImage(outputImage)) {
-                    throw IllegalStateException("${outputImage.name} não contém um cabeçalho Android sparse válido.")
+                    throw IllegalStateException(stomoTr("${outputImage.name} não contém um cabeçalho Android sparse válido.", "${outputImage.name} does not contain a valid Android sparse header.", "${outputImage.name} no contiene una cabecera Android sparse válida."))
                 }
             } else {
                 runRootProcess(
@@ -1616,12 +1613,12 @@ class StomoEngine(private val context: Context) {
                     onLog
                 )
                 if (!outputImage.isFile || outputImage.length() != rawLength) {
-                    throw IllegalStateException("A imagem raw recompilada de $partition não foi movida corretamente.")
+                    throw IllegalStateException(stomoTr("A imagem raw recompilada de $partition não foi movida corretamente.", "Rebuilt raw image for $partition was not moved properly.", "La imagen raw recompilada de $partition no se movió correctamente."))
                 }
             }
             imageSizes[partitionName] = rawLength
             val formatLabel = if (options.imageContainerFormat == ImageContainerFormat.SPARSE) "sparse" else "raw"
-            onLog("[OK] ${outputImage.name} gerada como $formatLabel (${outputImage.length()} bytes).")
+            onLog(stomoTr("[OK] ${outputImage.name} gerada como $formatLabel (${outputImage.length()} bytes).", "[OK] ${outputImage.name} built as $formatLabel (${outputImage.length()} bytes).", "[OK] ${outputImage.name} generada como $formatLabel (${outputImage.length()} bytes)."))
             if (rawImage.exists()) {
                 deleteWorkspacePath(rawImage, onLog)
             }
@@ -1650,7 +1647,7 @@ class StomoEngine(private val context: Context) {
         if (path.exists()) {
             throw IllegalStateException("Não foi possível remover o temporário ${path.name}.")
         }
-        onLog("[LIMPEZA] Temporário removido: ${path.name}")
+        onLog(stomoTr("[LIMPEZA] Temporário removido: ${path.name}", "[CLEANUP] Removed temporary item: ${path.name}", "[LIMPIEZA] Temporal eliminado: ${path.name}"))
     }
 
     private fun removeObsoleteInspectionExports(onLog: (String) -> Unit) {
@@ -1664,25 +1661,25 @@ class StomoEngine(private val context: Context) {
             emptyMap(),
             onLog
         )
-        onLog("[LIMPEZA] Exportações decompiladas antigas removidas da pasta de saída.")
+        onLog(stomoTr("[LIMPEZA] Exportações decompiladas antigas removidas da pasta de saída.", "[CLEANUP] Removed previous unpacked exports from output folder.", "[LIMPIEZA] Exportaciones decompiladas anteriores eliminadas de la carpeta de salida."))
     }
 
     private fun cleanupTemporaryData(onLog: (String) -> Unit): Exception? {
-        onLog("[LIMPEZA] Removendo arquivos temporários e caches extraídos...")
+        onLog(stomoTr("[LIMPEZA] Removendo arquivos temporários e caches extraídos...", "[CLEANUP] Removing temporary files and extracted caches...", "[LIMPIEZA] Eliminando archivos temporales y cachés extraídos..."))
         val failures = mutableListOf<Exception>()
 
         fun cleanup(label: String, action: () -> Unit) {
             try {
                 action()
             } catch (error: Exception) {
-                onLog("[ERRO] Falha ao remover $label: ${error.message}")
+                onLog(stomoTr("[ERRO] Falha ao remover $label: ${error.message}", "[ERROR] Failed to remove $label: ${error.message}", "[ERROR] Error al eliminar $label: ${error.message}"))
                 failures += error
             }
         }
 
-        cleanup("workspace temporário") { deleteWorkspacePath(workRoot, onLog) }
-        cleanup("cache de add-ons") { deleteStomoPath(addonRoot, onLog) }
-        cleanup("ambiente Apktool") { deleteAppPrivateDirectory(scriptsDir, onLog) }
+        cleanup(stomoTr("workspace temporário", "temporary workspace", "espacio de trabajo temporal")) { deleteWorkspacePath(workRoot, onLog) }
+        cleanup(stomoTr("cache de add-ons", "add-ons cache", "caché de complementos")) { deleteStomoPath(addonRoot, onLog) }
+        cleanup(stomoTr("ambiente Apktool", "Apktool environment", "entorno Apktool")) { deleteAppPrivateDirectory(scriptsDir, onLog) }
         return failures.firstOrNull()?.also { first ->
             failures.drop(1).forEach { first.addSuppressed(it) }
         }
@@ -1704,7 +1701,7 @@ class StomoEngine(private val context: Context) {
         if (directory.exists()) {
             throw IllegalStateException("Não foi possível remover o cache ${directory.name}.")
         }
-        onLog("[LIMPEZA] Cache removido: ${directory.name}")
+        onLog(stomoTr("[LIMPEZA] Cache removido: ${directory.name}", "[CLEANUP] Removed cache: ${directory.name}", "[LIMPIEZA] Caché eliminada: ${directory.name}"))
     }
 
     private fun deleteStomoPath(path: File, onLog: (String) -> Unit) {
@@ -1724,7 +1721,7 @@ class StomoEngine(private val context: Context) {
         if (path.exists()) {
             throw IllegalStateException("Não foi possível remover o temporário ${path.name}.")
         }
-        onLog("[LIMPEZA] Temporário removido: ${path.name}")
+        onLog(stomoTr("[LIMPEZA] Temporário removido: ${path.name}", "[CLEANUP] Removed temporary item: ${path.name}", "[LIMPIEZA] Temporal eliminado: ${path.name}"))
     }
 
     private fun prepareFileContexts(required: Boolean, onLog: (String) -> Unit): File? {
@@ -1754,7 +1751,7 @@ class StomoEngine(private val context: Context) {
         if (contextFiles.isEmpty()) {
             if (required) {
                 throw IllegalStateException(
-                    "Nenhum arquivo de contextos SELinux foi encontrado nas partições extraídas."
+                    stomoTr("Nenhum arquivo de contextos SELinux foi encontrado nas partições extraídas.", "No SELinux file_contexts files found in unpacked partitions.", "No se encontró ningún archivo de contextos SELinux en las particiones extraídas.")
                 )
             }
             return null
@@ -1781,9 +1778,9 @@ class StomoEngine(private val context: Context) {
             }
         }
         if (combinedFile.length() == 0L) {
-            throw IllegalStateException("Os arquivos de contextos SELinux encontrados estão vazios.")
+            throw IllegalStateException(stomoTr("Os arquivos de contextos SELinux encontrados estão vazios.", "Found SELinux file_contexts files are empty.", "Los archivos de contextos SELinux encontrados están vacíos."))
         }
-        onLog("[SELINUX] ${contextFiles.size} arquivos de contextos oficiais preparados para recriar as imagens.")
+        onLog(stomoTr("[SELINUX] ${contextFiles.size} arquivos de contextos oficiais preparados para recriar as imagens.", "[SELINUX] Prepared ${contextFiles.size} official file_contexts files for image rebuild.", "[SELINUX] ${contextFiles.size} archivos de contextos oficiales preparados para reconstruir las imágenes."))
         return combinedFile
     }
 
@@ -1803,7 +1800,7 @@ class StomoEngine(private val context: Context) {
 
     private fun findStockFile(name: String): File =
         findStockFileOrNull(name)
-            ?: throw IllegalStateException("$name não encontrado na Stock ROM.")
+            ?: throw IllegalStateException(stomoTr("$name não encontrado na Stock ROM.", "$name not found in Stock ROM.", "$name no encontrado en la Stock ROM."))
 
     private fun extractZipFromUri(
         uri: Uri,
@@ -1824,7 +1821,7 @@ class StomoEngine(private val context: Context) {
         try {
             if (tempArchive != null) {
                 val input = context.contentResolver.openInputStream(uri)
-                    ?: throw IllegalStateException("Não foi possível abrir o ZIP de $label.")
+                    ?: throw IllegalStateException(stomoTr("Não foi possível abrir o ZIP de $label.", "Could not open ZIP for $label.", "No se pudo abrir el ZIP de $label."))
                 input.use { source ->
                     FileOutputStream(tempArchive).use { target ->
                         copyWithCancellation(source, target)
@@ -1832,8 +1829,18 @@ class StomoEngine(private val context: Context) {
                 }
             }
 
-            val modeNote = if (localArchive != null) " (acesso direto sem cópia temporária)" else ""
-            onLog("[INFO] Extraindo $label em ${destination.absolutePath} com os modos do arquivo ZIP$modeNote.")
+            val modeNote = if (localArchive != null) {
+                stomoTr(" (acesso direto sem cópia temporária)", " (direct access without temp copy)", " (acceso directo sin copia temporal)")
+            } else {
+                ""
+            }
+            onLog(
+                stomoTr(
+                    "[INFO] Extraindo $label em ${destination.absolutePath} com os modos do arquivo ZIP$modeNote.",
+                    "[INFO] Extracting $label into ${destination.absolutePath} with ZIP file modes$modeNote.",
+                    "[INFO] Extrayendo $label en ${destination.absolutePath} con los modos del archivo ZIP$modeNote."
+                )
+            )
             runRootProcess(listOf("rm", "-rf", destination.absolutePath), emptyMap(), onLog)
             if (!destination.mkdirs() && !destination.isDirectory) {
                 throw IllegalStateException("Não foi possível criar ${destination.absolutePath}.")
@@ -1887,9 +1894,9 @@ class StomoEngine(private val context: Context) {
                 emptyMap(),
                 onLog
             )
-            onLog("[OK] Root obrigatório concedido.")
+            onLog(stomoTr("[OK] Root obrigatório concedido.", "[OK] Required root access granted.", "[OK] Acceso root obligatorio concedido."))
         } catch (error: Exception) {
-            throw SecurityException("O acesso root é obrigatório para extrair e compilar a ROM.", error)
+            throw SecurityException(stomoTr("O acesso root é obrigatório para extrair e compilar a ROM.", "Root access is required to unpack and build the ROM.", "Se requiere acceso root para extraer y compilar la ROM."), error)
         }
     }
 
@@ -1897,7 +1904,7 @@ class StomoEngine(private val context: Context) {
         val selected = File(parentDir, name)
         val parentPath = parentDir.canonicalPath + File.separator
         if (!selected.canonicalPath.startsWith(parentPath) || !selected.isDirectory) {
-            throw IllegalArgumentException("Seleção de pacote inválida: $name")
+            throw IllegalArgumentException(stomoTr("Seleção de pacote inválida: $name", "Invalid package selection: $name", "Selección de paquete no válida: $name"))
         }
         return selected
     }
@@ -1926,12 +1933,12 @@ class StomoEngine(private val context: Context) {
                     resumedCondition.await()
                 } catch (error: InterruptedException) {
                     Thread.currentThread().interrupt()
-                    throw CancellationException("Build interrompida.").also { it.initCause(error) }
+                    throw CancellationException(stomoTr("Build interrompida.", "Build interrupted.", "Compilación interrumpida.")).also { it.initCause(error) }
                 }
             }
         }
         if (cancellationRequested.get()) {
-            throw CancellationException("Build cancelada pelo usuário.")
+            throw CancellationException(stomoTr("Build cancelada pelo usuário.", "Build cancelled by user.", "Compilación cancelada por el usuario."))
         }
     }
 
