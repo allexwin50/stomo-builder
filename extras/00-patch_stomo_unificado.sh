@@ -102,6 +102,14 @@ LIMPAR_CACHE_FRAMEWORK=0  # 1 = tambem limpa framework.odex/.vdex/.art e as imag
 EXCLUDE_CAPTURA="motorola/wrap/"
 
 MODO_CHECK=0
+
+stomo_msg() {
+    case "${STOMO_LANG:-pt}" in
+        pt*) printf '%s\n' "$1" ;;
+        es*) printf '%s\n' "$3" ;;
+        *)   printf '%s\n' "$2" ;;
+    esac
+}
 [ "$1" = "--check" ] && MODO_CHECK=1
 
 # ---------- Caminhos ----------
@@ -125,8 +133,8 @@ trap 'exit 1' INT TERM
 # 1. VERIFICACAO DAS FERRAMENTAS
 # ==========================================
 if [ ! -f "$APKTOOL" ]; then
-    echo "[ERRO] apktool.jar nao encontrado em $DIR!"
-    echo "Coloque o apktool.jar na mesma pasta deste script."
+    stomo_msg "[ERRO] apktool.jar não encontrado em $DIR." "[ERROR] apktool.jar not found in $DIR." "[ERROR] No se encontró apktool.jar en $DIR."
+    stomo_msg "Coloque o apktool.jar na mesma pasta deste script." "Place apktool.jar in the same directory as this script." "Coloca apktool.jar en la misma carpeta que este script."
     exit 1
 fi
 
@@ -136,20 +144,20 @@ if [ -x "$DIR/zip" ]; then
 elif command -v zip >/dev/null 2>&1; then
     ZIP_CMD=$(command -v zip)
 else
-    echo "[ERRO] O arquivo 'zip' nao foi encontrado ou nao tem permissao de execucao."
-    echo "Coloque o arquivo 'zip' na mesma pasta deste script."
+    stomo_msg "[ERRO] O binário zip não foi encontrado ou não possui permissão de execução." "[ERROR] zip binary not found or not executable." "[ERROR] No se encontró el binario zip o no tiene permisos de ejecución."
+    stomo_msg "Coloque o binário zip na mesma pasta deste script." "Place the zip binary in the same directory as this script." "Coloca el binario zip en la misma carpeta que este script."
     exit 1
 fi
 
 for cmd in dalvikvm unzip awk grep find sed head wc tr md5sum cp cat date basename touch mkdir mv rm sort xargs; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
-        echo "[ERRO] Comando '$cmd' nao encontrado neste ambiente."
+        stomo_msg "[ERRO] Comando '$cmd' não encontrado neste ambiente." "[ERROR] Command '$cmd' not found in this environment." "[ERROR] No se encontró el comando '$cmd' en este entorno."
         exit 1
     fi
 done
 
 if [ ! -d "$BASE_DIR" ]; then
-    echo "[ERRO] O diretorio $BASE_DIR nao foi encontrado."
+    stomo_msg "[ERRO] O diretório $BASE_DIR não foi encontrado." "[ERROR] Directory $BASE_DIR was not found." "[ERROR] No se encontró el directorio $BASE_DIR."
     exit 1
 fi
 
@@ -1650,7 +1658,7 @@ limpar_cache_compilada() {
             -name "${_base}.odex" -o -name "${_base}.vdex" -o -name "${_base}.art" \
         \) 2>/dev/null | wc -l | tr -d ' ')
     if [ "$_found" -gt 0 ]; then
-        echo "   [AVISO] ainda restam $_found arquivo(s) de cache compilada para $_base - confira permissoes."
+        stomo_msg "[AVISO] Ainda restam $_found arquivo(s) de cache compilado para $_base; verifique as permissões." "[WARN] $_found compiled cache file(s) still remain for $_base; check permissions." "[AVISO] Aún quedan $_found archivo(s) de caché compilada para $_base; verifica los permisos."
     fi
 }
 
@@ -1702,22 +1710,22 @@ process_jar() {
     [ "$patch_type" = "framework" ] && _heap="$HEAP_FRAMEWORK"
 
     echo "--------------------------------------------------"
-    echo "[ENCONTRADO] $label em:"
+    stomo_msg "[ENCONTRADO] $label em:" "[FOUND] $label at:" "[ENCONTRADO] $label en:"
     echo " -> $jar_path"
 
     if ! unzip -l "$jar_path" 2>/dev/null | grep -q "classes[0-9]*\.dex"; then
-        echo "[PULADO] Arquivo nao esta deodexado (sem classes.dex)."
+        stomo_msg "[PULADO] Arquivo nao esta deodexado (sem classes.dex)." "[SKIPPED] File is not deodexed (no classes.dex)." "[OMITIDO] El archivo no está deodexado (sin classes.dex)."
         return 1
     fi
 
     rm -rf "$WORK"
     mkdir -p "$WORK"
 
-    echo " [*] Descompilando..."
+    stomo_msg " [*] Descompilando..." " [*] Decompiling..." " [*] Descompilando..."
     dalvikvm $_heap -cp "$APKTOOL" brut.apktool.Main d -f "$jar_path" -o "$WORK/jar" >"$WORK/decompile.log" 2>&1 </dev/null
     _dec_rc=$?
     if [ ! -d "$WORK/jar" ] || [ "$_dec_rc" != "0" ]; then
-        echo "[ERRO] Falha ao descompilar o arquivo (apktool saiu com codigo $_dec_rc)."
+        stomo_msg "[ERRO] Falha ao descompilar o arquivo (apktool saiu com codigo $_dec_rc)." "[ERROR] Failed to decompile file (apktool exited with code $_dec_rc)." "[ERROR] Error al descompilar el archivo (apktool salió con código $_dec_rc)."
         tail -n 15 "$WORK/decompile.log" 2>/dev/null | sed 's/^/       | /'
         rm -rf "$WORK"
         return 1
@@ -1743,11 +1751,11 @@ process_jar() {
         rm -rf "$WORK"
         return 1
     fi
-    echo "   [i] descompilado: $_n_dex dex -> $_n_smalidirs pastas smali*, $_n_smali arquivos .smali"
+    stomo_msg "   [i] descompilado: $_n_dex dex -> $_n_smalidirs pastas smali*, $_n_smali arquivos .smali" "   [i] decompiled: $_n_dex dex -> $_n_smalidirs smali* folders, $_n_smali .smali files" "   [i] descompilado: $_n_dex dex -> $_n_smalidirs carpetas smali*, $_n_smali archivos .smali"
 
     J_PATCHED=0; J_ALREADY=0
     GS_INSTR_DIR=""; GS_CLS_DIR=""; GS_HOOK_FALTAVA=0
-    echo " [*] Aplicando patches smali..."
+    stomo_msg " [*] Aplicando patches smali..." " [*] Applying smali patches..." " [*] Aplicando parches smali..."
 
     # indice "caminho<TAB>nomedometodo" de todo .method do jar (usado por
     # apply_patch_any e apply_patch) + uma linha extra por arquivo com o path
@@ -1779,7 +1787,7 @@ process_jar() {
 
     if [ "$patch_type" = "services" ]; then
         if [ "$PATCH_CAPTURA_TELA" = "1" ]; then
-            echo "  > Captura/gravacao de tela (Motorola - $label)"
+            stomo_msg "  > Captura/gravacao de tela (Motorola - $label)" "  > Screen capture/recording bypass (Motorola - $label)" "  > Captura/grabación de pantalla (Motorola - $label)"
             # --- CONSERTO PRINCIPAL: origem do flag "secure" da janela ---
             apply_patch_any "isSecureLocked" "Z" "false"
             apply_patch_any "getDisableSecureWindows" "Z" "true"
@@ -1792,13 +1800,13 @@ process_jar() {
         fi
 
         if [ "$PATCH_DOWNGRADE" = "1" ]; then
-            echo "  > Downgrade de apps"
+            stomo_msg "  > Downgrade de apps" "  > App downgrade bypass" "  > Downgrade de apps"
             apply_patch "checkDowngrade" "V" "void"
             apply_patch "isDowngradePermitted" "Z" "true"
         fi
 
         if [ "$PATCH_ASSINATURA" = "1" ]; then
-            echo "  > Assinatura diferente ao sobrescrever app (install-time)"
+            stomo_msg "  > Assinatura diferente ao sobrescrever app (install-time)" "  > Different signature overwrite bypass (install-time)" "  > Firma diferente al sobrescribir app (install-time)"
             apply_patch "verifySignatures" "Z" "false"
             apply_patch "shouldCheckUpgradeKeySetLocked" "Z" "false"
             apply_patch "doesSignatureMatchForPermissions" "Z" "true"
@@ -1820,7 +1828,7 @@ process_jar() {
         fi
 
         if [ "$PATCH_GAMES_SPOOF" = "1" ]; then
-            echo "  > Games Spoof v5 - spoof de Build por jogo (framework.jar)"
+            stomo_msg "  > Games Spoof v5 - spoof de Build por jogo (framework.jar)" "  > Games Spoof v5 - per-game Build spoof (framework.jar)" "  > Games Spoof v5 - spoof de Build por juego (framework.jar)"
             if ! aplicar_games_spoof; then
                 rm -rf "$WORK"
                 return 1
@@ -1840,12 +1848,12 @@ process_jar() {
 
     if [ "$J_PATCHED" -eq 0 ]; then
         if [ "$J_ALREADY" -gt 0 ]; then
-            echo "[OK] Ja estava totalmente patchado. Nada a fazer."
+            stomo_msg "[OK] Ja estava totalmente patchado. Nada a fazer." "[OK] Already fully patched. Nothing to do." "[OK] Ya estaba totalmente parcheado. Nada que hacer."
             limpar_cache_compilada "$jar_path"
             rm -rf "$WORK"
             return 0
         fi
-        echo "[PULADO] Nenhum metodo compativel encontrado. Jar mantido intacto."
+        stomo_msg "[PULADO] Nenhum metodo compativel encontrado. Jar mantido intacto." "[SKIPPED] No compatible methods found. Jar kept intact." "[OMITIDO] No se encontraron métodos compatibles. Jar intacto."
         rm -rf "$WORK"
         return 1
     fi
@@ -1859,7 +1867,7 @@ process_jar() {
     done
     rm -f "$WORK/jar"/smali*/patched 2>/dev/null
 
-    echo " [*] Recompilando..."
+    stomo_msg " [*] Recompilando..." " [*] Recompiling..." " [*] Recompilando..."
     dalvikvm $_heap -cp "$APKTOOL" brut.apktool.Main b -j 1 -f "$WORK/jar" -o "$WORK/rebuilt.jar" >"$WORK/build.log" 2>&1 </dev/null
     _build_rc=$?
 
@@ -1881,8 +1889,7 @@ process_jar() {
     _produzidos=$(ls "$WORK/jar/build/apk" 2>/dev/null | grep -E '^classes[0-9]*\.dex$' | sort)
 
     if [ "$_build_rc" != "0" ] || [ -z "$_produzidos" ] || [ "$_esperados" != "$_produzidos" ]; then
-        echo "[ERRO] Falha ao recompilar (apktool saiu com codigo $_build_rc) ou os .dex"
-        echo "       produzidos nao coincidem com o esperado. Jar original mantido."
+        stomo_msg "[ERRO] Falha ao recompilar (código $_build_rc) ou os arquivos .dex gerados não coincidem com o esperado. JAR original mantido." "[ERROR] Failed to rebuild (code $_build_rc) or generated .dex files do not match expected output. Original JAR kept." "[ERROR] Error al recompilar (código $_build_rc) o los archivos .dex generados no coinciden con lo esperado. Se conservó el JAR original."
         echo "       esperado:  $(printf '%s ' $_esperados)"
         echo "       produzido: $(printf '%s ' $_produzidos)"
         echo "       Ultimas linhas do log do apktool:"
@@ -1892,7 +1899,7 @@ process_jar() {
     fi
 
     # ---- Validacao dos dex gerados ----
-    echo " [*] Validando dex gerados..."
+    stomo_msg " [*] Validando dex gerados..." " [*] Validating generated dex files..." " [*] Validando dex generados..."
     for dex in "$WORK/jar/build/apk"/*.dex; do
         dn=$(basename "$dex")
         magic=$(head -c 3 "$dex" 2>/dev/null)
@@ -1900,7 +1907,7 @@ process_jar() {
         nsz=$(wc -c < "$dex" | tr -d ' ')
         if [ "$magic" != "dex" ] || [ -z "$osz" ] || [ "$osz" -le 0 ] \
            || [ $((nsz / 1024)) -lt $((osz / 1024 * 80 / 100)) ]; then
-            echo "[ERRO] $dn reprovado (original: ${osz:-?} bytes, novo: $nsz bytes). Jar original mantido."
+            stomo_msg "[ERRO] Validação de $dn reprovada (original: ${osz:-?} bytes, novo: $nsz bytes). JAR original mantido." "[ERROR] Validation failed for $dn (original: ${osz:-?} bytes, new: $nsz bytes). Original JAR kept." "[ERROR] Validación fallida para $dn (original: ${osz:-?} bytes, nuevo: $nsz bytes). Se conservó el JAR original."
             rm -rf "$WORK"
             return 1
         fi
@@ -1908,10 +1915,10 @@ process_jar() {
     done
 
     # ---- Monta o jar novo numa COPIA (dex sem compressao, como no original) ----
-    echo " [*] Montando jar novo..."
+    stomo_msg " [*] Montando jar novo..." " [*] Assembling new jar..." " [*] Ensamblando nuevo jar..."
     NEWJAR="$WORK/novo.jar"
     if ! cp -f "$jar_path" "$NEWJAR"; then
-        echo "[ERRO] Nao foi possivel copiar o jar. Original mantido."
+        stomo_msg "[ERRO] Não foi possível copiar o JAR. Arquivo original mantido." "[ERROR] Could not copy JAR file. Original file kept." "[ERROR] No se pudo copiar el archivo JAR. Se conservó el original."
         rm -rf "$WORK"
         return 1
     fi
@@ -1922,7 +1929,7 @@ process_jar() {
         dn=$(basename "$dex")
         unzip -qo "$NEWJAR" "$dn" -d "$WORK/verifica" >/dev/null 2>&1 </dev/null
         if [ "$(hash "$WORK/verifica/$dn")" != "$(hash "$dex")" ]; then
-            echo "[ERRO] $dn nao confere dentro do jar novo. Original mantido."
+            stomo_msg "[ERRO] Integridade de $dn não confere no novo JAR. Arquivo original mantido." "[ERROR] Integrity check failed for $dn inside the new JAR. Original file kept." "[ERROR] La integridad de $dn no coincide en el nuevo JAR. Se conservó el original."
             rm -rf "$WORK"
             return 1
         fi
@@ -1931,7 +1938,7 @@ process_jar() {
     n_old=$(unzip -l "$jar_path" 2>/dev/null | wc -l)
     n_new=$(unzip -l "$NEWJAR" 2>/dev/null | wc -l)
     if [ "$n_old" != "$n_new" ]; then
-        echo "[ERRO] Quantidade de entradas do jar mudou ($n_old -> $n_new). Original mantido."
+        stomo_msg "[ERRO] Quantidade de entradas do JAR alterada ($n_old -> $n_new). Arquivo original mantido." "[ERROR] JAR entry count changed ($n_old -> $n_new). Original file kept." "[ERROR] Cambió la cantidad de entradas del JAR ($n_old -> $n_new). Se conservó el original."
         rm -rf "$WORK"
         return 1
     fi
@@ -1946,7 +1953,7 @@ process_jar() {
             grep -q "GamesPropsUtils" "$WORK/verifica/$_idex" 2>/dev/null || _gs_ok=0
         fi
         if [ "$_gs_ok" = 0 ]; then
-            echo "[ERRO] Games Spoof - classes/hook nao encontrados nos dex do jar novo. Original mantido."
+            stomo_msg "[ERRO] Games Spoof: classes ou hook não encontrados nos arquivos DEX do novo JAR. Arquivo original mantido." "[ERROR] Games Spoof: classes or hook not found in new JAR DEX files. Original file kept." "[ERROR] Games Spoof: no se encontraron clases o hook en los archivos DEX del nuevo JAR. Se conservó el original."
             rm -rf "$WORK"
             return 1
         fi
@@ -1956,21 +1963,21 @@ process_jar() {
     mkdir -p "$BACKUP_DIR"
     bk="$BACKUP_DIR/$(echo "${jar_path#$BASE_DIR/}" | tr '/' '_').$(date +%Y%m%d_%H%M%S).bak"
     if ! cp -f "$jar_path" "$bk" || [ ! -s "$bk" ]; then
-        echo "[ERRO] Nao foi possivel criar o backup. Original mantido."
+        stomo_msg "[ERRO] Não foi possível criar o backup. Arquivo original mantido." "[ERROR] Could not create backup. Original file kept." "[ERROR] No se pudo crear la copia de seguridad. Se conservó el original."
         rm -rf "$WORK"
         return 1
     fi
-    echo " [*] Backup do original: $bk"
+    stomo_msg " [*] Backup do original: $bk" " [*] Original backup: $bk" " [*] Copia de seguridad original: $bk"
 
     cat "$NEWJAR" > "$jar_path"
     if [ "$(hash "$jar_path")" != "$(hash "$NEWJAR")" ]; then
-        echo "[ERRO] Falha ao gravar. Restaurando original..."
+        stomo_msg "[ERRO] Falha ao gravar. Restaurando original..." "[ERROR] Failed to write jar. Restoring original..." "[ERROR] Error al escribir. Restaurando original..."
         cat "$bk" > "$jar_path"
         rm -rf "$WORK"
         return 1
     fi
 
-    echo "[SUCESSO] $J_PATCHED metodo(s)/classe(s) alterado(s)/injetado(s) na ROM."
+    stomo_msg "[SUCESSO] $J_PATCHED metodo(s)/classe(s) alterado(s)/injetado(s) na ROM." "[SUCCESS] $J_PATCHED method(s)/class(es) patched/injected into ROM." "[ÉXITO] $J_PATCHED método(s)/clase(s) parcheado(s)/inyectado(s) en la ROM."
     limpar_cache_compilada "$jar_path"
     rm -rf "$WORK"
     return 0
@@ -1980,8 +1987,8 @@ process_jar() {
 # 4. EXECUCAO
 # ==========================================
 echo "=================================================="
-echo " Patch STOMO Unificado - Captura de tela + Downgrade + Assinatura +"
-echo " Games Spoof v5 em $BASE_DIR"
+stomo_msg " Patch STOMO Unificado - Captura de tela + Downgrade + Assinatura +" " Unified STOMO Patch - Screen Capture + Downgrade + Signature +" " Parche STOMO Unificado - Captura de pantalla + Downgrade + Firma +"
+stomo_msg " Games Spoof v5 em $BASE_DIR" " Games Spoof v5 in $BASE_DIR" " Games Spoof v5 en $BASE_DIR"
 [ "$MODO_CHECK" = "1" ] && echo " Modo --check: nada sera alterado"
 echo "=================================================="
 _npkgs_banner=$(conta_lista "$BYPASS_PACKAGES")
@@ -2026,7 +2033,7 @@ find "$BASE_DIR" -path "$WORK" -prune -o -type f \
     -print > "$JAR_LIST" 2>/dev/null
 
 if [ ! -s "$JAR_LIST" ]; then
-    echo "[AVISO] Nenhum services.jar ou framework.jar encontrado em $BASE_DIR."
+    stomo_msg "[AVISO] Nenhum services.jar ou framework.jar encontrado em $BASE_DIR." "[WARN] No services.jar or framework.jar found in $BASE_DIR." "[AVISO] No se encontró services.jar ni framework.jar en $BASE_DIR."
 fi
 
 # services.jar so' entra na fila se alguma das suas 4 categorias de patch
@@ -2062,10 +2069,10 @@ rm -f "$JAR_LIST"
 [ "$MODO_CHECK" = "1" ] || limpar_cache_framework
 
 echo "=================================================="
-echo " Concluido: $OK ok, $FAIL pulado(s)/com erro."
-[ -d "$BACKUP_DIR" ] && echo " Backups em: $BACKUP_DIR"
+stomo_msg "Concluído: $OK ok, $FAIL pulado(s)/com erro." "Done: $OK ok, $FAIL skipped/failed." "Completado: $OK ok, $FAIL omitido(s)/con error."
+[ -d "$BACKUP_DIR" ] && stomo_msg " Backups em: $BACKUP_DIR" " Backups at: $BACKUP_DIR" " Copias de seguridad en: $BACKUP_DIR"
 if [ "$PATCH_GAMES_SPOOF" = "1" ]; then
-    echo " Lembrete: o arquivo games_spoof.prop precisa estar em"
-    echo " /product/etc/assets/games_spoof.prop (0644) na ROM."
+    stomo_msg " Lembrete: o arquivo games_spoof.prop precisa estar em" " Reminder: games_spoof.prop must be placed at" " Recordatorio: games_spoof.prop debe estar en"
+    stomo_msg " /product/etc/assets/games_spoof.prop (0644) na ROM." " /product/etc/assets/games_spoof.prop (0644) in the ROM." " /product/etc/assets/games_spoof.prop (0644) en la ROM."
 fi
 echo "=================================================="
