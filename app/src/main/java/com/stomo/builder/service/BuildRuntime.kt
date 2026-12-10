@@ -1,5 +1,7 @@
 package com.stomo.builder.service
 
+import com.stomo.builder.i18n.stomoTr
+
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -21,7 +23,13 @@ object BuildRuntime {
     private val mutableProgress = MutableStateFlow(BuildProgress())
     val progress = mutableProgress.asStateFlow()
 
-    fun start(initMessage: String = "[INIT] Iniciando compilação da Stomo...") {
+    fun start(
+        initMessage: String = stomoTr(
+            "[INIT] Iniciando compilação da Stomo...",
+            "[INIT] Starting Stomo compilation...",
+            "[INIT] Iniciando compilación de Stomo..."
+        )
+    ) {
         synchronized(lock) {
             currentLogFileName = newLogFileName()
             logLines.clear()
@@ -33,10 +41,19 @@ object BuildRuntime {
     }
 
     fun appendLog(line: String) {
-        synchronized(lock) {
-            logLines.add(line)
+        val normalized = line.trimEnd()
+        if (normalized.isBlank()) return
+        val added = synchronized(lock) {
+            if (logLines.lastOrNull() == normalized) {
+                false
+            } else {
+                logLines.add(normalized)
+                true
+            }
         }
-        mutableProgress.update { it.copy(logVersion = it.logVersion + 1) }
+        if (added) {
+            mutableProgress.update { it.copy(logVersion = it.logVersion + 1) }
+        }
     }
 
     fun requestCancellation() {
