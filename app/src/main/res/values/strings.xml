@@ -10,9 +10,9 @@
     <string name="stock_folder_selected">Folder: %1$s</string>
     <string name="btn_stomo_devices">Stomo Devices</string>
     <string name="btn_stomo_base">Stomo Base</string>
-    <string name="addon_loading_title">Extracting Stomo packages</string>
+    <string name="addon_loading_title">Reading Stomo packages</string>
     <string name="addon_loading_message">Reading the selected packages…</string>
-    <string name="addon_error_title">Could not extract Stomo packages</string>
+    <string name="addon_error_title">Could not read Stomo packages</string>
     <string name="addon_dialog_title">Choose Stomo content</string>
     <string name="addon_dialog_description">Common Stomo Base files are applied to all devices. Choose one Android version and one device variant to merge into the ROM root.</string>
     <string name="addon_android_version">Android version</string>
