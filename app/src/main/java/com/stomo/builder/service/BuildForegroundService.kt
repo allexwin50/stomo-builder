@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.stomo.builder.MainActivity
 import com.stomo.builder.R
@@ -21,6 +22,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlinx.coroutines.withContext
 
 class BuildForegroundService : Service() {
@@ -90,8 +92,9 @@ class BuildForegroundService : Service() {
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification(getString(R.string.notification_build_running), true))
         acquireWakeLock()
-        if (!BuildRuntime.progress.value.isBuilding) BuildRuntime.start()
+        if (!BuildRuntime.progress.value.isBuilding) BuildRuntime.start(getString(R.string.log_build_init))
 
+        val buildStartElapsedMs = SystemClock.elapsedRealtime()
         buildJob = serviceScope.launch {
             val activeEngine = StomoEngine(applicationContext)
             activeEngine.resetBuildCancellation()
@@ -123,6 +126,8 @@ class BuildForegroundService : Service() {
                 onBuildLog("[RESULTADO] Build não concluída.")
                 showCompletionNotification(getString(R.string.notification_build_failed), false)
             } finally {
+                val totalElapsedMs = SystemClock.elapsedRealtime() - buildStartElapsedMs
+                onBuildLog(getString(R.string.log_build_elapsed_time, formatBuildDuration(totalElapsedMs)))
                 withContext(NonCancellable) {
                     try {
                         val logFile = activeEngine.persistBuildLog(
@@ -237,6 +242,18 @@ class BuildForegroundService : Service() {
     private fun releaseWakeLock() {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
+    }
+
+    private fun formatBuildDuration(elapsedMs: Long): String {
+        val totalSeconds = (elapsedMs / 1000L).coerceAtLeast(0L)
+        val hours = totalSeconds / 3600L
+        val minutes = (totalSeconds % 3600L) / 60L
+        val seconds = totalSeconds % 60L
+        return when {
+            hours > 0L -> String.format(Locale.US, "%dh %02dm %02ds", hours, minutes, seconds)
+            minutes > 0L -> String.format(Locale.US, "%dm %02ds", minutes, seconds)
+            else -> String.format(Locale.US, "%ds", seconds)
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
