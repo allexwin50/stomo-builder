@@ -85,6 +85,7 @@ private enum class PackageSourceTarget {
 private const val URL_TELEGRAM = "https://t.me/getstomo"
 private const val URL_GITHUB = "https://github.com/allexwin50/stomo-builder"
 private const val URL_GOOGLE_DRIVE = "https://drive.google.com/drive/folders/1T54Qh6_FJrtXd5uB8K8-HIU57K32ZdrW"
+private const val URL_PLATFORM_TOOLS = "https://developer.android.com/tools/releases/platform-tools"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -396,9 +397,9 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                 },
                 actions = {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(end = 10.dp)
+                        modifier = Modifier.padding(end = 8.dp)
                     ) {
                         HeaderLinkIconButton(
                             icon = remember { telegramIconVector() },
@@ -417,6 +418,12 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             contentDescription = stringResource(R.string.link_drive_cd),
                             tint = Color.Unspecified,
                             onClick = { openExternalUrl(URL_GOOGLE_DRIVE) }
+                        )
+                        HeaderLinkIconButton(
+                            icon = remember { androidPlatformToolsIconVector() },
+                            contentDescription = stringResource(R.string.link_platform_tools_cd),
+                            tint = Color(0xFF3DDC84),
+                            onClick = { openExternalUrl(URL_PLATFORM_TOOLS) }
                         )
                     }
                 },
@@ -1295,7 +1302,7 @@ private fun HeaderLinkIconButton(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        modifier = Modifier.size(36.dp)
+        modifier = Modifier.size(34.dp)
     ) {
         Box(
             modifier = Modifier.fillMaxSize(),
@@ -1403,4 +1410,21 @@ private fun googleDriveIconVector(): ImageVector =
             fill = SolidColor(Color(0xFFFFBA00))
         )
         clearGroup()
+    }.build()
+
+private fun androidPlatformToolsIconVector(): ImageVector =
+    ImageVector.Builder(
+        name = "AndroidPlatformToolsIcon",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        addPath(
+            pathData = PathParser().parsePathString(
+                "M17.6 9.48 l1.84 -3.18 c0.16 -0.31 0.04 -0.69 -0.26 -0.85 c-0.29 -0.15 -0.65 -0.06 -0.83 0.22 l-1.88 3.24 a11.46 11.46 0 0 0 -8.94 0 L5.65 5.67 c-0.19 -0.29 -0.54 -0.38 -0.84 -0.22 c-0.3 0.16 -0.42 0.54 -0.26 0.85 l1.84 3.18 C3.22 11.2 1.2 14.37 1 18 h22 c-0.2 -3.63 -2.22 -6.8 -5.4 -8.52 z M7 15.25 a1.25 1.25 0 1 1 0 -2.5 a1.25 1.25 0 1 1 0 2.5 z M17 15.25 a1.25 1.25 0 1 1 0 -2.5 a1.25 1.25 0 1 1 0 2.5 z"
+            ).toNodes(),
+            pathFillType = PathFillType.EvenOdd,
+            fill = SolidColor(Color.Black)
+        )
     }.build()
