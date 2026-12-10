@@ -21,11 +21,11 @@ object BuildRuntime {
     private val mutableProgress = MutableStateFlow(BuildProgress())
     val progress = mutableProgress.asStateFlow()
 
-    fun start() {
+    fun start(initMessage: String = "[INIT] Iniciando compilação da Stomo...") {
         synchronized(lock) {
             currentLogFileName = newLogFileName()
             logLines.clear()
-            logLines.add("[INIT] Iniciando pipeline Stomo Builder...")
+            logLines.add(initMessage)
         }
         mutableProgress.update {
             BuildProgress(isBuilding = true, logVersion = it.logVersion + 1)
