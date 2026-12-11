@@ -238,6 +238,7 @@ class StomoEngine(private val context: Context) {
         stomoDevicesUri: Uri?,
         stomoBaseVersion: String?,
         stomoDeviceVariant: String?,
+        platformToolsUri: Uri? = null,
         options: BuildOptions,
         onLog: (String) -> Unit
     ): File = withContext(Dispatchers.IO) {
@@ -466,6 +467,10 @@ class StomoEngine(private val context: Context) {
                 )
             } else {
                 onLog(stomoTr("[AVISO] Scripts Fastboot .sh/.bat ignorados porque flashfile.xml/servicefile.xml não estavam presentes.", "[WARN] Skipped Fastboot .sh/.bat scripts because flashfile.xml/servicefile.xml were missing.", "[AVISO] Scripts Fastboot .sh/.bat omitidos porque faltaban flashfile.xml/servicefile.xml."))
+            }
+
+            if (platformToolsUri != null) {
+                mergePlatformToolsIntoFirmware(platformToolsUri, firmwareDir, onLog)
             }
 
             onLog(stomoTr(">>> [11/11] Empacotando o arquivo ZIP final da ROM...", ">>> [11/11] Packaging final ROM ZIP archive...", ">>> [11/11] Empaquetando el archivo ZIP final de la ROM..."))
@@ -1907,6 +1912,72 @@ class StomoEngine(private val context: Context) {
 
     private fun shellQuote(value: String): String =
         "'" + value.replace("'", "'\\''") + "'"
+
+    private fun mergePlatformToolsIntoFirmware(
+        platformToolsUri: Uri,
+        firmwareDir: File,
+        onLog: (String) -> Unit
+    ) {
+        val stageDir = File(workRoot, "platform_tools_stage")
+        runRootProcess(listOf("rm", "-rf", stageDir.absolutePath), emptyMap(), onLog)
+        stageDir.mkdirs()
+        try {
+            onLog(
+                stomoTr(
+                    "[INFO] Extraindo pacote Platform-Tools selecionado...",
+                    "[INFO] Extracting selected Platform-Tools archive...",
+                    "[INFO] Extrayendo el paquete Platform-Tools seleccionado..."
+                )
+            )
+            extractZipFromUri(platformToolsUri, stageDir, "Platform-Tools", onLog)
+            val platformToolsDir = File(stageDir, "platform-tools").takeIf { it.isDirectory }
+                ?: stageDir.walkTopDown().firstOrNull {
+                    it.isDirectory && it.name.equals("platform-tools", ignoreCase = true)
+                }
+            if (platformToolsDir == null) {
+                onLog(
+                    stomoTr(
+                        "[AVISO] Pasta 'platform-tools' não encontrada no ZIP selecionado; inclusão ignorada.",
+                        "[WARN] 'platform-tools' folder not found in selected ZIP; skipping inclusion.",
+                        "[AVISO] No se encontró la carpeta 'platform-tools' en el ZIP seleccionado; inclusión omitida."
+                    )
+                )
+                return
+            }
+            val entries = platformToolsDir.listFiles().orEmpty()
+            if (entries.isEmpty()) {
+                onLog(
+                    stomoTr(
+                        "[AVISO] A pasta 'platform-tools' no ZIP selecionado está vazia; inclusão ignorada.",
+                        "[WARN] 'platform-tools' folder in selected ZIP is empty; skipping inclusion.",
+                        "[AVISO] La carpeta 'platform-tools' en el ZIP seleccionado está vacía; inclusión omitida."
+                    )
+                )
+                return
+            }
+            val uid = context.applicationInfo.uid
+            runRootProcess(
+                listOf(
+                    "/system/bin/sh",
+                    "-c",
+                    "cp -a ${shellQuote(platformToolsDir.absolutePath)}/. ${shellQuote(firmwareDir.absolutePath)}/ && " +
+                        "chown -R $uid:$uid ${shellQuote(firmwareDir.absolutePath)} && " +
+                        "chmod -R a+rX ${shellQuote(firmwareDir.absolutePath)}"
+                ),
+                emptyMap(),
+                onLog
+            )
+            onLog(
+                stomoTr(
+                    "[INFO] Conteúdo de platform-tools incorporado ao pacote final da ROM (${entries.size} itens na raiz).",
+                    "[INFO] Included platform-tools contents into the final ROM archive (${entries.size} root entries).",
+                    "[INFO] Contenido de platform-tools incorporado al paquete final de la ROM (${entries.size} elementos en la raíz)."
+                )
+            )
+        } finally {
+            deleteWorkspacePath(stageDir, onLog)
+        }
+    }
 
     private fun zipDirectory(sourceDir: File, zipFile: File) {
         writeStoredZipDirectory(sourceDir, zipFile, ::checkBuildCancellation)
