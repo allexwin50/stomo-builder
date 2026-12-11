@@ -129,4 +129,19 @@
     <string name="question_changelog">Mudanças</string>
     <string name="question_spoofs">Spoofs</string>
     <string name="footer_thanks">Obrigado por utilizar o Stomo Builder e por confiar no meu projeto.</string>
+    <string name="btn_platform_tools">Platform-Tools (Opcional)</string>
+    <string name="btn_clear_selection_cd">Remover seleção</string>
+    <string name="update_available_cd">Atualização disponível</string>
+    <string name="update_dialog_title">Atualização disponível</string>
+    <string name="update_dialog_message">Uma nova versão do Stomo Builder (v%1$s) está disponível no GitHub (instalada: v%2$s). Deseja baixar em segundo plano e abrir a instalação automaticamente ao concluir?</string>
+    <string name="update_dialog_confirm">Atualizar agora</string>
+    <string name="update_dialog_later">Agora não</string>
+    <string name="update_download_started">Baixando Stomo Builder v%1$s em segundo plano...</string>
+    <string name="update_download_failed">Não foi possível baixar a atualização. Tente novamente mais tarde.</string>
+    <string name="update_notification_channel">Atualizações do aplicativo</string>
+    <string name="update_downloading_title">Baixando Stomo Builder v%1$s</string>
+    <string name="update_downloading_progress">Download em andamento: %1$d%%</string>
+    <string name="update_downloading_indeterminate">Baixando atualização em segundo plano...</string>
+    <string name="update_ready_title">Atualização v%1$s pronta</string>
+    <string name="update_ready_text">Toque para instalar o Stomo Builder atualizado.</string>
 </resources>
