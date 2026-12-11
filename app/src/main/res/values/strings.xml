@@ -23,8 +23,8 @@
     <string name="addon_no_device_folders">No device folders found.</string>
     <string name="addon_confirm">Apply selection</string>
     <string name="addon_cancel">Cancel</string>
-    <string name="not_selected">Tap to select .zip or folder</string>
-    <string name="optional_not_selected">Optional — tap to select .zip or folder</string>
+    <string name="not_selected">Tap to select the zip</string>
+    <string name="optional_not_selected">Optional — tap to select the zip</string>
     <string name="section_patches">Build Patches &amp; Tweaks</string>
     <string name="opt_screen_capture">Unlock Screen Capture / Recording</string>
     <string name="opt_screen_capture_desc">Bypasses FLAG_SECURE in services.jar</string>
@@ -129,7 +129,7 @@
     <string name="question_changelog">Changelog</string>
     <string name="question_spoofs">Spoofs</string>
     <string name="footer_thanks">Thank you for using Stomo Builder and for trusting my project.</string>
-    <string name="btn_platform_tools">Platform-Tools (Optional)</string>
+    <string name="btn_platform_tools">Platform-Tools</string>
     <string name="btn_clear_selection_cd">Clear selection</string>
     <string name="update_available_cd">Update available</string>
     <string name="update_dialog_title">Update available</string>
