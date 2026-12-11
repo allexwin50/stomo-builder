@@ -23,8 +23,8 @@
     <string name="addon_no_device_folders">No se encontraron carpetas de dispositivos.</string>
     <string name="addon_confirm">Aplicar selección</string>
     <string name="addon_cancel">Cancelar</string>
-    <string name="not_selected">Toca para seleccionar .zip o carpeta</string>
-    <string name="optional_not_selected">Opcional — toca para seleccionar .zip o carpeta</string>
+    <string name="not_selected">Toca para seleccionar el zip</string>
+    <string name="optional_not_selected">Opcional — toca para seleccionar el zip</string>
     <string name="section_patches">Menú de Parches y Optimizaciones</string>
     <string name="opt_screen_capture">Desbloquear Captura y Grabación de Pantalla</string>
     <string name="opt_screen_capture_desc">Elimina el bloqueo FLAG_SECURE en services.jar</string>
@@ -129,7 +129,7 @@
     <string name="question_changelog">Cambios</string>
     <string name="question_spoofs">Spoofs</string>
     <string name="footer_thanks">Gracias por usar Stomo Builder y por confiar en mi proyecto.</string>
-    <string name="btn_platform_tools">Platform-Tools (Opcional)</string>
+    <string name="btn_platform_tools">Platform-Tools</string>
     <string name="btn_clear_selection_cd">Quitar selección</string>
     <string name="update_available_cd">Actualización disponible</string>
     <string name="update_dialog_title">Actualización disponible</string>
