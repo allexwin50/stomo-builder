@@ -757,8 +757,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                     icon = Icons.Rounded.Terminal,
                     isSelected = vm.platformToolsUri != null,
                     enabled = !vm.isBuilding && !vm.isPreparingAddons,
-                    onClick = { platformToolsZipPicker.launch(zipMimeTypes) },
-                    onClear = if (vm.platformToolsUri != null) ({ vm.clearPlatformTools() }) else null
+                    onClick = { platformToolsZipPicker.launch(zipMimeTypes) }
                 )
             }
 
@@ -1245,8 +1244,7 @@ private fun ZipSelectorCard(
     icon: ImageVector,
     isSelected: Boolean,
     enabled: Boolean,
-    onClick: () -> Unit,
-    onClear: (() -> Unit)? = null
+    onClick: () -> Unit
 ) {
     ElevatedCard(
         onClick = onClick,
@@ -1286,21 +1284,6 @@ private fun ZipSelectorCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
-            }
-            if (isSelected && onClear != null) {
-                IconButton(
-                    onClick = onClear,
-                    enabled = enabled,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.btn_clear_selection_cd),
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Spacer(Modifier.width(4.dp))
             }
             val zipFileIcon = remember { zipFileIconVector() }
             Icon(
