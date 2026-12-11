@@ -18,6 +18,8 @@ import com.stomo.builder.model.BuildOptions
 import com.stomo.builder.model.OutputFilesystem
 import com.stomo.builder.model.sanitizeMaintainerName
 import com.stomo.builder.service.BuildRuntime
+import com.stomo.builder.update.AppUpdateInfo
+import com.stomo.builder.update.AppUpdateManager
 import com.stomo.builder.service.BuildForegroundService
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -37,6 +39,20 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
 
     var stomoBaseUri by mutableStateOf<Uri?>(null)
     var stomoBaseName by mutableStateOf<String?>(null)
+
+    var platformToolsUri by mutableStateOf<Uri?>(null)
+        private set
+    var platformToolsName by mutableStateOf<String?>(null)
+        private set
+
+    var availableUpdate by mutableStateOf<AppUpdateInfo?>(null)
+        private set
+    var isDownloadingUpdate by mutableStateOf(false)
+        private set
+    var updateDownloadProgress by mutableStateOf<Int?>(null)
+        private set
+    var updateStatusMessage by mutableStateOf<String?>(null)
+        private set
 
     var options by mutableStateOf(
         BuildOptions(
@@ -103,6 +119,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        checkForAppUpdate()
     }
 
     fun onSelectStock(uri: Uri?) {
@@ -126,6 +143,70 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         stomoBaseUri = uri
         stomoBaseName = resolveDisplayName(uri)
         onAddonPackageChanged()
+    }
+
+    fun onSelectPlatformTools(uri: Uri?) {
+        if (uri == null || buildLocked) return
+        persistReadPermission(uri)
+        platformToolsUri = uri
+        platformToolsName = resolveDisplayName(uri)
+    }
+
+    fun clearPlatformTools() {
+        if (buildLocked) return
+        platformToolsUri = null
+        platformToolsName = null
+    }
+
+    fun checkForAppUpdate() {
+        viewModelScope.launch {
+            val update = AppUpdateManager.checkLatestRelease(getApplication())
+            if (update != null) {
+                availableUpdate = update
+            }
+        }
+    }
+
+    fun startBackgroundUpdateDownload() {
+        val update = availableUpdate ?: return
+        if (isDownloadingUpdate) return
+        val ctx = getApplication<Application>()
+        if (update.apkUrl.isNullOrBlank()) {
+            runCatching {
+                val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(update.releaseUrl)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(browserIntent)
+            }
+            return
+        }
+        isDownloadingUpdate = true
+        updateDownloadProgress = 0
+        updateStatusMessage = ctx.getString(R.string.update_download_started, update.latestVersion)
+        viewModelScope.launch {
+            try {
+                val apkFile = AppUpdateManager.downloadUpdateApk(
+                    context = ctx,
+                    update = update,
+                    onProgress = { progress -> updateDownloadProgress = progress }
+                )
+                isDownloadingUpdate = false
+                updateDownloadProgress = null
+                AppUpdateManager.launchApkInstaller(ctx, apkFile)
+            } catch (e: CancellationException) {
+                isDownloadingUpdate = false
+                updateDownloadProgress = null
+                throw e
+            } catch (_: Exception) {
+                isDownloadingUpdate = false
+                updateDownloadProgress = null
+                updateStatusMessage = ctx.getString(R.string.update_download_failed)
+            }
+        }
+    }
+
+    fun consumeUpdateStatusMessage() {
+        updateStatusMessage = null
     }
 
     fun updateOptions(newOptions: BuildOptions) {
@@ -270,6 +351,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
             putExtra(BuildForegroundService.EXTRA_DEVICES_URI, stomoDevicesUri?.toString())
             putExtra(BuildForegroundService.EXTRA_BASE_VERSION, selectedBaseVersion)
             putExtra(BuildForegroundService.EXTRA_DEVICE_VARIANT, selectedDeviceVariant)
+            putExtra(BuildForegroundService.EXTRA_PLATFORM_TOOLS_URI, platformToolsUri?.toString())
             putExtra(BuildForegroundService.EXTRA_OPTIONS, options)
         }
         BuildRuntime.start(ctx.getString(R.string.log_build_init))
