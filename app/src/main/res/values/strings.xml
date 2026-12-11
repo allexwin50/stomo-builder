@@ -24,7 +24,7 @@
     <string name="addon_confirm">Apply selection</string>
     <string name="addon_cancel">Cancel</string>
     <string name="not_selected">Tap to select the zip</string>
-    <string name="optional_not_selected">Optional — tap to select the zip</string>
+    <string name="optional_not_selected">Tap to select the zip</string>
     <string name="section_patches">Build Patches &amp; Tweaks</string>
     <string name="opt_screen_capture">Unlock Screen Capture / Recording</string>
     <string name="opt_screen_capture_desc">Bypasses FLAG_SECURE in services.jar</string>
