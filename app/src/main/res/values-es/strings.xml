@@ -24,7 +24,7 @@
     <string name="addon_confirm">Aplicar selección</string>
     <string name="addon_cancel">Cancelar</string>
     <string name="not_selected">Toca para seleccionar el zip</string>
-    <string name="optional_not_selected">Opcional — toca para seleccionar el zip</string>
+    <string name="optional_not_selected">Toca para seleccionar el zip</string>
     <string name="section_patches">Menú de Parches y Optimizaciones</string>
     <string name="opt_screen_capture">Desbloquear Captura y Grabación de Pantalla</string>
     <string name="opt_screen_capture_desc">Elimina el bloqueo FLAG_SECURE en services.jar</string>
