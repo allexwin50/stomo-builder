@@ -36,6 +36,7 @@ class BuildForegroundService : Service() {
         const val EXTRA_DEVICES_URI = "devices_uri"
         const val EXTRA_BASE_VERSION = "base_version"
         const val EXTRA_DEVICE_VARIANT = "device_variant"
+        const val EXTRA_PLATFORM_TOOLS_URI = "platform_tools_uri"
         const val EXTRA_OPTIONS = "build_options"
 
         private const val CHANNEL_ID = "stomo_build_channel"
@@ -125,6 +126,7 @@ class BuildForegroundService : Service() {
                     stomoDevicesUri = intent.getStringExtra(EXTRA_DEVICES_URI)?.let(android.net.Uri::parse),
                     stomoBaseVersion = intent.getStringExtra(EXTRA_BASE_VERSION),
                     stomoDeviceVariant = intent.getStringExtra(EXTRA_DEVICE_VARIANT),
+                    platformToolsUri = intent.getStringExtra(EXTRA_PLATFORM_TOOLS_URI)?.let(android.net.Uri::parse),
                     options = options,
                     onLog = ::onBuildLog
                 )
