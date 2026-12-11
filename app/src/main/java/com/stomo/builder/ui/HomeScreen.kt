@@ -1302,8 +1302,9 @@ private fun ZipSelectorCard(
                 }
                 Spacer(Modifier.width(4.dp))
             }
+            val zipFileIcon = remember { zipFileIconVector() }
             Icon(
-                imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.FolderOpen,
+                imageVector = if (isSelected) Icons.Rounded.CheckCircle else zipFileIcon,
                 contentDescription = null,
                 tint = if (isSelected)
                     MaterialTheme.colorScheme.primary
@@ -1475,6 +1476,30 @@ private fun HeaderLinkIconButton(
         }
     }
 }
+
+private fun zipFileIconVector(): ImageVector =
+    ImageVector.Builder(
+        name = "ZipFileIcon",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        addPath(
+            pathData = PathParser().parsePathString(
+                "M6 2C4.9 2 4 2.9 4 4V20C4 21.1 4.9 22 6 22H18C19.1 22 20 21.1 20 20V8.83C20 8.3 19.79 7.79 19.41 7.41L14.59 2.59C14.21 2.21 13.7 2 13.17 2H6ZM6 4H13V9H18V20H6V4Z"
+            ).toNodes(),
+            pathFillType = PathFillType.EvenOdd,
+            fill = SolidColor(Color.Black)
+        )
+        addPath(
+            pathData = PathParser().parsePathString(
+                "M8 5H10V7H8ZM10 7H12V9H10ZM8 9H10V11H8ZM10 11H12V13H10ZM8 13.5H12V16.5C12 17.33 11.33 18 10.5 18H9.5C8.67 18 8 17.33 8 16.5V13.5ZM9.25 15V16.5H10.75V15H9.25Z"
+            ).toNodes(),
+            pathFillType = PathFillType.EvenOdd,
+            fill = SolidColor(Color.Black)
+        )
+    }.build()
 
 private fun telegramIconVector(): ImageVector =
     ImageVector.Builder(
