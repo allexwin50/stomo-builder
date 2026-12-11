@@ -72,6 +72,7 @@ import com.stomo.builder.model.ErofsCompression
 import com.stomo.builder.model.ImageContainerFormat
 import com.stomo.builder.model.ImageSizeMode
 import com.stomo.builder.model.OutputFilesystem
+import com.stomo.builder.update.AppUpdateManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -1166,6 +1167,15 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             textDecoration = TextDecoration.Underline
                         )
                     }
+                    val appVersion = remember(context) {
+                        AppUpdateManager.getInstalledVersionName(context)
+                    }
+                    Text(
+                        text = stringResource(R.string.footer_app_version, appVersion),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
 
