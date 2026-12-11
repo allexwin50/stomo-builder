@@ -129,4 +129,19 @@
     <string name="question_changelog">Changelog</string>
     <string name="question_spoofs">Spoofs</string>
     <string name="footer_thanks">Thank you for using Stomo Builder and for trusting my project.</string>
+    <string name="btn_platform_tools">Platform-Tools (Optional)</string>
+    <string name="btn_clear_selection_cd">Clear selection</string>
+    <string name="update_available_cd">Update available</string>
+    <string name="update_dialog_title">Update available</string>
+    <string name="update_dialog_message">A new version of Stomo Builder (v%1$s) is available on GitHub (installed: v%2$s). Would you like to download it in the background and open the installer automatically when finished?</string>
+    <string name="update_dialog_confirm">Update now</string>
+    <string name="update_dialog_later">Not now</string>
+    <string name="update_download_started">Downloading Stomo Builder v%1$s in the background...</string>
+    <string name="update_download_failed">Could not download the update. Please try again later.</string>
+    <string name="update_notification_channel">App updates</string>
+    <string name="update_downloading_title">Downloading Stomo Builder v%1$s</string>
+    <string name="update_downloading_progress">Downloading: %1$d%%</string>
+    <string name="update_downloading_indeterminate">Downloading update in the background...</string>
+    <string name="update_ready_title">Update v%1$s ready</string>
+    <string name="update_ready_text">Tap to install the updated Stomo Builder.</string>
 </resources>
