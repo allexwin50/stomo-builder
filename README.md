@@ -42,7 +42,8 @@ Todos os recursos oficiais estão integrados diretamente no cabeçalho do aplica
 
 ## Principais Recursos
 
-- **Leitura instantânea de pacotes ZIP:** ao selecionar *Stomo Base* e *Stomo Devices*, o aplicativo lê exclusivamente o *Central Directory* dos arquivos ZIP em milissegundos, sem extração prévia. A extração seletiva ocorre apenas durante a compilação, contemplando somente os arquivos comuns, a versão do Android (`android_XX`) e a variante do dispositivo escolhida.
+- **Leitura instantânea de pacotes ZIP e Platform-Tools opcional:** ao selecionar *Stomo Base* e *Stomo Devices*, o aplicativo lê exclusivamente o *Central Directory* dos arquivos ZIP em milissegundos, sem extração prévia, extraindo seletivamente apenas os arquivos comuns, a versão do Android (`android_XX`) e a variante do dispositivo durante a compilação. Também é possível anexar opcionalmente o ZIP oficial do **Android Platform-Tools**: quando selecionado, todo o conteúdo interno da pasta `platform-tools/` (arquivos e subdiretórios) é incorporado automaticamente ao ZIP final da ROM junto aos scripts Fastboot.
+- **Detecção automática de atualizações (GitHub Releases):** ao iniciar, o aplicativo verifica silenciosamente em segundo plano se há uma versão mais recente publicada no GitHub. Havendo atualização disponível, exibe um indicador discreto (`!`) antes dos atalhos do cabeçalho; ao aceitar no diálogo, o download do APK ocorre integralmente em segundo plano e o instalador do Android é aberto automaticamente ao concluir.
 - **Suporte integral a EROFS, EXT4 e F2FS:** detecção automática do sistema de arquivos de cada partição (`product`, `system`, `system_ext` e `vendor`) ou conversão unificada para o formato desejado, com verificação estrita de integridade, árvore de arquivos, links simbólicos e permissões via `romtool.sh`.
 - **Internacionalização completa (`PT-BR`, `EN`, `ES`):** adaptação automática ao idioma e à região do sistema em toda a interface, notificações, registros do terminal e saída de todos os scripts shell executados (via `STOMO_LANG`).
 - **Terminal em tempo real e auditoria completa:** exibição formal e livre de duplicatas das 11 etapas de compilação, avisos, cronômetro de duração total e caminho exato do pacote gerado (`Download/STOMO_BUILD/`). O registro integral é arquivado automaticamente com data e hora em `/data/STOMO/com.stomo.builder/logs`.
@@ -92,13 +93,13 @@ Todo o processamento temporário ocorre em `/data/STOMO/com.stomo.builder`, segu
 2. **Extração de partições:** reconstrução de `super.img` (quando necessário), desempacotamento de `system_a`, `system_ext_a`, `product_a` e `vendor_a`, e extração via `romtool.sh` com preservação de metadados.
 3. **Aplicação de scripts e pacotes:** execução do Debloater, patches de `services.jar`/`framework.jar` (via `dalvikvm` com `-Xmx512m` / `-Xmx768m` e Apktool DEX), otimizações, mesclagem de *Stomo Base* e *Stomo Devices* (com precedência para o dispositivo) e padronização de wallpapers.
 4. **Recompilação e validação:** geração das quatro imagens em formato *Android sparse* dimensionadas ao conteúdo, aplicando `canned_fs_config` para `e2fsdroid` (EXT4 sem `shared_blocks`, reprovando erros incorrigíveis pelo `e2fsck`) e `mkfs.f2fs -g android` + `sload.f2fs` + `fsck.f2fs` (F2FS sem compressão dependente de kernel).
-5. **Empacotamento final:** aplicação do patch em `vbmeta*.img`, geração automática dos scripts Fastboot (`.sh` e `.bat`) a partir dos XML Motorola e criação do arquivo ZIP final sem compressão.
+5. **Empacotamento final:** aplicação do patch em `vbmeta*.img`, geração automática dos scripts Fastboot (`.sh` e `.bat`) a partir dos XML Motorola, incorporação de todos os arquivos e subpastas de `platform-tools/` (caso o ZIP opcional do Platform-Tools tenha sido selecionado) e criação do arquivo ZIP final sem compressão.
 
 ### Artefato Gerado
 
 - **Diretório de saída:** `/sdcard/Download/STOMO_BUILD/` (exibido no terminal como `Download/STOMO_BUILD/<arquivo>.zip`).
 - **Padrão de nomenclatura:** `Stomo-<modelo>-<produto>-<versão>-<build>-<tip>-<FILESYSTEM>-<buildId>-<AAAAMMDD_HHMMSS>.zip`, obtido dinamicamente a partir de `product/etc/build.prop`.
-- **Conteúdo do ZIP:** firmware original da Stock (excluindo `super.img` e *sparsechunks*), as quatro imagens recompiladas (`product.img`, `system.img`, `system_ext.img` e `vendor.img`) e os scripts Fastboot que entram em `fastbootd`, recriam as partições dos slots `_a` e `_b` e gravam cada imagem na ordem correta, interrompendo imediatamente em caso de falha.
+- **Conteúdo do ZIP:** firmware original da Stock (excluindo `super.img` e *sparsechunks*), as quatro imagens recompiladas (`product.img`, `system.img`, `system_ext.img` e `vendor.img`), os scripts Fastboot que entram em `fastbootd`, recriam as partições dos slots `_a` e `_b` e gravam cada imagem na ordem correta (interrompendo imediatamente em caso de falha) e, quando selecionado, todo o conteúdo de `platform-tools/` pronto para uso junto aos scripts.
 
 > **Nota de armazenamento:** o dispositivo de destino precisa possuir espaço físico suficiente nos grupos lógicos de `super` para comportar as imagens recompiladas. O aplicativo não altera o tamanho físico das partições do aparelho.
 
@@ -124,7 +125,7 @@ Não é necessário baixar ou configurar binários manualmente. O workflow `.git
 
 - **Sistema:** Android 15 ou superior (`minSdk` compatível com Apktool DEX `--min-api 35`).
 - **Privilégios:** acesso **root** ativo (Magisk, KernelSU ou APatch).
-- **Arquivos de entrada:** pacote oficial da Motorola Stock ROM em formato `.zip`, acompanhado dos pacotes *Stomo Base* e *Stomo Devices* em `.zip`.
+- **Arquivos de entrada:** pacote oficial da Motorola Stock ROM em formato `.zip`, acompanhado dos pacotes *Stomo Base* e *Stomo Devices* em `.zip` (e, opcionalmente, o `.zip` do *Android Platform-Tools*).
 
 ---
 
