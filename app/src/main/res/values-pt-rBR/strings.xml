@@ -144,4 +144,5 @@
     <string name="update_downloading_indeterminate">Baixando atualização em segundo plano...</string>
     <string name="update_ready_title">Atualização v%1$s pronta</string>
     <string name="update_ready_text">Toque para instalar o Stomo Builder atualizado.</string>
+    <string name="footer_app_version">Versão %1$s</string>
 </resources>
