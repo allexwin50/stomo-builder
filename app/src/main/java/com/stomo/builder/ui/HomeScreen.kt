@@ -117,6 +117,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     val copiedMessage = stringResource(R.string.console_copied)
     var showStartBuildConfirmation by remember { mutableStateOf(false) }
     var showCancelBuildConfirmation by remember { mutableStateOf(false) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
     var consolePointerPressed by remember { mutableStateOf(false) }
     var consoleFollowTail by remember { mutableStateOf(true) }
     var hasAllFilesPermission by remember {
@@ -157,10 +158,75 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     val baseZipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         vm.onSelectStomoBase(uri)
     }
+    val platformToolsZipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        vm.onSelectPlatformTools(uri)
+    }
+    LaunchedEffect(vm.updateStatusMessage) {
+        val message = vm.updateStatusMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        vm.consumeUpdateStatusMessage()
+    }
     LaunchedEffect(consoleLogs.size) {
         if (consoleLogs.isNotEmpty() && consoleFollowTail && !consolePointerPressed) {
             consoleListState.animateScrollToItem(consoleLogs.lastIndex)
         }
+    }
+
+    val pendingUpdate = vm.availableUpdate
+    if (showUpdateDialog && pendingUpdate != null) {
+        AlertDialog(
+            onDismissRequest = { showUpdateDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.SystemUpdate,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = { DialogTitle(stringResource(R.string.update_dialog_title)) },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.update_dialog_message,
+                            pendingUpdate.latestVersion,
+                            pendingUpdate.currentVersion
+                        ),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    if (pendingUpdate.releaseNotes.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = pendingUpdate.releaseNotes.take(600),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showUpdateDialog = false
+                    vm.startBackgroundUpdateDownload()
+                }) {
+                    Text(stringResource(R.string.update_dialog_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUpdateDialog = false }) {
+                    Text(stringResource(R.string.update_dialog_later))
+                }
+            }
+        )
     }
 
     if (showStartBuildConfirmation && !vm.isBuilding) {
@@ -355,6 +421,25 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(end = 6.dp)
                     ) {
+                        if (vm.availableUpdate != null) {
+                            UpdateAvailableIconButton(
+                                isDownloading = vm.isDownloadingUpdate,
+                                contentDescription = stringResource(R.string.update_available_cd),
+                                onClick = {
+                                    if (vm.isDownloadingUpdate) {
+                                        val progress = vm.updateDownloadProgress
+                                        val msg = if (progress != null) {
+                                            context.getString(R.string.update_downloading_progress, progress)
+                                        } else {
+                                            context.getString(R.string.update_downloading_indeterminate)
+                                        }
+                                        coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                                    } else {
+                                        showUpdateDialog = true
+                                    }
+                                }
+                            )
+                        }
                         HeaderLinkIconButton(
                             icon = remember { youtubeIconVector() },
                             contentDescription = stringResource(R.string.link_youtube_cd),
@@ -662,6 +747,18 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                     isSelected = vm.stomoBaseUri != null,
                     enabled = !vm.isBuilding && !vm.isPreparingAddons,
                     onClick = { baseZipPicker.launch(zipMimeTypes) }
+                )
+            }
+
+            item {
+                ZipSelectorCard(
+                    title = stringResource(R.string.btn_platform_tools),
+                    subtitle = vm.platformToolsName ?: stringResource(R.string.optional_not_selected),
+                    icon = Icons.Rounded.Terminal,
+                    isSelected = vm.platformToolsUri != null,
+                    enabled = !vm.isBuilding && !vm.isPreparingAddons,
+                    onClick = { platformToolsZipPicker.launch(zipMimeTypes) },
+                    onClear = if (vm.platformToolsUri != null) ({ vm.clearPlatformTools() }) else null
                 )
             }
 
@@ -1148,7 +1245,8 @@ private fun ZipSelectorCard(
     icon: ImageVector,
     isSelected: Boolean,
     enabled: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onClear: (() -> Unit)? = null
 ) {
     ElevatedCard(
         onClick = onClick,
@@ -1188,6 +1286,21 @@ private fun ZipSelectorCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
+            }
+            if (isSelected && onClear != null) {
+                IconButton(
+                    onClick = onClear,
+                    enabled = enabled,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.btn_clear_selection_cd),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
             }
             Icon(
                 imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.FolderOpen,
@@ -1297,6 +1410,41 @@ private fun QuestionLinkRow(
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(18.dp)
         )
+    }
+}
+
+@Composable
+private fun UpdateAvailableIconButton(
+    isDownloading: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.errorContainer,
+        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.7f)),
+        modifier = Modifier.size(32.dp)
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isDownloading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.PriorityHigh,
+                    contentDescription = contentDescription,
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     }
 }
 
