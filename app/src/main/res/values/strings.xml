@@ -99,7 +99,7 @@
     <string name="console_idle">Ready. Select Stock ROM and configure patches to begin.</string>
     <string name="btn_copy_log">Copy log</string>
     <string name="directory_open_error">No file manager could open %1$s.</string>
-    <string name="console_copied">Full log copied to clipboard.</string>
+    <string name="console_copied">Build result copied to clipboard.</string>
     <string name="console_truncated_header">[INFO] Log too large to copy in full; showing the final portion.</string>
     <string name="console_copied_truncated">The log exceeds the safe clipboard limit; only the final portion was copied. The full file remains saved on the device.</string>
     <string name="console_copy_failed">Could not copy the log to the clipboard.</string>
