@@ -77,8 +77,13 @@ object AppUpdateManager {
 
     suspend fun checkLatestRelease(context: Context): AppUpdateInfo? = withContext(Dispatchers.IO) {
         val currentVersion = normalizeVersion(getInstalledVersionName(context))
+        fetchLatestReleaseFromApi(currentVersion)
+            ?: fetchLatestReleaseFromWebFallback(currentVersion)
+    }
+
+    private fun fetchLatestReleaseFromApi(currentVersion: String): AppUpdateInfo? {
         var connection: HttpURLConnection? = null
-        try {
+        return try {
             connection = (URL(GITHUB_LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 6_000
@@ -86,15 +91,15 @@ object AppUpdateManager {
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "StomoEngine/$currentVersion")
             }
-            if (connection.responseCode !in 200..299) return@withContext null
+            if (connection.responseCode !in 200..299) return null
 
             val body = connection.inputStream.bufferedReader().use { it.readText() }
             val json = JSONObject(body)
-            if (json.optBoolean("draft", false)) return@withContext null
+            if (json.optBoolean("draft", false)) return null
 
             val tagName = json.optString("tag_name").trim()
             if (tagName.isBlank() || !isNewerVersion(tagName, currentVersion)) {
-                return@withContext null
+                return null
             }
 
             val latestVersion = normalizeVersion(tagName)
@@ -141,6 +146,70 @@ object AppUpdateManager {
             null
         } finally {
             connection?.disconnect()
+        }
+    }
+
+    private fun fetchLatestReleaseFromWebFallback(currentVersion: String): AppUpdateInfo? {
+        var redirectConn: HttpURLConnection? = null
+        var assetsConn: HttpURLConnection? = null
+        return try {
+            redirectConn = (URL(GITHUB_RELEASES_FALLBACK_URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                connectTimeout = 6_000
+                readTimeout = 8_000
+                setRequestProperty("User-Agent", "StomoEngine/$currentVersion")
+            }
+            val status = redirectConn.responseCode
+            val resolvedUrl = if (status in 300..399) {
+                redirectConn.getHeaderField("Location").orEmpty()
+            } else {
+                redirectConn.url?.toString().orEmpty()
+            }
+            val tagName = Regex("/releases/tag/([^/?#]+)").find(resolvedUrl)?.groupValues?.get(1)?.trim().orEmpty()
+            if (tagName.isBlank() || !isNewerVersion(tagName, currentVersion)) {
+                return null
+            }
+
+            val latestVersion = normalizeVersion(tagName)
+            val releaseUrl = "https://github.com/allexwin50/stomo-builder/releases/tag/$tagName"
+
+            var apkUrl: String? = null
+            var apkName = "StomoEngine-v$latestVersion-release.apk"
+            val expandedUrl = "https://github.com/allexwin50/stomo-builder/releases/expanded_assets/$tagName"
+            assetsConn = (URL(expandedUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 6_000
+                readTimeout = 8_000
+                setRequestProperty("User-Agent", "StomoEngine/$currentVersion")
+            }
+            if (assetsConn.responseCode in 200..299) {
+                val html = assetsConn.inputStream.bufferedReader().use { it.readText() }
+                val matches = Regex("href=\"([^\"]+/releases/download/[^\"]+\\.apk)\"").findAll(html).toList()
+                val preferred = matches.firstOrNull { it.groupValues[1].contains("release", ignoreCase = true) }
+                    ?: matches.firstOrNull()
+                if (preferred != null) {
+                    val href = preferred.groupValues[1]
+                    apkUrl = if (href.startsWith("http", ignoreCase = true)) href else "https://github.com$href"
+                    apkName = href.substringAfterLast('/')
+                }
+            }
+
+            val safeApkName = apkName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            AppUpdateInfo(
+                latestVersion = latestVersion,
+                currentVersion = currentVersion,
+                tagName = tagName,
+                apkUrl = apkUrl,
+                apkFileName = safeApkName,
+                releaseUrl = releaseUrl,
+                releaseNotes = ""
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            redirectConn?.disconnect()
+            assetsConn?.disconnect()
         }
     }
 
