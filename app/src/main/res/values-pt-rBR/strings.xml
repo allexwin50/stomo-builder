@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Stomo Builder</string>
+    <string name="app_name">Stomo Engine</string>
     <string name="app_subtitle">Kitchen &amp; Patcher Nativo</string>
     <string name="section_inputs">Pacotes da ROM</string>
     <string name="btn_stock_rom">Stock ROM</string>
@@ -133,17 +133,17 @@
     <string name="btn_clear_selection_cd">Remover seleção</string>
     <string name="update_available_cd">Atualização disponível</string>
     <string name="update_dialog_title">Atualização disponível</string>
-    <string name="update_dialog_message">Uma nova versão do Stomo Builder (v%1$s) está disponível no GitHub (instalada: v%2$s). Deseja baixar em segundo plano e abrir a instalação automaticamente ao concluir?</string>
+    <string name="update_dialog_message">Uma nova versão do Stomo Engine (v%1$s) está disponível no GitHub (instalada: v%2$s). Deseja baixar em segundo plano e abrir a instalação automaticamente ao concluir?</string>
     <string name="update_dialog_confirm">Atualizar agora</string>
     <string name="update_dialog_later">Agora não</string>
-    <string name="update_download_started">Baixando Stomo Builder v%1$s em segundo plano...</string>
+    <string name="update_download_started">Baixando Stomo Engine v%1$s em segundo plano...</string>
     <string name="update_download_failed">Não foi possível baixar a atualização. Tente novamente mais tarde.</string>
     <string name="update_notification_channel">Atualizações do aplicativo</string>
-    <string name="update_downloading_title">Baixando Stomo Builder v%1$s</string>
+    <string name="update_downloading_title">Baixando Stomo Engine v%1$s</string>
     <string name="update_downloading_progress">Download em andamento: %1$d%%</string>
     <string name="update_downloading_indeterminate">Baixando atualização em segundo plano...</string>
     <string name="update_ready_title">Atualização v%1$s pronta</string>
-    <string name="update_ready_text">Toque para instalar o Stomo Builder atualizado.</string>
+    <string name="update_ready_text">Toque para instalar o Stomo Engine atualizado.</string>
     <string name="footer_app_version">Versão %1$s</string>
     <string name="cd_download_stock_rom">Baixar Stock ROM</string>
     <string name="cd_otg_flash">Instalar ROM via OTG</string>
@@ -191,4 +191,9 @@
     <string name="otg_confirm_start_message">Tem certeza que deseja gravar %1$s (%2$d etapas) no aparelho conectado via USB OTG? Não desconecte o cabo durante o processo.</string>
     <string name="otg_confirm_cancel_title">Abortar instalação via OTG?</string>
     <string name="otg_confirm_cancel_message">Tem certeza que deseja interromper o flash via OTG agora? Se abortar no meio da gravação, será necessário refazer a instalação antes de reiniciar o aparelho.</string>
+    <string name="stock_dl_confirm_start_title">Iniciar download da Stock ROM?</string>
+    <string name="stock_dl_confirm_start_message">Tem certeza que deseja baixar %1$s para a pasta Download/STOMO_BUILD/?</string>
+    <string name="stock_dl_confirm_cancel_title">Cancelar download da Stock ROM?</string>
+    <string name="stock_dl_confirm_cancel_message">Tem certeza que deseja interromper o download em andamento? O progresso atual será descartado.</string>
+    <string name="stock_dl_btn_confirm_cancel">Cancelar download</string>
 </resources>
