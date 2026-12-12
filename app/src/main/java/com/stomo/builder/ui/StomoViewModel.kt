@@ -18,17 +18,28 @@ import com.stomo.builder.model.BuildOptions
 import com.stomo.builder.model.OutputFilesystem
 import com.stomo.builder.model.sanitizeMaintainerName
 import com.stomo.builder.service.BuildRuntime
+import com.stomo.builder.otg.OtgConnectedDevice
+import com.stomo.builder.otg.OtgFlashPlan
+import com.stomo.builder.otg.OtgFlashProgress
+import com.stomo.builder.otg.UsbOtgFastbootFlasher
+import com.stomo.builder.service.BuildForegroundService
+import com.stomo.builder.stock.MotoSessionExpiredException
+import com.stomo.builder.stock.MotorolaFirmwareItem
+import com.stomo.builder.stock.MotorolaStockDownloader
+import com.stomo.builder.stock.StockDownloadProgress
 import com.stomo.builder.update.AppUpdateInfo
 import com.stomo.builder.update.AppUpdateManager
-import com.stomo.builder.service.BuildForegroundService
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 class StomoViewModel(application: Application) : AndroidViewModel(application) {
     private val engine = StomoEngine(application)
+    private val stockDownloader = MotorolaStockDownloader(application)
+    private val otgFlasher = UsbOtgFastbootFlasher(application)
     private val preferences = application.getSharedPreferences("build_preferences", Application.MODE_PRIVATE)
 
     var stockUri by mutableStateOf<Uri?>(null)
@@ -390,6 +401,316 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
                 BuildRuntime.finish()
             }
         }
+    }
+
+    // --- Motorola Stock ROM Downloader state ---
+    var isMotoLoggedIn by mutableStateOf(stockDownloader.hasSavedSession())
+        private set
+    var isPreparingMotoLogin by mutableStateOf(false)
+        private set
+    var isValidatingMotoLogin by mutableStateOf(false)
+        private set
+    var motoLoginWebUrl by mutableStateOf<String?>(null)
+        private set
+    var stockModelCode by mutableStateOf("")
+        private set
+    var stockImeiInput by mutableStateOf("")
+        private set
+    var stockGlobalSearch by mutableStateOf(false)
+        private set
+    var isSearchingStockRom by mutableStateOf(false)
+        private set
+    var stockSearchStatus by mutableStateOf<String?>(null)
+        private set
+    var stockSearchError by mutableStateOf<String?>(null)
+        private set
+    var stockSearchResults by mutableStateOf<List<MotorolaFirmwareItem>>(emptyList())
+        private set
+    var isDownloadingStockRom by mutableStateOf(false)
+        private set
+    var downloadingStockName by mutableStateOf<String?>(null)
+        private set
+    var stockDownloadProgress by mutableStateOf<StockDownloadProgress?>(null)
+        private set
+    var lastDownloadedStockFile by mutableStateOf<File?>(null)
+        private set
+    private var stockDownloadJob: Job? = null
+
+    // --- USB OTG ROM Flasher state ---
+    var otgConnectedDevice by mutableStateOf<OtgConnectedDevice?>(null)
+        private set
+    var otgZipUri by mutableStateOf<Uri?>(null)
+        private set
+    var otgZipName by mutableStateOf<String?>(null)
+        private set
+    var otgKeepUserData by mutableStateOf(false)
+        private set
+    var isInspectingOtgZip by mutableStateOf(false)
+        private set
+    var otgFlashPlan by mutableStateOf<OtgFlashPlan?>(null)
+        private set
+    var isFlashingOtg by mutableStateOf(false)
+        private set
+    var otgFlashProgress by mutableStateOf<OtgFlashProgress?>(null)
+        private set
+    var otgError by mutableStateOf<String?>(null)
+        private set
+    val otgLogs = mutableStateListOf<String>()
+    private var otgFlashJob: Job? = null
+
+    fun prepareStockDownloaderModal() {
+        isMotoLoggedIn = stockDownloader.hasSavedSession()
+        if (stockModelCode.isBlank()) {
+            val detected = stockDownloader.detectDeviceXtModel(logs.toList())
+            if (detected.isNotBlank()) stockModelCode = detected
+        }
+    }
+
+    fun updateStockModelCode(value: String) {
+        stockModelCode = value.uppercase().filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+    }
+
+    fun updateStockImeiInput(value: String) {
+        stockImeiInput = value.filter { it.isLetterOrDigit() || it == ' ' || it == '-' }.take(32)
+    }
+
+    fun updateStockGlobalSearch(enabled: Boolean) {
+        stockGlobalSearch = enabled
+    }
+
+    fun startMotoInAppLogin() {
+        if (isPreparingMotoLogin) return
+        isPreparingMotoLogin = true
+        stockSearchError = null
+        viewModelScope.launch {
+            try {
+                motoLoginWebUrl = stockDownloader.prepareLoginUrl()
+            } catch (e: Exception) {
+                stockSearchError = e.message ?: stomoTr(
+                    "Não foi possível abrir o login da Motorola.",
+                    "Could not open Motorola login.",
+                    "No se pudo abrir el inicio de sesión de Motorola."
+                )
+            } finally {
+                isPreparingMotoLogin = false
+            }
+        }
+    }
+
+    fun dismissMotoLoginWebView() {
+        motoLoginWebUrl = null
+        isValidatingMotoLogin = false
+    }
+
+    fun handleMotoLoginCallback(rawUri: String) {
+        if (isValidatingMotoLogin) return
+        isValidatingMotoLogin = true
+        stockSearchError = null
+        viewModelScope.launch {
+            try {
+                val ok = stockDownloader.completeLoginFromCallback(rawUri)
+                if (ok) {
+                    isMotoLoggedIn = true
+                    motoLoginWebUrl = null
+                    stockSearchStatus = stomoTr(
+                        "Login Motorola confirmado! Agora você já pode buscar a Stock ROM.",
+                        "Motorola login confirmed! You can now search for Stock ROM.",
+                        "¡Inicio de sesión de Motorola confirmado! Ahora puedes buscar la Stock ROM."
+                    )
+                } else {
+                    motoLoginWebUrl = null
+                    stockSearchError = stomoTr(
+                        "Não foi possível validar o token de login da Motorola. Tente entrar novamente.",
+                        "Could not validate Motorola login token. Please sign in again.",
+                        "No se pudo validar el token de Motorola. Intenta iniciar sesión nuevamente."
+                    )
+                }
+            } catch (e: Exception) {
+                motoLoginWebUrl = null
+                stockSearchError = e.message
+            } finally {
+                isValidatingMotoLogin = false
+            }
+        }
+    }
+
+    fun logoutMotoSession() {
+        stockDownloader.clearSession()
+        isMotoLoggedIn = false
+        stockSearchResults = emptyList()
+        stockSearchStatus = null
+        stockSearchError = null
+    }
+
+    fun searchMotorolaStockRom() {
+        if (isSearchingStockRom || isDownloadingStockRom) return
+        isSearchingStockRom = true
+        stockSearchError = null
+        stockSearchStatus = null
+        stockSearchResults = emptyList()
+        viewModelScope.launch {
+            try {
+                val results = stockDownloader.searchFirmwares(
+                    modelCode = stockModelCode,
+                    rawIdentifier = stockImeiInput,
+                    globalSearch = stockGlobalSearch,
+                    onStatus = { status -> stockSearchStatus = status }
+                )
+                stockSearchResults = results
+                stockSearchStatus = if (results.isEmpty()) {
+                    stomoTr(
+                        "Nenhuma Stock ROM encontrada. Verifique o modelo XT, o IMEI ou ative a Busca Global.",
+                        "No Stock ROM found. Verify XT model, IMEI, or enable Global Search.",
+                        "No se encontró Stock ROM. Verifica modelo XT, IMEI o activa Búsqueda Global."
+                    )
+                } else {
+                    stomoTr(
+                        "${results.size} ROM(s) encontrada(s).",
+                        "${results.size} ROM(s) found.",
+                        "${results.size} ROM(s) encontrada(s)."
+                    )
+                }
+            } catch (expired: MotoSessionExpiredException) {
+                isMotoLoggedIn = false
+                stockSearchError = expired.message
+            } catch (e: Exception) {
+                stockSearchError = e.message ?: stomoTr(
+                    "Falha na consulta da Stock ROM.",
+                    "Stock ROM search failed.",
+                    "Error al consultar la Stock ROM."
+                )
+            } finally {
+                isSearchingStockRom = false
+            }
+        }
+    }
+
+    fun startStockRomDownload(firmware: MotorolaFirmwareItem) {
+        if (isDownloadingStockRom) return
+        isDownloadingStockRom = true
+        downloadingStockName = firmware.romName
+        stockDownloadProgress = null
+        stockSearchError = null
+        lastDownloadedStockFile = null
+        stockDownloadJob = viewModelScope.launch {
+            try {
+                val saved = stockDownloader.downloadFirmware(
+                    firmware = firmware,
+                    outputDir = engine.buildOutputDir,
+                    onProgress = { progress -> stockDownloadProgress = progress }
+                )
+                lastDownloadedStockFile = saved
+                stockSearchStatus = stomoTr(
+                    "Stock ROM salva em Download/STOMO_BUILD/${saved.name}",
+                    "Stock ROM saved to Download/STOMO_BUILD/${saved.name}",
+                    "Stock ROM guardada en Download/STOMO_BUILD/${saved.name}"
+                )
+            } catch (_: CancellationException) {
+                stockSearchStatus = stomoTr("Download cancelado.", "Download cancelled.", "Descarga cancelada.")
+            } catch (e: Exception) {
+                stockSearchError = e.message
+            } finally {
+                isDownloadingStockRom = false
+                downloadingStockName = null
+                stockDownloadProgress = null
+                stockDownloadJob = null
+            }
+        }
+    }
+
+    fun cancelStockRomDownload() {
+        stockDownloadJob?.cancel()
+    }
+
+    fun useDownloadedStockRom(file: File) {
+        if (buildLocked) return
+        stockUri = Uri.fromFile(file)
+        stockName = file.name
+    }
+
+    fun refreshOtgDevice() {
+        val found = otgFlasher.findFastbootDevice()
+        otgConnectedDevice = found
+        if (found != null && found.hasPermission) {
+            viewModelScope.launch {
+                val product = otgFlasher.probeConnectedDeviceProduct(found.device)
+                if (otgConnectedDevice?.device?.deviceId == found.device.deviceId) {
+                    otgConnectedDevice = found.copy(productName = product)
+                }
+            }
+        }
+    }
+
+    fun setOtgRomZip(uri: Uri) {
+        if (isFlashingOtg) return
+        persistReadPermission(uri)
+        otgZipUri = uri
+        otgZipName = resolveDisplayName(uri)
+        inspectCurrentOtgZip()
+    }
+
+    fun updateOtgKeepUserData(keep: Boolean) {
+        otgKeepUserData = keep
+        if (otgZipUri != null && !isFlashingOtg) {
+            inspectCurrentOtgZip()
+        }
+    }
+
+    private fun inspectCurrentOtgZip() {
+        val uri = otgZipUri ?: return
+        isInspectingOtgZip = true
+        otgError = null
+        otgFlashPlan = null
+        viewModelScope.launch {
+            try {
+                otgFlashPlan = otgFlasher.inspectZipPlan(uri, otgKeepUserData)
+            } catch (e: Exception) {
+                otgError = e.message
+            } finally {
+                isInspectingOtgZip = false
+            }
+        }
+    }
+
+    fun startOtgFlash() {
+        val uri = otgZipUri ?: return
+        val plan = otgFlashPlan ?: return
+        if (isFlashingOtg) return
+        isFlashingOtg = true
+        otgError = null
+        otgLogs.clear()
+        otgFlashProgress = null
+        otgFlashJob = viewModelScope.launch {
+            try {
+                otgFlasher.flashRomZipViaOtg(
+                    zipUri = uri,
+                    plan = plan,
+                    onLog = { line ->
+                        otgLogs.add(line)
+                        if (otgLogs.size > 400) otgLogs.removeAt(0)
+                    },
+                    onProgress = { progress -> otgFlashProgress = progress }
+                )
+            } catch (_: CancellationException) {
+                // Cancellation already logged by flasher.
+            } catch (e: Exception) {
+                val msg = e.message ?: stomoTr(
+                    "Falha na instalação via OTG.",
+                    "USB OTG flash failed.",
+                    "Falló la instalación por OTG."
+                )
+                otgError = msg
+                otgLogs.add("[ERRO] $msg")
+            } finally {
+                isFlashingOtg = false
+                otgFlashJob = null
+                refreshOtgDevice()
+            }
+        }
+    }
+
+    fun cancelOtgFlash() {
+        otgFlashJob?.cancel()
     }
 
     private companion object {
