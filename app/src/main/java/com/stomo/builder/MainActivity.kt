@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -23,11 +24,15 @@ class MainActivity : ComponentActivity() {
         }
     private val storagePermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            // Storage permission result handled by the system; no root access required.
+            requestContinuousBackgroundPermission()
         }
     private val allFilesAccessLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            // All files access result handled by the system; no root access required.
+            requestContinuousBackgroundPermission()
+        }
+    private val batteryOptimizationLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            // Result handled by system battery settings.
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,8 +48,8 @@ class MainActivity : ComponentActivity() {
 
     private fun requestStartupPermissions() {
         val preferences = getSharedPreferences("startup_permissions", MODE_PRIVATE)
-        if (preferences.getBoolean("requested", false)) return
-        preferences.edit().putBoolean("requested", true).apply()
+        if (preferences.getBoolean("requested_v2", false)) return
+        preferences.edit().putBoolean("requested_v2", true).apply()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -72,7 +77,25 @@ class MainActivity : ComponentActivity() {
             }
             if (missingPermissions.isNotEmpty()) {
                 storagePermissionLauncher.launch(missingPermissions.toTypedArray())
+            } else {
+                requestContinuousBackgroundPermission()
             }
+        } else {
+            requestContinuousBackgroundPermission()
+        }
+    }
+
+    private fun requestContinuousBackgroundPermission() {
+        val powerManager = getSystemService(PowerManager::class.java) ?: return
+        if (powerManager.isIgnoringBatteryOptimizations(packageName)) return
+        try {
+            val intent = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$packageName")
+            )
+            batteryOptimizationLauncher.launch(intent)
+        } catch (_: Exception) {
+            // Device OEM does not expose the direct battery optimization prompt.
         }
     }
 }
