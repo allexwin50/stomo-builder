@@ -84,7 +84,7 @@ object AppUpdateManager {
                 connectTimeout = 6_000
                 readTimeout = 8_000
                 setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "StomoBuilder/$currentVersion")
+                setRequestProperty("User-Agent", "StomoEngine/$currentVersion")
             }
             if (connection.responseCode !in 200..299) return@withContext null
 
@@ -125,7 +125,7 @@ object AppUpdateManager {
             }
 
             val apkUrl = preferredApkUrl ?: fallbackApkUrl
-            val rawApkName = preferredApkName ?: fallbackApkName ?: "StomoBuilder-v$latestVersion-release.apk"
+            val rawApkName = preferredApkName ?: fallbackApkName ?: "StomoEngine-v$latestVersion-release.apk"
             val safeApkName = rawApkName.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
             AppUpdateInfo(
@@ -243,7 +243,7 @@ object AppUpdateManager {
                 instanceFollowRedirects = false
                 connectTimeout = 10_000
                 readTimeout = 30_000
-                setRequestProperty("User-Agent", "StomoBuilder/$currentVersion")
+                setRequestProperty("User-Agent", "StomoEngine/$currentVersion")
             }
             val code = connection.responseCode
             if (code in listOf(
