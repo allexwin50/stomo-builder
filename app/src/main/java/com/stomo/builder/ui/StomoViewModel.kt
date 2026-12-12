@@ -130,7 +130,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        checkForAppUpdate()
+        checkForAppUpdate(force = true)
     }
 
     fun onSelectStock(uri: Uri?) {
@@ -169,11 +169,24 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         platformToolsName = null
     }
 
-    fun checkForAppUpdate() {
+    private var lastUpdateCheckElapsedMs = 0L
+    private var isCheckingUpdate = false
+
+    fun checkForAppUpdate(force: Boolean = false) {
+        if (isCheckingUpdate || isDownloadingUpdate) return
+        val now = System.currentTimeMillis()
+        if (!force && availableUpdate == null && now - lastUpdateCheckElapsedMs < 60_000L) return
+        if (!force && availableUpdate != null && now - lastUpdateCheckElapsedMs < 300_000L) return
+        isCheckingUpdate = true
+        lastUpdateCheckElapsedMs = now
         viewModelScope.launch {
-            val update = AppUpdateManager.checkLatestRelease(getApplication())
-            if (update != null) {
-                availableUpdate = update
+            try {
+                val update = AppUpdateManager.checkLatestRelease(getApplication())
+                if (update != null) {
+                    availableUpdate = update
+                }
+            } finally {
+                isCheckingUpdate = false
             }
         }
     }
