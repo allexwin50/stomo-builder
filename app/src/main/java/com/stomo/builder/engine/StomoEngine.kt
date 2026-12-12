@@ -1376,14 +1376,26 @@ class StomoEngine(private val context: Context) {
         copyTreeContentsToDir(treeUri, docId, "", stageDir, "Stomo Devices/$deviceVariant")
     }
 
+    private fun normalizeAddonTreePermissions(targetDir: File, onLog: (String) -> Unit) {
+        val targetPath = shellQuote(targetDir.absolutePath)
+        val cmd = buildString {
+            append("umask 022 && if [ -d ").append(targetPath).append(" ]; then ")
+            append("find ").append(targetPath).append(" -type d -exec chmod 0755 {} +")
+            append(" && find ").append(targetPath).append(" -type f -exec chmod 0644 {} +")
+            append(" && find ").append(targetPath).append(" -type f \\( -path '*/bin/*' -o -path '*/sbin/*' -o -path '*/xbin/*' -o -path '*/etc/init.d/*' -o -name '*.sh' \\) -exec chmod 0755 {} +")
+            append("; fi")
+        }
+        runToolProcess(listOf("/system/bin/sh", "-c", cmd), emptyMap(), onLog)
+    }
+
     private fun mergeNormalizedStageIntoExtracted(stageDir: File, onLog: (String) -> Unit) {
         val stagePath = shellQuote(stageDir.absolutePath)
         val destPath = shellQuote(extractedDir.absolutePath)
         val cmd = buildString {
-            append("if [ -d ").append(stagePath).append(" ] && [ -n \"\$(ls -A ").append(stagePath).append(" 2>/dev/null)\" ]; then ")
+            append("umask 022 && if [ -d ").append(stagePath).append(" ] && [ -n \"\$(ls -A ").append(stagePath).append(" 2>/dev/null)\" ]; then ")
             append("find ").append(stagePath).append(" -type d -exec chmod 0755 {} +")
             append(" && find ").append(stagePath).append(" -type f -exec chmod 0644 {} +")
-            append(" && find ").append(stagePath).append(" -type f \\( -path '*/bin/*' -o -path '*/xbin/*' -o -name '*.sh' \\) -exec chmod 0755 {} +")
+            append(" && find ").append(stagePath).append(" -type f \\( -path '*/bin/*' -o -path '*/sbin/*' -o -path '*/xbin/*' -o -path '*/etc/init.d/*' -o -name '*.sh' \\) -exec chmod 0755 {} +")
             append(" && mkdir -p ").append(destPath)
             append(" && cp -a ").append(stagePath).append("/. ").append(destPath).append("/.")
             append("; fi")
@@ -1442,6 +1454,7 @@ class StomoEngine(private val context: Context) {
             onLog = onLog,
             extraSevenZipArgs = excludeArgs
         )
+        normalizeAddonTreePermissions(baseAddonDir, onLog)
         onLog(stomoTr("Copiando arquivos comuns de Stomo Base...", "Copying common Stomo Base files...", "Copiando archivos comunes de Stomo Base..."))
         baseAddonDir.listFiles().orEmpty()
             .filterNot { it.isDirectory && it.name.matches(Regex("android_\\d+")) }
@@ -1496,6 +1509,7 @@ class StomoEngine(private val context: Context) {
             extractZipFromUri(stomoDevicesUri, devicesAddonDir, "Stomo Devices", onLog)
         }
         val deviceDir = selectedAddonDir(devicesAddonDir, deviceVariant)
+        normalizeAddonTreePermissions(deviceDir, onLog)
         onLog(stomoTr("Copiando arquivos exclusivos de $deviceVariant...", "Copying exclusive files for $deviceVariant...", "Copiando archivos exclusivos de $deviceVariant..."))
         copyAddonSource(deviceDir, extractedDir, includeFolderName = false, onLog = onLog)
     }
@@ -1517,7 +1531,7 @@ class StomoEngine(private val context: Context) {
             listOf(
                 "/system/bin/sh",
                 "-c",
-                "mkdir -p $destinationPath && $copyCommand"
+                "umask 022 && mkdir -p $destinationPath && $copyCommand"
             ),
             emptyMap(),
             onLog
