@@ -455,7 +455,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     if (showStockDownloaderDialog) {
         StockRomDownloaderDialog(
             vm = vm,
-            onOpenExternalBrowser = ::openExternalUrl,
+            onOpenExternalBrowser = openExternalUrl,
             onDismiss = { showStockDownloaderDialog = false }
         )
     }
@@ -474,7 +474,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         (showStartBuildConfirmation && !vm.isBuilding) ||
         (showCancelBuildConfirmation && vm.isBuilding) ||
         vm.isPreparingAddons ||
-        vm.addonSelectionError != null ||
+        (vm.addonPreparationError != null && !vm.isBuilding) ||
         (vm.showAddonSelectionDialog && !vm.isBuilding) ||
         showStockDownloaderDialog ||
         showOtgFlashDialog
