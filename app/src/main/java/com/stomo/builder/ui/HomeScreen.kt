@@ -1,13 +1,19 @@
 package com.stomo.builder.ui
 
 import android.app.Activity
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -72,6 +78,7 @@ import com.stomo.builder.model.ErofsCompression
 import com.stomo.builder.model.ImageContainerFormat
 import com.stomo.builder.model.ImageSizeMode
 import com.stomo.builder.model.OutputFilesystem
+import com.stomo.builder.otg.UsbOtgFastbootFlasher
 import com.stomo.builder.update.AppUpdateManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -119,6 +126,46 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     var showStartBuildConfirmation by remember { mutableStateOf(false) }
     var showCancelBuildConfirmation by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var showStockDownloaderDialog by remember { mutableStateOf(false) }
+    var showOtgFlashDialog by remember { mutableStateOf(false) }
+
+    val otgZipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { vm.setOtgRomZip(it) }
+    }
+
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    UsbOtgFastbootFlasher.ACTION_USB_PERMISSION,
+                    UsbManager.ACTION_USB_DEVICE_ATTACHED,
+                    UsbManager.ACTION_USB_DEVICE_DETACHED -> vm.refreshOtgDevice()
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(UsbOtgFastbootFlasher.ACTION_USB_PERMISSION)
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+
+    fun requestUsbOtgPermission() {
+        val usbDevice = vm.otgConnectedDevice?.device ?: return
+        val usbManager = context.getSystemService(UsbManager::class.java) ?: return
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val permIntent = Intent(UsbOtgFastbootFlasher.ACTION_USB_PERMISSION).setPackage(context.packageName)
+        val pending = PendingIntent.getBroadcast(context, 0, permIntent, flags)
+        usbManager.requestPermission(usbDevice, pending)
+    }
     var consolePointerPressed by remember { mutableStateOf(false) }
     var consoleFollowTail by remember { mutableStateOf(true) }
     var hasAllFilesPermission by remember {
@@ -394,6 +441,22 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         }
     }
 
+    if (showStockDownloaderDialog) {
+        StockRomDownloaderDialog(
+            vm = vm,
+            onDismiss = { showStockDownloaderDialog = false }
+        )
+    }
+
+    if (showOtgFlashDialog) {
+        UsbOtgFlashDialog(
+            vm = vm,
+            onPickZip = { otgZipPicker.launch(zipMimeTypes) },
+            onRequestUsbPermission = ::requestUsbOtgPermission,
+            onDismiss = { showOtgFlashDialog = false }
+        )
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -479,53 +542,114 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
             )
         },
         bottomBar = {
-            Surface(
-                tonalElevation = 3.dp,
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Button(
-                    onClick = {
-                        if (vm.isBuilding) {
-                            showCancelBuildConfirmation = true
-                        } else {
-                            showStartBuildConfirmation = true
-                        }
-                    },
-                    enabled = if (vm.isBuilding) {
-                        !vm.isCancellingBuild
-                    } else {
-                        vm.stockUri != null && !vm.isPreparingAddons
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (vm.isBuilding) Color(0xFFC62828) else Color(0xFF2E7D32),
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                        .height(56.dp)
+                Surface(
+                    shape = RoundedCornerShape(30.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 8.dp,
+                    shadowElevation = 10.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (vm.isBuilding) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.5.dp,
-                            color = Color.White
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            stringResource(
-                                if (vm.isCancellingBuild) R.string.btn_cancelling_build
-                                else R.string.btn_cancel_build
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // 1º botão redondo: Download da Stock ROM
+                        FilledTonalIconButton(
+                            onClick = {
+                                vm.prepareStockDownloaderModal()
+                                showStockDownloaderDialog = true
+                            },
+                            enabled = !vm.isBuilding,
+                            shape = CircleShape,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                             ),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    } else {
-                        Icon(Icons.Rounded.Build, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.btn_start_build), fontWeight = FontWeight.SemiBold)
+                            modifier = Modifier.size(52.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudDownload,
+                                contentDescription = stringResource(R.string.cd_download_stock_rom)
+                            )
+                        }
+
+                        // 2º botão mais largo (ocupa o restante da barra): Compilar / Cancelar build Stomo
+                        Button(
+                            onClick = {
+                                if (vm.isBuilding) vm.cancelBuild()
+                                else vm.startBuild()
+                            },
+                            enabled = if (vm.isBuilding) {
+                                !vm.isCancellingBuild
+                            } else {
+                                vm.stockUri != null && !vm.isPreparingAddons
+                            },
+                            shape = RoundedCornerShape(26.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (vm.isBuilding) Color(0xFFC62828) else Color(0xFF2E7D32),
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
+                        ) {
+                            if (vm.isBuilding) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.5.dp,
+                                    color = Color.White
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = stringResource(
+                                        if (vm.isCancellingBuild) R.string.btn_cancelling_build
+                                        else R.string.btn_cancel_build
+                                    ),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                Icon(Icons.Rounded.Build, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.btn_start_build),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        // 3º botão redondo: Instalação de ROM via USB OTG
+                        FilledTonalIconButton(
+                            onClick = {
+                                vm.refreshOtgDevice()
+                                showOtgFlashDialog = true
+                            },
+                            enabled = !vm.isBuilding,
+                            shape = CircleShape,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            ),
+                            modifier = Modifier.size(52.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Usb,
+                                contentDescription = stringResource(R.string.cd_otg_flash)
+                            )
+                        }
                     }
                 }
             }
