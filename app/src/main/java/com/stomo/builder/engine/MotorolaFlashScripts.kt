@@ -73,7 +73,12 @@ object MotorolaFlashScripts {
     ): String = buildString {
         appendLine("#!/bin/sh")
         appendInstallerHeader(identity, batch = false)
-        append(renderCommands(plan.steps, partitionSizes, onLog))
+        appendLine("adb reboot-bootloader")
+        append(renderCommands(plan.steps, partitionSizes, onLog, includeReboot = false))
+        appendLine("printf '\\n%s\\n' 'Installation finished. Review the output above before rebooting.'")
+        appendLine("printf '%s' 'Press ENTER to reboot the device...'")
+        appendLine("read -r _")
+        appendLine("fastboot reboot")
     }
 
     internal fun renderBatch(
@@ -84,10 +89,15 @@ object MotorolaFlashScripts {
     ): String = buildString {
         appendLine("@echo off")
         appendInstallerHeader(identity, batch = true)
-        renderCommands(plan.steps, partitionSizes, onLog)
+        appendLine("adb reboot-bootloader")
+        renderCommands(plan.steps, partitionSizes, onLog, includeReboot = false)
             .lineSequence()
             .filter(String::isNotBlank)
             .forEach(::appendLine)
+        appendLine("@echo.")
+        appendLine("@echo Installation finished. Review the output above before rebooting.")
+        appendLine("set /p \"STOMO_REBOOT=Press ENTER to reboot the device... \"")
+        appendLine("fastboot reboot")
     }
 
     private fun StringBuilder.appendInstallerHeader(identity: RomBuildIdentity, batch: Boolean) {
@@ -120,7 +130,8 @@ object MotorolaFlashScripts {
     internal fun renderCommands(
         steps: List<MotorolaFlashStep>,
         partitionSizes: Map<String, Long>,
-        onLog: (String) -> Unit
+        onLog: (String) -> Unit,
+        includeReboot: Boolean = true
     ): String = buildString {
         steps.filterNot { isSuperFlash(it) || isRebuiltPartitionStep(it) }
             .forEach { appendCommand(this, it, onLog) }
@@ -153,7 +164,9 @@ object MotorolaFlashScripts {
                 onLog
             )
         }
-        appendLine("fastboot reboot")
+        if (includeReboot) {
+            appendLine("fastboot reboot")
+        }
     }
 
     private fun isSuperFlash(step: MotorolaFlashStep): Boolean =
