@@ -74,7 +74,7 @@ object MotorolaFlashScripts {
         appendLine("#!/bin/sh")
         appendInstallerHeader(identity, batch = false)
         appendLine("adb reboot-bootloader")
-        append(renderCommands(plan.steps, partitionSizes, onLog, includeReboot = false))
+        append(renderCommands(plan.steps, partitionSizes, includeReboot = false, onLog = onLog))
         appendLine("printf '\\n%s\\n' 'Installation finished. Review the output above before rebooting.'")
         appendLine("printf '%s' 'Press ENTER to reboot the device...'")
         appendLine("read -r _")
@@ -90,7 +90,7 @@ object MotorolaFlashScripts {
         appendLine("@echo off")
         appendInstallerHeader(identity, batch = true)
         appendLine("adb reboot-bootloader")
-        renderCommands(plan.steps, partitionSizes, onLog, includeReboot = false)
+        renderCommands(plan.steps, partitionSizes, includeReboot = false, onLog = onLog)
             .lineSequence()
             .filter(String::isNotBlank)
             .forEach(::appendLine)
@@ -130,8 +130,8 @@ object MotorolaFlashScripts {
     internal fun renderCommands(
         steps: List<MotorolaFlashStep>,
         partitionSizes: Map<String, Long>,
-        onLog: (String) -> Unit,
-        includeReboot: Boolean = true
+        includeReboot: Boolean = true,
+        onLog: (String) -> Unit
     ): String = buildString {
         steps.filterNot { isSuperFlash(it) || isRebuiltPartitionStep(it) }
             .forEach { appendCommand(this, it, onLog) }
