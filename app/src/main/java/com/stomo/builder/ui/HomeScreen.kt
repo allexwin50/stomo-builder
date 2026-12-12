@@ -128,6 +128,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     var showStartBuildConfirmation by remember { mutableStateOf(false) }
     var showCancelBuildConfirmation by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var autoPromptedUpdateVersion by remember { mutableStateOf<String?>(null) }
     var showStockDownloaderDialog by remember { mutableStateOf(false) }
     var showOtgFlashDialog by remember { mutableStateOf(false) }
     val pendingMotoAuthUri by MotoAuthCallbackBus.pendingCallbackUri.collectAsState()
@@ -201,6 +202,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasAllFilesPermission =
                     Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+                vm.checkForAppUpdate()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -232,6 +234,14 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     }
 
     val pendingUpdate = vm.availableUpdate
+    LaunchedEffect(pendingUpdate?.latestVersion) {
+        val version = pendingUpdate?.latestVersion ?: return@LaunchedEffect
+        if (autoPromptedUpdateVersion != version && !vm.isBuilding && !vm.isDownloadingUpdate) {
+            autoPromptedUpdateVersion = version
+            showUpdateDialog = true
+        }
+    }
+
     if (showUpdateDialog && pendingUpdate != null) {
         AlertDialog(
             onDismissRequest = { showUpdateDialog = false },
