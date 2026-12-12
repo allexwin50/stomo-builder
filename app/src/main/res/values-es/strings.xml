@@ -150,8 +150,8 @@
     <string name="stock_dl_title">Descargar Stock ROM (Motorola)</string>
     <string name="stock_dl_login_active">Sesión Motorola activa</string>
     <string name="stock_dl_login_required">Inicio de sesión Motorola obligatorio</string>
-    <string name="stock_dl_login_desc">Inicia sesión en tu cuenta Motorola/Lenovo dentro de la app antes de buscar. Al terminar volverás automáticamente aquí.</string>
-    <string name="stock_dl_btn_login">Iniciar sesión en Motorola</string>
+    <string name="stock_dl_login_desc">Inicia sesión en tu cuenta Motorola/Lenovo en el navegador del dispositivo antes de buscar. Al terminar volverás automáticamente aquí.</string>
+    <string name="stock_dl_btn_login">Abrir login Motorola en el navegador</string>
     <string name="stock_dl_btn_logout">Cerrar sesión</string>
     <string name="stock_dl_webview_title">Inicio de sesión Motorola / Lenovo</string>
     <string name="stock_dl_validating_login">Confirmando sesión Motorola...</string>
@@ -184,4 +184,11 @@
     <string name="otg_btn_start_flash">Iniciar instalación por OTG</string>
     <string name="otg_btn_cancel_flash">Cancelar instalación OTG</string>
     <string name="btn_cancel">Cancelar</string>
+    <string name="stock_dl_browser_waiting_hint">Completa el inicio de sesión en el navegador para volver automáticamente. Si el navegador no redirige solo, pega el enlace softwareFix:// o el token abajo:</string>
+    <string name="stock_dl_manual_callback_label">Enlace de retorno o token (opcional)</string>
+    <string name="stock_dl_btn_confirm_login">Confirmar inicio de sesión</string>
+    <string name="otg_confirm_start_title">¿Iniciar instalación por OTG?</string>
+    <string name="otg_confirm_start_message">¿Seguro que deseas flashear %1$s (%2$d pasos) en el dispositivo conectado por USB OTG? No desconectes el cable durante el proceso.</string>
+    <string name="otg_confirm_cancel_title">¿Abortar instalación por OTG?</string>
+    <string name="otg_confirm_cancel_message">¿Seguro que deseas detener el flasheo por OTG ahora? Si lo abortas a mitad del proceso, tendrás que flashear nuevamente antes de reiniciar.</string>
 </resources>
