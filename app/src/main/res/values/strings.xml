@@ -196,4 +196,14 @@
     <string name="stock_dl_confirm_cancel_title">Cancel Stock ROM download?</string>
     <string name="stock_dl_confirm_cancel_message">Are you sure you want to stop the ongoing download? Current progress will be discarded.</string>
     <string name="stock_dl_btn_confirm_cancel">Cancel download</string>
+    <string name="donation_card_title">Support the project</string>
+    <string name="donation_card_subtitle">Donate via QR Code (PicPay or PayPal)</string>
+    <string name="donation_dialog_title">Support Stomo Engine</string>
+    <string name="donation_dialog_subtitle">Any contribution helps keep the project going</string>
+    <string name="donation_picpay_hint">Scan this QR Code in the PicPay app or save the image to import from your gallery.</string>
+    <string name="donation_paypal_hint">Scan this QR Code in the PayPal app or save the image to import from your gallery.</string>
+    <string name="donation_btn_save_qr">Save QR Code</string>
+    <string name="donation_qr_saved">QR Code saved to %1$s</string>
+    <string name="donation_qr_save_error">Could not save the QR Code.</string>
+    <string name="donation_btn_close">Close</string>
 </resources>
