@@ -98,7 +98,7 @@ Todo o processamento temporário ocorre no diretório privado do aplicativo em `
 ### Artefato Gerado
 
 - **Diretório de saída:** `/sdcard/Download/STOMO_BUILD/` (exibido no terminal como `Download/STOMO_BUILD/<arquivo>.zip`), onde também é salvo automaticamente o registro completo da compilação (`StomoBuilder_<data>.log`).
-- **Padrão de nomenclatura:** `Stomo-<modelo>-<produto>-<versão>-<build>-<tip>-<FILESYSTEM>-<buildId>-<AAAAMMDD_HHMMSS>.zip`, obtido dinamicamente a partir de `product/etc/build.prop`.
+- **Padrão de nomenclatura:** `Stomo-<modelo>-<codename>-<versão>-<FILESYSTEM>-<buildId>-Maintainer-<maintainer>-<AAAAMMDD_HHMMSS>.zip` (sem prefixo `motorola_`, sem sufixo `_g` e sem `build-tip`), obtido dinamicamente a partir de `product/etc/build.prop`.
 - **Conteúdo do ZIP:** firmware original da Stock (excluindo `super.img` e *sparsechunks*), as quatro imagens recompiladas (`product.img`, `system.img`, `system_ext.img` e `vendor.img`), os scripts Fastboot (`.sh` e `.bat`) que reiniciam em bootloader via `adb reboot-bootloader`, entram em `fastbootd`, recriam as partições dos slots `_a` e `_b`, gravam cada imagem na ordem correta e pausam aguardando `ENTER` antes do `fastboot reboot` e, quando selecionado, todo o conteúdo de `platform-tools/` pronto para uso junto aos scripts.
 
 > **Nota de armazenamento:** o dispositivo de destino precisa possuir espaço físico suficiente nos grupos lógicos de `super` para comportar as imagens recompiladas. O aplicativo não altera o tamanho físico das partições do aparelho.
@@ -109,14 +109,14 @@ Todo o processamento temporário ocorre no diretório privado do aplicativo em `
 
 Não é necessário baixar ou configurar binários manualmente. O workflow `.github/workflows/build-apk.yml` automatiza integralmente a construção, a verificação e a distribuição do aplicativo:
 
-- **Versionamento SemVer automático:** calcula automaticamente a próxima versão limpa (`1.0.8` → `1.0.9` → `1.0.10`...) com `versionCode` sempre crescente, sem sufixos de build, repassando os parâmetros diretamente ao Gradle (`-PappVersionName` / `-PappVersionCode`).
+- **Versionamento SemVer automático:** calcula automaticamente a próxima versão limpa a partir da linha `2.0.0` (`2.0.0` → `2.0.1` → `2.0.2`...) com `versionCode` sempre crescente (`200000+`), sem sufixos de build, repassando os parâmetros diretamente ao Gradle (`-PappVersionName` / `-PappVersionCode`).
 - **Toolchain embarcada:** compila e testa o Apktool mais recente do upstream, converte-o para DEX (`--min-api 35`) em `assets/bin/apktool.jar` e empacota as ferramentas nativas ARM64 (EROFS, EXT4, F2FS, sparse, BusyBox e `lpmake`).
 - **Validação automatizada:** executa testes unitários, validação sintática e funcional de todos os scripts (`test-build-scripts.sh` e `test-romtool.sh`), verificação de paridade entre `extras/` e `assets/scripts/`, e ensaios de patch com fixtures.
-- **Publicação oficial:** a cada push na branch `main`, o script `.github/scripts/publish-release.sh` gera a tag `vX.Y.Z` e publica o APK (`StomoBuilder-vX.Y.Z-release.apk`) com respectivos hashes diretamente como **Latest Release**.
+- **Publicação oficial:** a cada push na branch `main`, o script `.github/scripts/publish-release.sh` gera a tag `vX.Y.Z` e publica o APK assinado (`StomoEngine-vX.Y.Z-release.apk`) com respectivos hashes diretamente como **Latest Release**.
 
 ### Assinatura e Licenças
 
-- **Assinatura de release:** para distribuição contínua com atualização sobre instalações anteriores, configure uma *keystore* permanente nos *Secrets* do GitHub Actions. Na ausência desses segredos, o runner utiliza uma chave de depuração temporária voltada exclusivamente a testes.
+- **Assinatura de release:** todas as compilações oficiais do **Stomo Engine** são alinhadas com `zipalign` e assinadas automaticamente no GitHub Actions com a chave permanente do projeto (`PLATFORM_PK8` e `PLATFORM_X509_PEM` armazenadas de forma criptografada nos *Secrets* do repositório e removidas do runner imediatamente após o uso) via `apksigner` nos esquemas **v1, v2 e v3**. Isso garante autenticidade do APK e permite atualizações contínuas por cima da versão instalada sem perda de dados. *(Quem estiver atualizando a partir de uma versão antiga `1.x` assinada em modo debug para a `v2.0.0+` precisa desinstalar a versão anterior uma única vez.)*
 - **Licenças de terceiros:** os avisos e textos de licença das ferramentas nativas encontram-se em `app/src/main/assets/licenses`. Ao redistribuir builds publicamente, assegure a disponibilização das fontes correspondentes conforme exigido pelas respectivas licenças.
 
 ---
@@ -137,6 +137,6 @@ Desenvolvido e mantido por **[David Allex](https://t.me/allexwin50)**
 
 ### Novos recursos integrados
 - **Barra inferior flutuante com 3 botões:** download da Stock ROM (esquerda), Compilar/Cancelar Stomo (centro) e Instalação via USB OTG (direita).
-- **Download da Stock ROM Motorola no próprio app:** login obrigatório na conta Motorola/Lenovo via navegador interno (WebView) com retorno automático, detecção automática do código `XT...`, campo IMEI mascarado (`****`) com dica `*#06#` e opção de **Busca Global** (protocolo baseado no Moto Firmware Downloader de JoshRob, licença MIT).
-- **Instalação de Stomo OS ou Stock ROM via USB OTG:** flash Fastboot direto pelo cabo OTG a partir do ZIP selecionado, sem necessidade de PC ou root.
+- **Download da Stock ROM Motorola no próprio app:** login obrigatório na conta Motorola/Lenovo pelo navegador do aparelho com retorno automático via `softwareFix://`, detecção automática do código `XT...`, campo IMEI mascarado (`****`) com dica `*#06#`, opção de **Busca Global** e confirmação obrigatória para iniciar ou cancelar o download (protocolo baseado no Moto Firmware Downloader de JoshRob, licença MIT).
+- **Instalação de Stomo OS ou Stock ROM via USB OTG:** flash Fastboot direto pelo cabo OTG a partir do ZIP selecionado, sem necessidade de PC ou root, protegido por popups obrigatórios de confirmação para iniciar e abortar o processo.
 - **Novo padrão de nome do ZIP:** `Stomo-edge_50_ultra-ctwo-17-EROFS-A171UVM-A171-ST8-Maintainer-allexwin50-20261212_043214.zip` (sem `motorola_`, sem sufixo `_g` e sem `build-tip`).
