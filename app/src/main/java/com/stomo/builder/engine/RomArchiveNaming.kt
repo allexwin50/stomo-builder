@@ -1,39 +1,48 @@
 package com.stomo.builder.engine
 
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.Properties
 
-internal data class RomBuildIdentity(
+data class RomBuildIdentity(
     val androidVersion: String,
     val deviceName: String,
     val deviceCodename: String,
     val maintainer: String
 )
 
-internal data class RomArchiveMetadata(
+data class RomArchiveMetadata(
     val filename: String,
     val identity: RomBuildIdentity
 )
 
-internal object RomArchiveNaming {
+object RomArchiveNaming {
     private val filesystemLabels = listOf(
         FsType.EROFS to "EROFS",
         FsType.EXT4 to "EXT4",
         FsType.F2FS to "F2FS"
     )
 
+    private val leadingMotorolaBrandPattern = Regex("""(?i)^motorola[_\s-]+""")
+
+    private val motorolaProductSuffixPattern = Regex(
+        """(?i)(?:_(?:g_sys|sys|retail|retbr|retla|reteu|retus|retapac|retin|cn|g|t|u|v|f|c|e|k|n|p|s|a|d))+$"""
+    )
+
     fun createFilename(
         buildPropFile: File,
-        filesystemTypes: Iterable<FsType>,
-        timestamp: String,
+        filesystemTypes: Collection<FsType>,
+        timestamp: String = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()),
         maintainer: String = ""
     ): String = createMetadata(buildPropFile, filesystemTypes, timestamp, maintainer).filename
 
     fun createMetadata(
         buildPropFile: File,
-        filesystemTypes: Iterable<FsType>,
-        timestamp: String,
-        maintainer: String
+        filesystemTypes: Collection<FsType>,
+        timestamp: String = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()),
+        maintainer: String = ""
     ): RomArchiveMetadata {
         val resolvedBuildProp = if (buildPropFile.isFile) {
             buildPropFile
@@ -58,8 +67,7 @@ internal object RomArchiveNaming {
             return value
         }
 
-        fun filenameProperty(key: String): String {
-            val value = rawRequiredProperty(key)
+        fun sanitizeFilenameToken(value: String, key: String): String {
             val safeValue = value.map { character ->
                 if (character.code < 0x20 || character.code == 0x7f ||
                     character in "/\\:*?\"<>|") {
@@ -67,11 +75,26 @@ internal object RomArchiveNaming {
                 } else {
                     character
                 }
-            }.joinToString("").replace(Regex("\\s+"), "_").trim('.', ' ')
+            }.joinToString("").replace(Regex("\\s+"), "_").trim('.', ' ', '_')
             if (safeValue.isEmpty() || safeValue == "." || safeValue == "..") {
                 throw IllegalStateException("Propriedade $key não contém um valor válido para nome de arquivo.")
             }
             return safeValue
+        }
+
+        fun filenameProperty(key: String): String =
+            sanitizeFilenameToken(rawRequiredProperty(key), key)
+
+        fun formatModelForFilename(rawModel: String): String {
+            val sanitized = sanitizeFilenameToken(rawModel, "ro.product.product.model")
+            val stripped = sanitized.replace(leadingMotorolaBrandPattern, "").trim('_', '.', ' ')
+            return stripped.ifEmpty { sanitized }
+        }
+
+        fun formatCodenameForFilename(rawProductName: String): String {
+            val sanitized = sanitizeFilenameToken(rawProductName, "ro.product.product.name")
+            val stripped = sanitized.replace(motorolaProductSuffixPattern, "").trim('_', '.', ' ')
+            return stripped.ifEmpty { sanitized }
         }
 
         require(maintainer.isEmpty() || maintainer.matches(Regex("[A-Za-z0-9_-]+"))) {
@@ -84,7 +107,6 @@ internal object RomArchiveNaming {
         val filesystemTag = filesystemLabels
             .filter { (fsType, _) -> fsType in detectedTypes }
             .joinToString("-") { (_, label) -> label }
-
         if (!timestamp.matches(Regex("\\d{8}_\\d{6}"))) {
             throw IllegalArgumentException("Data/hora inválida para o nome da ROM: $timestamp")
         }
@@ -99,6 +121,7 @@ internal object RomArchiveNaming {
         ).mapNotNull { properties.getProperty(it)?.trim()?.takeIf(String::isNotEmpty) }
             .firstOrNull()
             ?: productName
+
         val identity = RomBuildIdentity(
             androidVersion = androidVersion,
             deviceName = deviceName,
@@ -107,10 +130,10 @@ internal object RomArchiveNaming {
         )
         val filenameParts = mutableListOf(
             "Stomo",
-            filenameProperty("ro.product.product.model"),
-            filenameProperty("ro.product.product.name"),
+            formatModelForFilename(deviceName),
+            formatCodenameForFilename(productName),
             filenameProperty("ro.product.build.version.release"),
-            "build-tip-$filesystemTag",
+            filesystemTag,
             filenameProperty("ro.product.build.id")
         )
         if (maintainer.isNotEmpty()) filenameParts += "Maintainer-$maintainer"
