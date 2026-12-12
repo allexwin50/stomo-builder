@@ -16,8 +16,8 @@ android {
         val ciVersionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() }
             ?: System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
 
-        versionCode = ciVersionCode ?: 9
-        versionName = ciVersionName ?: "1.0.8"
+        versionCode = ciVersionCode ?: 200000
+        versionName = ciVersionName ?: "2.0.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
