@@ -609,8 +609,8 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                         // 2º botão mais largo (ocupa o restante da barra): Compilar / Cancelar build Stomo
                         Button(
                             onClick = {
-                                if (vm.isBuilding) vm.cancelBuild()
-                                else vm.startBuild()
+                                if (vm.isBuilding) showCancelBuildConfirmation = true
+                                else showStartBuildConfirmation = true
                             },
                             enabled = if (vm.isBuilding) {
                                 !vm.isCancellingBuild
