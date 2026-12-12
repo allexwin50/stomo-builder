@@ -6,6 +6,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
+import android.system.Os
+import android.system.OsConstants
 import com.stomo.builder.i18n.stomoScriptLang
 import com.stomo.builder.i18n.stomoTr
 import com.stomo.builder.model.BuildOptions
@@ -596,9 +598,15 @@ class StomoEngine(private val context: Context) {
         runningProcess.set(process)
         try {
             if (cancellationRequested.get() && !allowDuringCancellation) process.destroyForcibly()
+            val tailLines = ArrayDeque<String>(6)
             process.inputStream.bufferedReader().useLines { lines ->
                 lines.forEach { line ->
                     if (!allowDuringCancellation) checkBuildCancellation()
+                    val trimmed = line.trim()
+                    if (trimmed.isNotEmpty()) {
+                        if (tailLines.size >= 6) tailLines.removeFirst()
+                        tailLines.addLast(trimmed)
+                    }
                     onLog(line)
                 }
             }
@@ -606,7 +614,18 @@ class StomoEngine(private val context: Context) {
             if (!allowDuringCancellation) checkBuildCancellation()
             if (exitCode != 0) {
                 val processName = File(command.first()).name
-                throw IllegalStateException(stomoTr("$processName falhou com código $exitCode.", "$processName failed with exit code $exitCode.", "$processName falló con código $exitCode."))
+                val detail = tailLines.lastOrNull()
+                if (!detail.isNullOrBlank()) {
+                    onLog("[ERRO] $processName: $detail")
+                }
+                val detailSuffix = if (!detail.isNullOrBlank()) " ($detail)" else ""
+                throw IllegalStateException(
+                    stomoTr(
+                        "$processName falhou com código $exitCode$detailSuffix.",
+                        "$processName failed with exit code $exitCode$detailSuffix.",
+                        "$processName falló con código $exitCode$detailSuffix."
+                    )
+                )
             }
         } catch (e: CancellationException) {
             process.destroyForcibly()
@@ -1376,31 +1395,36 @@ class StomoEngine(private val context: Context) {
         copyTreeContentsToDir(treeUri, docId, "", stageDir, "Stomo Devices/$deviceVariant")
     }
 
-    private fun normalizeAddonTreePermissions(targetDir: File, onLog: (String) -> Unit) {
-        val targetPath = shellQuote(targetDir.absolutePath)
-        val cmd = buildString {
-            append("umask 022 && if [ -d ").append(targetPath).append(" ]; then ")
-            append("find ").append(targetPath).append(" -type d -exec chmod 0755 {} +")
-            append(" && find ").append(targetPath).append(" -type f -exec chmod 0644 {} +")
-            append(" && find ").append(targetPath).append(" -type f \\( -path '*/bin/*' -o -path '*/sbin/*' -o -path '*/xbin/*' -o -path '*/etc/init.d/*' -o -name '*.sh' \\) -exec chmod 0755 {} +")
-            append("; fi")
+    private fun normalizeAddonTreePermissions(targetDir: File) {
+        if (!targetDir.exists()) return
+        val stack = ArrayDeque<File>()
+        stack.addLast(targetDir)
+        while (stack.isNotEmpty()) {
+            checkBuildCancellation()
+            val current = stack.removeLast()
+            val st = runCatching { Os.lstat(current.absolutePath) }.getOrNull() ?: continue
+            if (OsConstants.S_ISLNK(st.st_mode)) continue
+            if (OsConstants.S_ISDIR(st.st_mode)) {
+                runCatching { Os.chmod(current.absolutePath, 0x1ED) }
+                current.listFiles().orEmpty().forEach { child -> stack.addLast(child) }
+            } else if (OsConstants.S_ISREG(st.st_mode)) {
+                val relativePath = "/" + current.relativeTo(targetDir).path.replace(File.separatorChar, '/')
+                val isExecutable =
+                    relativePath.contains("/bin/") ||
+                        relativePath.contains("/sbin/") ||
+                        relativePath.contains("/xbin/") ||
+                        relativePath.contains("/etc/init.d/") ||
+                        relativePath.endsWith(".sh", ignoreCase = true)
+                val mode = if (isExecutable) 0x1ED else 0x1A4
+                runCatching { Os.chmod(current.absolutePath, mode) }
+            }
         }
-        runToolProcess(listOf("/system/bin/sh", "-c", cmd), emptyMap(), onLog)
     }
 
     private fun mergeNormalizedStageIntoExtracted(stageDir: File, onLog: (String) -> Unit) {
-        val stagePath = shellQuote(stageDir.absolutePath)
-        val destPath = shellQuote(extractedDir.absolutePath)
-        val cmd = buildString {
-            append("umask 022 && if [ -d ").append(stagePath).append(" ] && [ -n \"\$(ls -A ").append(stagePath).append(" 2>/dev/null)\" ]; then ")
-            append("find ").append(stagePath).append(" -type d -exec chmod 0755 {} +")
-            append(" && find ").append(stagePath).append(" -type f -exec chmod 0644 {} +")
-            append(" && find ").append(stagePath).append(" -type f \\( -path '*/bin/*' -o -path '*/sbin/*' -o -path '*/xbin/*' -o -path '*/etc/init.d/*' -o -name '*.sh' \\) -exec chmod 0755 {} +")
-            append(" && mkdir -p ").append(destPath)
-            append(" && cp -a ").append(stagePath).append("/. ").append(destPath).append("/.")
-            append("; fi")
-        }
-        runToolProcess(listOf("/system/bin/sh", "-c", cmd), emptyMap(), onLog)
+        if (!stageDir.isDirectory || stageDir.listFiles().orEmpty().isEmpty()) return
+        normalizeAddonTreePermissions(stageDir)
+        copyAddonSource(stageDir, extractedDir, includeFolderName = false, onLog = onLog)
     }
 
     private fun copySelectedBaseAddons(
@@ -1454,7 +1478,7 @@ class StomoEngine(private val context: Context) {
             onLog = onLog,
             extraSevenZipArgs = excludeArgs
         )
-        normalizeAddonTreePermissions(baseAddonDir, onLog)
+        normalizeAddonTreePermissions(baseAddonDir)
         onLog(stomoTr("Copiando arquivos comuns de Stomo Base...", "Copying common Stomo Base files...", "Copiando archivos comunes de Stomo Base..."))
         baseAddonDir.listFiles().orEmpty()
             .filterNot { it.isDirectory && it.name.matches(Regex("android_\\d+")) }
@@ -1509,7 +1533,7 @@ class StomoEngine(private val context: Context) {
             extractZipFromUri(stomoDevicesUri, devicesAddonDir, "Stomo Devices", onLog)
         }
         val deviceDir = selectedAddonDir(devicesAddonDir, deviceVariant)
-        normalizeAddonTreePermissions(deviceDir, onLog)
+        normalizeAddonTreePermissions(deviceDir)
         onLog(stomoTr("Copiando arquivos exclusivos de $deviceVariant...", "Copying exclusive files for $deviceVariant...", "Copiando archivos exclusivos de $deviceVariant..."))
         copyAddonSource(deviceDir, extractedDir, includeFolderName = false, onLog = onLog)
     }
