@@ -7,7 +7,7 @@ import org.junit.Test
 
 class MotorolaFlashScriptsTest {
     @Test
-    fun createsImageSizedLogicalPartitionsWithoutStoppingOnFastbootFailure() {
+    fun createsImageSizedLogicalPartitionsWithBootloaderRebootAndPauseBeforeFinalReboot() {
         val plan = MotorolaFlashPlan(
             listOf(MotorolaFlashStep("flash", "boot", "boot.img", null))
         )
@@ -18,27 +18,43 @@ class MotorolaFlashScriptsTest {
             "system_ext" to 704_000_000L,
             "vendor" to 602_112_000L
         )
-        val commands = MotorolaFlashScripts.renderBatch(
-            plan,
-            sizes,
-            identity
-        ) {}
+        val batch = MotorolaFlashScripts.renderBatch(plan, sizes, identity) {}
         val shell = MotorolaFlashScripts.renderShell(plan, sizes, identity) {}
+
+        val batchLines = batch.lineSequence().toList()
+        val shellLines = shell.lineSequence().toList()
 
         assertEquals(
             "fastboot create-logical-partition product_a 0",
-            commands.lineSequence()
-                .firstOrNull { it.contains("create-logical-partition product_a") }
+            batchLines.firstOrNull { it.contains("create-logical-partition product_a") }
         )
-        assertTrue(commands.contains("@echo STOMO OS"))
-        assertTrue(commands.contains("@echo Android version: 15"))
-        assertTrue(commands.contains("@echo Device name: Motorola Edge 50 Ultra"))
-        assertTrue(commands.contains("@echo Device codename: A171UVM"))
-        assertTrue(commands.contains("@echo Maintainer: allexwin50"))
-        assertFalse(commands.contains("errorlevel"))
+        assertTrue(batch.contains("@echo STOMO OS"))
+        assertTrue(batch.contains("@echo Android version: 15"))
+        assertTrue(batch.contains("@echo Device name: Motorola Edge 50 Ultra"))
+        assertTrue(batch.contains("@echo Device codename: A171UVM"))
+        assertTrue(batch.contains("@echo Maintainer: allexwin50"))
+        assertFalse(batch.contains("errorlevel"))
         assertFalse(shell.contains("set -e"))
         assertTrue(shell.contains("printf '%s\\n' 'STOMO OS'"))
         assertTrue(shell.contains("Maintainer: allexwin50"))
+
+        val batchHeaderEnd = batchLines.indexOf("@echo Maintainer: allexwin50")
+        val batchAdbIndex = batchLines.indexOf("adb reboot-bootloader")
+        val batchFirstFastboot = batchLines.indexOf("fastboot flash boot boot.img")
+        val batchPauseIndex = batchLines.indexOfFirst { it.startsWith("set /p ") }
+        val batchRebootIndex = batchLines.lastIndexOf("fastboot reboot")
+        assertTrue(batchHeaderEnd in 0 until batchAdbIndex)
+        assertTrue(batchAdbIndex < batchFirstFastboot)
+        assertTrue(batchPauseIndex in (batchFirstFastboot + 1) until batchRebootIndex)
+
+        val shellHeaderEnd = shellLines.indexOf("printf '%s\\n' 'Maintainer: allexwin50'")
+        val shellAdbIndex = shellLines.indexOf("adb reboot-bootloader")
+        val shellFirstFastboot = shellLines.indexOf("fastboot flash boot boot.img")
+        val shellPauseIndex = shellLines.indexOf("read -r _")
+        val shellRebootIndex = shellLines.lastIndexOf("fastboot reboot")
+        assertTrue(shellHeaderEnd in 0 until shellAdbIndex)
+        assertTrue(shellAdbIndex < shellFirstFastboot)
+        assertTrue(shellPauseIndex in (shellFirstFastboot + 1) until shellRebootIndex)
     }
 
     @Test
