@@ -1,6 +1,6 @@
 <div align="center">
 
-# Stomo Builder
+# Stomo Engine
 
 **Compilador nativo para Android que transforma Motorola Stock ROMs em Stomo ROM diretamente no dispositivo.**
 
@@ -18,7 +18,7 @@
 
 ## Visão Geral
 
-O **Stomo Builder** é um aplicativo nativo desenvolvido em **Kotlin** e **Jetpack Compose** com suporte completo a **Material You (Monet)**, desfoque de fundo em diálogos (Android 12+), barra de navegação integrada ao tema e ícone adaptativo com camada monocromática (Android 13+).
+O **Stomo Engine** é um aplicativo nativo desenvolvido em **Kotlin** e **Jetpack Compose** com suporte completo a **Material You (Monet)**, desfoque de fundo em diálogos (Android 12+), barra de navegação integrada ao tema e ícone adaptativo com camada monocromática (Android 13+).
 
 Projetado para operar integralmente no próprio dispositivo **sem necessidade de acesso root**, o aplicativo automatiza todo o ciclo de preparação, modificação, validação e empacotamento da **Stomo ROM** — preservando permissões POSIX, *capabilities*, UID/GID e contextos SELinux oficiais.
 
