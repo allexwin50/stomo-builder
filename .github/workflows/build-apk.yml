@@ -15,9 +15,9 @@ on:
         default: false
         type: boolean
       publish_release:
-        description: 'Publicar GitHub Release manualmente (desativado por padrão)'
+        description: 'Publicar GitHub Release automaticamente'
         required: false
-        default: false
+        default: true
         type: boolean
 
 permissions:
@@ -329,7 +329,7 @@ jobs:
               if not nxt:
                   raise SystemExit(f"Tag inválida: {ref_name}")
           else:
-              base = parse_exact(base_ver) or (1, 0, 0)
+              base = max(parse_exact(base_ver) or (2, 0, 0), (2, 0, 0))
               parsed = []
               for t in existing:
                   m = re.match(r'^v?(\d+)\.(\d+)\.(\d+)(?:-build\.\d+)?$', t)
@@ -379,8 +379,14 @@ jobs:
           name: StomoEngine-release
           path: app/build/outputs/apk/release/app-release.apk
 
-      - name: Publish Release APK (Manual Only)
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+      - name: Publish Release APK Automatically
+        if: |
+          github.event_name != 'pull_request' &&
+          (
+            github.ref == 'refs/heads/main' ||
+            startsWith(github.ref, 'refs/tags/v') ||
+            (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+          )
         env:
           GH_TOKEN: ${{ github.token }}
           APP_VERSION_NAME: ${{ steps.version.outputs.name }}
