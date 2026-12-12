@@ -372,7 +372,12 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
                     BuildRuntime.logFileName(),
                     BuildRuntime.logsSnapshot()
                 )
-                BuildRuntime.appendLog(stomoTr("[LOG] Registro completo salvo em: ${logFile.absolutePath}", "[LOG] Full log saved to: ${logFile.absolutePath}", "[LOG] Registro completo guardado en: ${logFile.absolutePath}"))
+                val logDisplayPath = if (logFile.parentFile?.canonicalPath == engine.buildOutputDir.canonicalPath) {
+                    "Download/STOMO_BUILD/${logFile.name}"
+                } else {
+                    logFile.absolutePath
+                }
+                BuildRuntime.appendLog(stomoTr("[LOG] Registro completo salvo em: $logDisplayPath", "[LOG] Full log saved to: $logDisplayPath", "[LOG] Registro completo guardado en: $logDisplayPath"))
             } catch (saveError: Exception) {
                 BuildRuntime.appendLog(
                     stomoTr(
