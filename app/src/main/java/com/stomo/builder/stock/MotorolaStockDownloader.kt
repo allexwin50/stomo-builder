@@ -33,6 +33,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -741,5 +744,23 @@ class MotorolaStockDownloader(context: Context) {
         private const val KEY_CLIENT_UUID = "client_uuid"
         private const val KEY_SESSION_TOKEN = "session_token"
         private const val KEY_RSA_KEY = "rsa_public_key"
+    }
+}
+
+object MotoAuthCallbackBus {
+    private val _pendingCallbackUri = MutableStateFlow<String?>(null)
+    val pendingCallbackUri: StateFlow<String?> = _pendingCallbackUri.asStateFlow()
+
+    fun emit(rawUri: String?) {
+        val candidate = rawUri?.trim().orEmpty()
+        if (candidate.isNotBlank() && MotorolaStockProtocol.extractAuthTokenFromInput(candidate) != null) {
+            _pendingCallbackUri.value = candidate
+        }
+    }
+
+    fun consume(): String? {
+        val current = _pendingCallbackUri.value
+        _pendingCallbackUri.value = null
+        return current
     }
 }
