@@ -161,7 +161,12 @@ class BuildForegroundService : Service() {
                             BuildRuntime.logFileName(),
                             BuildRuntime.logsSnapshot()
                         )
-                        BuildRuntime.appendLog(stomoTr("[LOG] Registro completo salvo em: ${logFile.absolutePath}", "[LOG] Full log saved to: ${logFile.absolutePath}", "[LOG] Registro completo guardado en: ${logFile.absolutePath}"))
+                        val logDisplayPath = if (logFile.parentFile?.canonicalPath == activeEngine.buildOutputDir.canonicalPath) {
+                            "Download/STOMO_BUILD/${logFile.name}"
+                        } else {
+                            logFile.absolutePath
+                        }
+                        BuildRuntime.appendLog(stomoTr("[LOG] Registro completo salvo em: $logDisplayPath", "[LOG] Full log saved to: $logDisplayPath", "[LOG] Registro completo guardado en: $logDisplayPath"))
                     } catch (e: Exception) {
                         BuildRuntime.appendLog(stomoTr("[ERRO] Não foi possível salvar o registro da build: ${e.message}", "[ERROR] Could not save build log: ${e.message}", "[ERROR] No se pudo guardar el registro de compilación: ${e.message}"))
                     }
