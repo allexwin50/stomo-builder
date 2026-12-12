@@ -63,7 +63,7 @@ jobs:
           path: |
             app/src/main/assets/bin
             app/src/main/jniLibs/arm64-v8a
-          key: stomo-native-bins-v10-romtools-${{ hashFiles('.github/patches/*') }}
+          key: stomo-native-bins-v11-bionic-rootless-${{ hashFiles('.github/patches/*') }}
 
       - name: Decide if Apktool rebuild is required
         id: apktool_check
@@ -196,7 +196,6 @@ jobs:
             }
           }
 
-          install_uploaded_tool "busybox" "libbusybox.so"
           install_uploaded_tool "e2fsdroid" "libe2fsdroid.so"
           install_uploaded_tool "extract.erofs" "libextract.erofs.so"
           install_uploaded_tool "extract.f2fs" "libextract.f2fs.so"
@@ -208,14 +207,6 @@ jobs:
           install_uploaded_tool "resize2fs" "libresize2fs.so"
           install_uploaded_tool "simg2img" "libsimg2img.so"
           install_uploaded_tool "sload_f2fs" "libsload.f2fs.so"
-
-          SEVEN_ZIP_URL=$(curl -fsSL --retry 3 --retry-delay 2 --max-time 30 https://www.7-zip.org/download.html \
-            | grep -Eo 'https://github\.com/ip7z/7zip/releases/download/[^"]*/7z[0-9]+-linux-arm64\.tar\.xz' \
-            | head -n 1)
-          test -n "$SEVEN_ZIP_URL"
-          curl -fL --retry 3 --retry-delay 2 "$SEVEN_ZIP_URL" -o /tmp/debs/7z.tar.xz
-          tar -xf /tmp/debs/7z.tar.xz -C /tmp/debs
-          if [ -f /tmp/debs/7zzs ]; then cp /tmp/debs/7zzs "$JNIDIR/lib7z.so"; else cp /tmp/debs/7zz "$JNIDIR/lib7z.so"; fi
 
           # Baixa o índice Packages UMA única vez (antes baixava 14 vezes!)
           MIRROR_USED=""
@@ -238,13 +229,13 @@ jobs:
             fi
           }
 
-          for pkg in android-tools e2fsprogs zip zlib libc++ libandroid-support libbz2 \
+          for pkg in android-tools e2fsprogs 7zip busybox zip zlib libc++ libandroid-support libbz2 \
             libuuid libblkid libcom_err libext2fs libe2p libandroid-selinux pcre2; do
             fetch_pkg "$pkg"
           done
 
           copy_termux_tool() {
-            FOUND_BIN=$(find /tmp/debs -type f -name "$1" -print -quit)
+            FOUND_BIN=$(find /tmp/debs -type f -path '*/bin/*' -name "$1" -print -quit)
             test -n "$FOUND_BIN" || { echo "[ERRO] Missing Termux binary: $1" >&2; exit 1; }
             cp -L "$FOUND_BIN" "$JNIDIR/$2"
           }
@@ -254,10 +245,20 @@ jobs:
             cp -L "$FOUND_LIB" "$JNIDIR/$2"
           }
 
+          copy_termux_tool "7zz" "lib7z.so"
+          copy_termux_tool "busybox" "libbusybox.so"
           copy_termux_tool "debugfs" "libdebugfs.so"
           copy_termux_tool "e2fsck" "libe2fsck.so"
           copy_termux_tool "lpunpack" "liblpunpack.so"
           copy_termux_tool "zip" "libzip.so"
+
+          BUSYBOX_LIB=$(find /tmp/debs/ext_busybox -type f -name 'libbusybox.so.*' -print -quit)
+          test -n "$BUSYBOX_LIB" || { echo "[ERRO] Missing Termux libbusybox runtime library" >&2; exit 1; }
+          BUSYBOX_SONAME=$(readelf -d "$BUSYBOX_LIB" | awk -F'[][]' '/\(SONAME\)/ {print $2; exit}')
+          test -n "$BUSYBOX_SONAME" || BUSYBOX_SONAME=$(basename "$BUSYBOX_LIB")
+          cp -L "$BUSYBOX_LIB" "$JNIDIR/libbusybox_core.so"
+          patchelf --set-soname libbusybox_core.so "$JNIDIR/libbusybox_core.so"
+          patchelf --replace-needed "$BUSYBOX_SONAME" libbusybox_core.so "$JNIDIR/libbusybox.so"
 
           MKE2FS_CONF=$(find /tmp/debs -type f -name "mke2fs.conf" -print -quit)
           test -n "$MKE2FS_CONF" && cp "$MKE2FS_CONF" app/src/main/assets/bin/mke2fs.conf
@@ -279,6 +280,16 @@ jobs:
             readelf -d "$TOOL_PATH" 2>/dev/null | grep -Fq '[libz.so.1]' && patchelf --replace-needed libz.so.1 libz.so "$TOOL_PATH"
             readelf -d "$TOOL_PATH" 2>/dev/null | grep -Fq '[libbz2.so.1.0]' && patchelf --replace-needed libbz2.so.1.0 libbz2.so "$TOOL_PATH"
             readelf -d "$TOOL_PATH" 2>/dev/null | grep -q '(NEEDED)' && patchelf --set-rpath '$ORIGIN' "$TOOL_PATH"
+          done
+          for BIN_CHECK in "$JNIDIR/lib7z.so" "$JNIDIR/libbusybox.so" "$JNIDIR/libbusybox_core.so"; do
+            test -s "$BIN_CHECK" || { echo "[ERRO] Missing Bionic binary: $BIN_CHECK" >&2; exit 1; }
+            readelf -h "$BIN_CHECK" | grep -q 'Machine:.*AArch64' || {
+              echo "[ERRO] Not ARM64: $BIN_CHECK" >&2; exit 1;
+            }
+            if grep -Fq 'GLIBC_TUNABLES' "$BIN_CHECK"; then
+              echo "[ERRO] Binary uses glibc (blocked by Android seccomp without root): $BIN_CHECK" >&2
+              exit 1
+            fi
           done
           chmod +x "$JNIDIR"/*.so 2>/dev/null || true
 
