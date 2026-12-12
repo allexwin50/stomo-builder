@@ -82,6 +82,63 @@ fun StockRomDownloaderDialog(
     onOpenExternalBrowser: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var pendingDownloadItem by remember { mutableStateOf<MotorolaFirmwareItem?>(null) }
+    var showCancelDownloadConfirmation by remember { mutableStateOf(false) }
+
+    val confirmItem = pendingDownloadItem
+    if (confirmItem != null && !vm.isDownloadingStockRom) {
+        AlertDialog(
+            onDismissRequest = { pendingDownloadItem = null },
+            title = { DialogTitle(stringResource(R.string.stock_dl_confirm_start_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.stock_dl_confirm_start_message,
+                        confirmItem.romName
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDownloadItem = null
+                    vm.startStockRomDownload(confirmItem)
+                }) {
+                    Text(stringResource(R.string.stock_dl_btn_download_rom))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDownloadItem = null }) {
+                    Text(stringResource(R.string.addon_cancel))
+                }
+            }
+        )
+    }
+
+    if (showCancelDownloadConfirmation && vm.isDownloadingStockRom) {
+        AlertDialog(
+            onDismissRequest = { showCancelDownloadConfirmation = false },
+            title = { DialogTitle(stringResource(R.string.stock_dl_confirm_cancel_title)) },
+            text = { Text(stringResource(R.string.stock_dl_confirm_cancel_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showCancelDownloadConfirmation = false
+                    vm.cancelStockRomDownload()
+                }) {
+                    Text(stringResource(R.string.stock_dl_btn_confirm_cancel))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCancelDownloadConfirmation = false }) {
+                    Text(stringResource(R.string.addon_cancel))
+                }
+            }
+        )
+    }
+
+    val isStockConfirmOpen =
+        (confirmItem != null && !vm.isDownloadingStockRom) ||
+        (showCancelDownloadConfirmation && vm.isDownloadingStockRom)
+
     Dialog(
         onDismissRequest = { if (!vm.isDownloadingStockRom) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -90,7 +147,8 @@ fun StockRomDownloaderDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.95f)
-                .heightIn(max = 680.dp),
+                .heightIn(max = 680.dp)
+                .then(if (isStockConfirmOpen) Modifier.blur(8.dp) else Modifier),
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp
@@ -422,7 +480,7 @@ fun StockRomDownloaderDialog(
                                     )
                                 }
                                 OutlinedButton(
-                                    onClick = vm::cancelStockRomDownload,
+                                    onClick = { showCancelDownloadConfirmation = true },
                                     modifier = Modifier.align(Alignment.End)
                                 ) {
                                     Text(stringResource(R.string.btn_cancel))
@@ -475,7 +533,7 @@ fun StockRomDownloaderDialog(
                             FirmwareResultCard(
                                 item = fw,
                                 enabled = !vm.isDownloadingStockRom,
-                                onDownload = { vm.startStockRomDownload(fw) }
+                                onDownload = { pendingDownloadItem = fw }
                             )
                         }
                     }
