@@ -410,7 +410,9 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var isValidatingMotoLogin by mutableStateOf(false)
         private set
-    var motoLoginWebUrl by mutableStateOf<String?>(null)
+    var waitingForBrowserLogin by mutableStateOf(false)
+        private set
+    var manualMotoCallbackInput by mutableStateOf("")
         private set
     var stockModelCode by mutableStateOf("")
         private set
@@ -478,18 +480,25 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         stockGlobalSearch = enabled
     }
 
-    fun startMotoInAppLogin() {
+    fun updateManualMotoCallbackInput(value: String) {
+        manualMotoCallbackInput = value.trim()
+    }
+
+    fun openMotoBrowserLogin(onLaunchUrl: (String) -> Unit) {
         if (isPreparingMotoLogin) return
         isPreparingMotoLogin = true
         stockSearchError = null
+        stockSearchStatus = null
         viewModelScope.launch {
             try {
-                motoLoginWebUrl = stockDownloader.prepareLoginUrl()
+                val loginUrl = stockDownloader.prepareLoginUrl()
+                waitingForBrowserLogin = true
+                onLaunchUrl(loginUrl)
             } catch (e: Exception) {
                 stockSearchError = e.message ?: stomoTr(
-                    "Não foi possível abrir o login da Motorola.",
-                    "Could not open Motorola login.",
-                    "No se pudo abrir el inicio de sesión de Motorola."
+                    "Não foi possível abrir o login da Motorola no navegador.",
+                    "Could not open Motorola login in the browser.",
+                    "No se pudo abrir el inicio de sesión de Motorola en el navegador."
                 )
             } finally {
                 isPreparingMotoLogin = false
@@ -497,9 +506,10 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun dismissMotoLoginWebView() {
-        motoLoginWebUrl = null
-        isValidatingMotoLogin = false
+    fun submitManualMotoCallback() {
+        val raw = manualMotoCallbackInput.trim()
+        if (raw.isBlank()) return
+        handleMotoLoginCallback(raw)
     }
 
     fun handleMotoLoginCallback(rawUri: String) {
@@ -511,14 +521,14 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
                 val ok = stockDownloader.completeLoginFromCallback(rawUri)
                 if (ok) {
                     isMotoLoggedIn = true
-                    motoLoginWebUrl = null
+                    waitingForBrowserLogin = false
+                    manualMotoCallbackInput = ""
                     stockSearchStatus = stomoTr(
                         "Login Motorola confirmado! Agora você já pode buscar a Stock ROM.",
                         "Motorola login confirmed! You can now search for Stock ROM.",
                         "¡Inicio de sesión de Motorola confirmado! Ahora puedes buscar la Stock ROM."
                     )
                 } else {
-                    motoLoginWebUrl = null
                     stockSearchError = stomoTr(
                         "Não foi possível validar o token de login da Motorola. Tente entrar novamente.",
                         "Could not validate Motorola login token. Please sign in again.",
@@ -526,7 +536,6 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             } catch (e: Exception) {
-                motoLoginWebUrl = null
                 stockSearchError = e.message
             } finally {
                 isValidatingMotoLogin = false
@@ -537,6 +546,8 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     fun logoutMotoSession() {
         stockDownloader.clearSession()
         isMotoLoggedIn = false
+        waitingForBrowserLogin = false
+        manualMotoCallbackInput = ""
         stockSearchResults = emptyList()
         stockSearchStatus = null
         stockSearchError = null
