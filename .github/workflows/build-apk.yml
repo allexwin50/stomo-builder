@@ -1,1 +1,383 @@
-hjkf
+name: Build & Release Stomo Builder APK
+
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      rebuild_apktool:
+        description: 'Forçar recompilação do Apktool upstream'
+        required: false
+        default: false
+        type: boolean
+      publish_release:
+        description: 'Publicar GitHub Release automaticamente'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+
+      - name: Detect changed areas
+        id: changes
+        run: |
+          set -euo pipefail
+          PATCH_CHANGED=false
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            PATCH_CHANGED=true
+          elif git rev-parse HEAD~1 >/dev/null 2>&1; then
+            if git diff --name-only HEAD~1 HEAD | grep -Eq '^(app/src/main/assets/scripts/00-patch_stomo_unificado\.sh|extras/)'; then
+              PATCH_CHANGED=true
+            fi
+          else
+            PATCH_CHANGED=true
+          fi
+          echo "patch_changed=$PATCH_CHANGED" >> "$GITHUB_OUTPUT"
+
+      - name: Validate active build scripts
+        run: bash .github/scripts/test-build-scripts.sh
+
+      - name: Cache Native Binaries & Apktool
+        id: cache-bins
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/src/main/assets/bin
+            app/src/main/jniLibs/arm64-v8a
+          key: stomo-native-bins-v10-romtools-${{ hashFiles('.github/patches/*') }}
+
+      - name: Decide if Apktool rebuild is required
+        id: apktool_check
+        run: |
+          NEED_APKTOOL=false
+          if [ "${{ inputs.rebuild_apktool }}" = "true" ] || [ ! -s app/src/main/assets/bin/apktool.jar ]; then
+            NEED_APKTOOL=true
+          fi
+          echo "need_apktool=$NEED_APKTOOL" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Android SDK 34 and 35
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-34 platforms;android-35 build-tools;34.0.0 build-tools;35.0.0'
+          accept-android-sdk-licenses: true
+
+      - name: Set up JDK 21 for Apktool
+        if: steps.apktool_check.outputs.need_apktool == 'true' || steps.changes.outputs.patch_changed == 'true'
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Checkout latest upstream Apktool
+        if: steps.apktool_check.outputs.need_apktool == 'true' || steps.changes.outputs.patch_changed == 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: iBotPeaches/Apktool
+          ref: main
+          path: apktool-upstream
+
+      - name: Build latest upstream Apktool
+        if: steps.apktool_check.outputs.need_apktool == 'true' || steps.changes.outputs.patch_changed == 'true'
+        run: ./gradlew :brut.apktool:apktool-cli:shadowJar --no-daemon -x test
+        working-directory: apktool-upstream
+
+      - name: Test framework and services patches with repository fixtures
+        if: steps.changes.outputs.patch_changed == 'true'
+        run: |
+          set -euo pipefail
+          RAW_JAR=$(find "$GITHUB_WORKSPACE/apktool-upstream/brut.apktool/apktool-cli/build/libs/" \
+            -maxdepth 1 -type f -name "*.jar" \
+            ! -name "*-sources.jar" ! -name "*-javadoc.jar" | sort | head -n 1)
+          test -s "$RAW_JAR"
+
+          TEST_ROOT=$(mktemp -d "$RUNNER_TEMP/stomo-jar-tests.XXXXXX")
+          WORK_DIR="$TEST_ROOT/work"
+          SCRIPT_DIR="$TEST_ROOT/script"
+          TOOLS_DIR="$TEST_ROOT/tools"
+          mkdir -p "$WORK_DIR/system/framework" "$SCRIPT_DIR" "$TOOLS_DIR"
+          cp extras/framework.jar "$WORK_DIR/system/framework/framework.jar"
+          cp extras/services.jar "$WORK_DIR/system/framework/services.jar"
+          cp "$RAW_JAR" "$SCRIPT_DIR/apktool.jar"
+          ln -s "$(command -v zip)" "$SCRIPT_DIR/zip"
+          cat > "$TOOLS_DIR/dalvikvm" <<'EOF'
+          #!/usr/bin/env bash
+          exec java "$@"
+          EOF
+          chmod +x "$TOOLS_DIR/dalvikvm"
+          sed \
+            -e "s|^BASE_DIR=.*|BASE_DIR='$WORK_DIR'|" \
+            -e "s|^HEAP_SERVICES=.*|HEAP_SERVICES='-Xmx3g'|" \
+            -e "s|^HEAP_FRAMEWORK=.*|HEAP_FRAMEWORK='-Xmx3g'|" \
+            app/src/main/assets/scripts/00-patch_stomo_unificado.sh \
+            > "$SCRIPT_DIR/00-patch_stomo_unificado.sh"
+
+          PATH="$TOOLS_DIR:$PATH" \
+          JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=8" \
+            bash "$SCRIPT_DIR/00-patch_stomo_unificado.sh" \
+              | tee "$TEST_ROOT/patch.log"
+
+          test -s "$WORK_DIR/system/framework/framework.jar"
+          test -s "$WORK_DIR/system/framework/services.jar"
+          test "$(grep -c '^\[SUCESSO\]' "$TEST_ROOT/patch.log")" -eq 2
+          unzip -tq "$WORK_DIR/system/framework/framework.jar"
+          unzip -tq "$WORK_DIR/system/framework/services.jar"
+
+      - name: Convert latest Apktool to Android DEX
+        if: steps.apktool_check.outputs.need_apktool == 'true'
+        run: |
+          set -euo pipefail
+          RAW_JAR=$(find "$GITHUB_WORKSPACE/apktool-upstream/brut.apktool/apktool-cli/build/libs/" \
+            -maxdepth 1 -type f -name "*.jar" \
+            ! -name "*-sources.jar" ! -name "*-javadoc.jar" | sort | head -n 1)
+          test -s "$RAW_JAR"
+
+          D8_BIN="$ANDROID_HOME/build-tools/35.0.0/d8"
+          ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          mkdir -p /tmp/stomo-apktool/dex app/src/main/assets/bin
+          cp "$RAW_JAR" /tmp/stomo-apktool/apktool_android.jar
+          "$D8_BIN" --release --min-api 35 --lib "$ANDROID_JAR" \
+            --output /tmp/stomo-apktool/dex /tmp/stomo-apktool/apktool_android.jar
+
+          mapfile -t REMOVE_ENTRIES < <(
+            unzip -Z1 /tmp/stomo-apktool/apktool_android.jar \
+              | grep -E '(^|/)[^/]+\.class$|^META-INF/.*\.(SF|DSA|RSA)$|^prebuilt/(windows|macosx)/' || true
+          )
+          if [ "${#REMOVE_ENTRIES[@]}" -gt 0 ]; then
+            zip -q -d /tmp/stomo-apktool/apktool_android.jar "${REMOVE_ENTRIES[@]}"
+          fi
+          (cd /tmp/stomo-apktool/dex && zip -q -u ../apktool_android.jar classes*.dex)
+          unzip -tq /tmp/stomo-apktool/apktool_android.jar
+          cp /tmp/stomo-apktool/apktool_android.jar app/src/main/assets/bin/apktool.jar
+          echo "[OK] Built latest upstream Apktool for Android API 35+."
+
+      - name: Set up JDK 17 for app
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Bundle ARM64 Native Tools & Runtime Libraries
+        if: steps.cache-bins.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y \
+            binutils curl patchelf xz-utils zstd
+          mkdir -p app/src/main/assets/bin app/src/main/jniLibs/arm64-v8a /tmp/debs
+          JNIDIR="$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
+          test -s app/src/main/assets/bin/apktool.jar
+
+          install_uploaded_tool() {
+            SOURCE="$GITHUB_WORKSPACE/.github/patches/$1"
+            DESTINATION="$JNIDIR/$2"
+            test -s "$SOURCE" || { echo "[ERRO] Missing native tool: $SOURCE" >&2; exit 1; }
+            cp "$SOURCE" "$DESTINATION"
+            chmod +x "$DESTINATION"
+            readelf -h "$DESTINATION" | grep -q 'Machine:.*AArch64' || {
+              echo "[ERRO] Not ARM64: $SOURCE" >&2; exit 1;
+            }
+          }
+
+          install_uploaded_tool "busybox" "libbusybox.so"
+          install_uploaded_tool "e2fsdroid" "libe2fsdroid.so"
+          install_uploaded_tool "extract.erofs" "libextract.erofs.so"
+          install_uploaded_tool "extract.f2fs" "libextract.f2fs.so"
+          install_uploaded_tool "img2simg" "libimg2simg.so"
+          install_uploaded_tool "lpmake" "liblpmake.so"
+          install_uploaded_tool "mke2fs" "libmke2fs.so"
+          install_uploaded_tool "mkfs.erofs" "libmkfs.erofs.so"
+          install_uploaded_tool "mkfs.f2fs" "libmkfs.f2fs.so"
+          install_uploaded_tool "resize2fs" "libresize2fs.so"
+          install_uploaded_tool "simg2img" "libsimg2img.so"
+          install_uploaded_tool "sload_f2fs" "libsload.f2fs.so"
+
+          SEVEN_ZIP_URL=$(curl -fsSL --retry 3 --retry-delay 2 --max-time 30 https://www.7-zip.org/download.html \
+            | grep -Eo 'https://github\.com/ip7z/7zip/releases/download/[^"]*/7z[0-9]+-linux-arm64\.tar\.xz' \
+            | head -n 1)
+          test -n "$SEVEN_ZIP_URL"
+          curl -fL --retry 3 --retry-delay 2 "$SEVEN_ZIP_URL" -o /tmp/debs/7z.tar.xz
+          tar -xf /tmp/debs/7z.tar.xz -C /tmp/debs
+          if [ -f /tmp/debs/7zzs ]; then cp /tmp/debs/7zzs "$JNIDIR/lib7z.so"; else cp /tmp/debs/7zz "$JNIDIR/lib7z.so"; fi
+
+          # Baixa o índice Packages UMA única vez (antes baixava 14 vezes!)
+          MIRROR_USED=""
+          for MIRROR in "https://packages-cf.termux.dev/apt/termux-main" "https://packages.termux.dev/apt/termux-main"; do
+            if curl -fsSL --retry 2 --max-time 25 "$MIRROR/dists/stable/main/binary-aarch64/Packages" -o /tmp/debs/Packages 2>/dev/null; then
+              MIRROR_USED="$MIRROR"
+              break
+            fi
+          done
+          test -n "$MIRROR_USED" || { echo "[ERRO] Falha ao baixar índice Termux." >&2; exit 1; }
+
+          fetch_pkg() {
+            PKG_NAME="$1"
+            FILENAME=$(awk -v pkg="$PKG_NAME" '$1=="Package:" && $2==pkg {found=1} found && $1=="Filename:" {print $2; exit}' /tmp/debs/Packages)
+            [ -n "$FILENAME" ] || return 0
+            DEB_PATH="/tmp/debs/${PKG_NAME}.deb"
+            if curl -fsSL --retry 2 --max-time 30 "$MIRROR_USED/$FILENAME" -o "$DEB_PATH" 2>/dev/null && [ -s "$DEB_PATH" ]; then
+              mkdir -p "/tmp/debs/ext_${PKG_NAME}"
+              dpkg-deb -x "$DEB_PATH" "/tmp/debs/ext_${PKG_NAME}"
+            fi
+          }
+
+          for pkg in android-tools e2fsprogs zip zlib libc++ libandroid-support libbz2 \
+            libuuid libblkid libcom_err libext2fs libe2p libandroid-selinux pcre2; do
+            fetch_pkg "$pkg"
+          done
+
+          copy_termux_tool() {
+            FOUND_BIN=$(find /tmp/debs -type f -name "$1" -print -quit)
+            test -n "$FOUND_BIN" || { echo "[ERRO] Missing Termux binary: $1" >&2; exit 1; }
+            cp -L "$FOUND_BIN" "$JNIDIR/$2"
+          }
+          copy_runtime_library() {
+            FOUND_LIB=$(find /tmp/debs \( -type f -o -type l \) -name "$1" -print -quit)
+            test -n "$FOUND_LIB" || { echo "[ERRO] Missing runtime lib: $1" >&2; exit 1; }
+            cp -L "$FOUND_LIB" "$JNIDIR/$2"
+          }
+
+          copy_termux_tool "debugfs" "libdebugfs.so"
+          copy_termux_tool "e2fsck" "libe2fsck.so"
+          copy_termux_tool "lpunpack" "liblpunpack.so"
+          copy_termux_tool "zip" "libzip.so"
+
+          MKE2FS_CONF=$(find /tmp/debs -type f -name "mke2fs.conf" -print -quit)
+          test -n "$MKE2FS_CONF" && cp "$MKE2FS_CONF" app/src/main/assets/bin/mke2fs.conf
+
+          copy_runtime_library "libz.so.1" "libz.so"
+          copy_runtime_library "libc++_shared.so" "libc++_shared.so"
+          copy_runtime_library "libandroid-support.so" "libandroid-support.so"
+          copy_runtime_library "libbz2.so.1.0" "libbz2.so"
+
+          for package_dir in \
+            /tmp/debs/ext_e2fsprogs /tmp/debs/ext_libuuid /tmp/debs/ext_libblkid \
+            /tmp/debs/ext_libcom_err /tmp/debs/ext_libext2fs /tmp/debs/ext_libe2p \
+            /tmp/debs/ext_libandroid-selinux /tmp/debs/ext_pcre2; do
+            [ -d "$package_dir" ] && find "$package_dir" \( -type f -o -type l \) -name 'lib*.so*' -exec cp -L {} "$JNIDIR/" \;
+          done
+
+          for TOOL_PATH in "$JNIDIR"/*.so*; do
+            [ -f "$TOOL_PATH" ] || continue
+            readelf -d "$TOOL_PATH" 2>/dev/null | grep -Fq '[libz.so.1]' && patchelf --replace-needed libz.so.1 libz.so "$TOOL_PATH"
+            readelf -d "$TOOL_PATH" 2>/dev/null | grep -Fq '[libbz2.so.1.0]' && patchelf --replace-needed libbz2.so.1.0 libbz2.so "$TOOL_PATH"
+            readelf -d "$TOOL_PATH" 2>/dev/null | grep -q '(NEEDED)' && patchelf --set-rpath '$ORIGIN' "$TOOL_PATH"
+          done
+          chmod +x "$JNIDIR"/*.so 2>/dev/null || true
+
+      - name: Setup Gradle with Cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+          cache-read-only: false
+
+      - name: Resolve Next App Version (SemVer Auto-Bump)
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          BASE_VERSION="$(sed -n 's/^[[:space:]]*versionName =.*"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          BASE_CODE="$(sed -n 's/^[[:space:]]*versionCode =[^0-9]*\([0-9][0-9]*\).*/\1/p' app/build.gradle.kts | head -n 1)"
+          TAGS_FILE="/tmp/existing_tags.txt"
+          {
+            git ls-remote --tags --refs origin 'v*' 2>/dev/null | awk -F'refs/tags/' '{print $2}' || true
+            gh release list --limit 200 --json tagName --jq '.[].tagName' 2>/dev/null || true
+          } | sort -u > "$TAGS_FILE"
+
+          read -r NEXT_VERSION NEXT_CODE < <(python3 - "$BASE_VERSION" "${BASE_CODE:-1}" "${GITHUB_REF:-}" "$TAGS_FILE" << 'EOF'
+          import re, sys
+
+          base_ver, base_code, ref_name, tags_file = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+          with open(tags_file, "r", encoding="utf-8") as fh:
+              existing = [line.strip() for line in fh if line.strip()]
+
+          def parse_exact(v):
+              m = re.match(r'^v?(\d+)\.(\d+)\.(\d+)$', v.strip())
+              return tuple(map(int, m.groups())) if m else None
+
+          if ref_name.startswith("refs/tags/v"):
+              nxt = parse_exact(ref_name[len("refs/tags/"):])
+              if not nxt:
+                  raise SystemExit(f"Tag inválida: {ref_name}")
+          else:
+              base = parse_exact(base_ver) or (1, 0, 0)
+              parsed = []
+              for t in existing:
+                  m = re.match(r'^v?(\d+)\.(\d+)\.(\d+)(?:-build\.\d+)?$', t)
+                  if m:
+                      parsed.append(tuple(map(int, m.groups())))
+              highest = max(parsed) if parsed else None
+              if highest is None or base > highest:
+                  nxt = base
+              else:
+                  nxt = (highest[0], highest[1], highest[2] + 1)
+              clean_set = {parse_exact(t) for t in existing if parse_exact(t)}
+              while nxt in clean_set:
+                  nxt = (nxt[0], nxt[1], nxt[2] + 1)
+
+          ver_str = f"{nxt[0]}.{nxt[1]}.{nxt[2]}"
+          ver_code = max(base_code, nxt[0] * 100000 + nxt[1] * 1000 + nxt[2])
+          print(ver_str, ver_code)
+          EOF
+          )
+
+          echo "name=$NEXT_VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$NEXT_CODE" >> "$GITHUB_OUTPUT"
+          echo "[INFO] Versão resolvida automaticamente: v$NEXT_VERSION (versionCode=$NEXT_CODE)"
+
+      - name: Run Unit Tests & Build Release APK Only
+        run: >-
+          gradle testReleaseUnitTest assembleRelease
+          -PappVersionName=${{ steps.version.outputs.name }}
+          -PappVersionCode=${{ steps.version.outputs.code }}
+          --build-cache --parallel
+
+      - name: Verify Release APK
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          unzip -tq "$APK"
+          unzip -p "$APK" assets/bin/apktool.jar > /tmp/packed-apktool.jar
+          cmp -s app/src/main/assets/bin/apktool.jar /tmp/packed-apktool.jar
+          ! unzip -Z1 "$APK" | grep -Eq '(^|/)(framework|services)\.jar$'
+          unzip -Z1 "$APK" | grep -Fxq 'assets/scripts/romtool.sh'
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: StomoBuilder-release
+          path: app/build/outputs/apk/release/app-release.apk
+
+      - name: Publish Release APK Automatically
+        if: |
+          github.event_name != 'pull_request' &&
+          (
+            github.ref == 'refs/heads/main' ||
+            startsWith(github.ref, 'refs/tags/v') ||
+            (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+          )
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.name }}
+          APP_VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: bash .github/scripts/publish-release.sh app/build/outputs/apk/release/app-release.apk
