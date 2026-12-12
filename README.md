@@ -20,7 +20,7 @@
 
 O **Stomo Builder** é um aplicativo nativo desenvolvido em **Kotlin** e **Jetpack Compose** com suporte completo a **Material You (Monet)**, desfoque de fundo em diálogos (Android 12+), barra de navegação integrada ao tema e ícone adaptativo com camada monocromática (Android 13+).
 
-Projetado para operar integralmente no próprio dispositivo com **acesso root**, o aplicativo automatiza todo o ciclo de preparação, modificação, validação e empacotamento da **Stomo ROM** — preservando permissões POSIX, *capabilities*, UID/GID e contextos SELinux oficiais.
+Projetado para operar integralmente no próprio dispositivo **sem necessidade de acesso root**, o aplicativo automatiza todo o ciclo de preparação, modificação, validação e empacotamento da **Stomo ROM** — preservando permissões POSIX, *capabilities*, UID/GID e contextos SELinux oficiais.
 
 ---
 
@@ -46,8 +46,8 @@ Todos os recursos oficiais estão integrados diretamente no cabeçalho do aplica
 - **Detecção automática de atualizações (GitHub Releases):** ao iniciar, o aplicativo verifica silenciosamente em segundo plano se há uma versão mais recente publicada no GitHub. Havendo atualização disponível, exibe um indicador discreto (`!`) antes dos atalhos do cabeçalho; ao aceitar no diálogo, o download do APK ocorre integralmente em segundo plano e o instalador do Android é aberto automaticamente ao concluir.
 - **Suporte integral a EROFS, EXT4 e F2FS:** detecção automática do sistema de arquivos de cada partição (`product`, `system`, `system_ext` e `vendor`) ou conversão unificada para o formato desejado, com verificação estrita de integridade, árvore de arquivos, links simbólicos e permissões via `romtool.sh`.
 - **Internacionalização completa (`PT-BR`, `EN`, `ES`):** adaptação automática ao idioma e à região do sistema em toda a interface, notificações, registros do terminal e saída de todos os scripts shell executados (via `STOMO_LANG`).
-- **Terminal em tempo real e auditoria completa:** exibição formal e livre de duplicatas das 11 etapas de compilação, avisos, cronômetro de duração total e caminho exato do pacote gerado (`Download/STOMO_BUILD/`). O registro integral é arquivado automaticamente com data e hora em `/data/STOMO/com.stomo.builder/logs`.
-- **Controle de execução e gestão de espaço:** suporte a pausar e retomar em pontos seguros do pipeline, além da remoção automática de arquivos intermediários, *sparsechunks* e caches ao final de cada etapa, preservando intactos os arquivos de origem do usuário.
+- **Terminal em tempo real e auditoria completa:** exibição formal e livre de duplicatas das 11 etapas de compilação, avisos, cronômetro de duração total e caminho exato do pacote gerado (`Download/STOMO_BUILD/`). O registro integral é arquivado automaticamente com data e hora em `Download/STOMO_BUILD/`, diretamente junto ao pacote compilado.
+- **Gestão inteligente de armazenamento:** remoção automática de arquivos intermediários, *sparsechunks* e caches ao final de cada etapa, preservando intactos os arquivos de origem do usuário.
 
 ---
 
@@ -87,7 +87,7 @@ Todas as opções abaixo iniciam ativadas por padrão e podem ser ajustadas livr
 
 ## Fluxo de Compilação e Saída Final
 
-Todo o processamento temporário ocorre em `/data/STOMO/com.stomo.builder`, seguindo um pipeline estruturado de 11 etapas:
+Todo o processamento temporário ocorre no diretório privado do aplicativo em `/data/user/0/com.stomo.builder/files/stomo` (100% sem root), seguindo um pipeline estruturado de 11 etapas:
 
 1. **Preparação da Stock ROM:** extração do arquivo ZIP original com detecção automática de imagens `.img` já disponíveis (dispensando mesclagem e desempacotamento de `super` quando já estiverem prontas).
 2. **Extração de partições:** reconstrução de `super.img` (quando necessário), desempacotamento de `system_a`, `system_ext_a`, `product_a` e `vendor_a`, e extração via `romtool.sh` com preservação de metadados.
@@ -97,9 +97,9 @@ Todo o processamento temporário ocorre em `/data/STOMO/com.stomo.builder`, segu
 
 ### Artefato Gerado
 
-- **Diretório de saída:** `/sdcard/Download/STOMO_BUILD/` (exibido no terminal como `Download/STOMO_BUILD/<arquivo>.zip`).
+- **Diretório de saída:** `/sdcard/Download/STOMO_BUILD/` (exibido no terminal como `Download/STOMO_BUILD/<arquivo>.zip`), onde também é salvo automaticamente o registro completo da compilação (`StomoBuilder_<data>.log`).
 - **Padrão de nomenclatura:** `Stomo-<modelo>-<produto>-<versão>-<build>-<tip>-<FILESYSTEM>-<buildId>-<AAAAMMDD_HHMMSS>.zip`, obtido dinamicamente a partir de `product/etc/build.prop`.
-- **Conteúdo do ZIP:** firmware original da Stock (excluindo `super.img` e *sparsechunks*), as quatro imagens recompiladas (`product.img`, `system.img`, `system_ext.img` e `vendor.img`), os scripts Fastboot que entram em `fastbootd`, recriam as partições dos slots `_a` e `_b` e gravam cada imagem na ordem correta (interrompendo imediatamente em caso de falha) e, quando selecionado, todo o conteúdo de `platform-tools/` pronto para uso junto aos scripts.
+- **Conteúdo do ZIP:** firmware original da Stock (excluindo `super.img` e *sparsechunks*), as quatro imagens recompiladas (`product.img`, `system.img`, `system_ext.img` e `vendor.img`), os scripts Fastboot (`.sh` e `.bat`) que reiniciam em bootloader via `adb reboot-bootloader`, entram em `fastbootd`, recriam as partições dos slots `_a` e `_b`, gravam cada imagem na ordem correta e pausam aguardando `ENTER` antes do `fastboot reboot` e, quando selecionado, todo o conteúdo de `platform-tools/` pronto para uso junto aos scripts.
 
 > **Nota de armazenamento:** o dispositivo de destino precisa possuir espaço físico suficiente nos grupos lógicos de `super` para comportar as imagens recompiladas. O aplicativo não altera o tamanho físico das partições do aparelho.
 
@@ -124,7 +124,7 @@ Não é necessário baixar ou configurar binários manualmente. O workflow `.git
 ## Requisitos
 
 - **Sistema:** Android 15 ou superior (`minSdk` compatível com Apktool DEX `--min-api 35`).
-- **Privilégios:** acesso **root** ativo (Magisk, KernelSU ou APatch).
+- **Privilégios:** **não requer acesso root** (executa integralmente em *userspace* no armazenamento privado do app; requer apenas permissão de armazenamento para gravar a ROM e os logs em `Download/STOMO_BUILD`).
 - **Arquivos de entrada:** pacote oficial da Motorola Stock ROM em formato `.zip`, acompanhado dos pacotes *Stomo Base* e *Stomo Devices* em `.zip` (e, opcionalmente, o `.zip` do *Android Platform-Tools*).
 
 ---
