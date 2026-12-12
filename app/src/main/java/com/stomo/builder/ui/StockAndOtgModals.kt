@@ -1,12 +1,5 @@
 package com.stomo.builder.ui
 
-import android.annotation.SuppressLint
-import android.webkit.CookieManager
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,12 +25,14 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Login
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -57,12 +52,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -73,36 +68,25 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.stomo.builder.R
 import com.stomo.builder.otg.OtgRomPackageType
 import com.stomo.builder.stock.MotorolaFirmwareItem
-import com.stomo.builder.stock.MotorolaStockProtocol
 import java.io.File
 import java.util.Locale
 
 @Composable
 fun StockRomDownloaderDialog(
     vm: StomoViewModel,
+    onOpenExternalBrowser: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val activeLoginUrl = vm.motoLoginWebUrl
-    if (activeLoginUrl != null) {
-        MotoInAppLoginWebViewDialog(
-            loginUrl = activeLoginUrl,
-            isValidating = vm.isValidatingMotoLogin,
-            onCallbackCaptured = { uri -> vm.handleMotoLoginCallback(uri) },
-            onDismiss = { vm.dismissMotoLoginWebView() }
-        )
-        return
-    }
-
     Dialog(
         onDismissRequest = { if (!vm.isDownloadingStockRom) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        DialogBlurBehind()
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.95f)
@@ -194,11 +178,11 @@ fun StockRomDownloaderDialog(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Button(
-                                    onClick = vm::startMotoInAppLogin,
-                                    enabled = !vm.isPreparingMotoLogin && !vm.isDownloadingStockRom,
+                                    onClick = { vm.openMotoBrowserLogin(onOpenExternalBrowser) },
+                                    enabled = !vm.isPreparingMotoLogin && !vm.isValidatingMotoLogin && !vm.isDownloadingStockRom,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    if (vm.isPreparingMotoLogin) {
+                                    if (vm.isPreparingMotoLogin || vm.isValidatingMotoLogin) {
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(18.dp),
                                             strokeWidth = 2.dp,
@@ -206,10 +190,39 @@ fun StockRomDownloaderDialog(
                                         )
                                         Spacer(Modifier.width(8.dp))
                                     } else {
-                                        Icon(Icons.Rounded.Login, contentDescription = null)
+                                        Icon(Icons.Rounded.OpenInNew, contentDescription = null)
                                         Spacer(Modifier.width(8.dp))
                                     }
-                                    Text(stringResource(R.string.stock_dl_btn_login))
+                                    Text(
+                                        stringResource(
+                                            if (vm.isValidatingMotoLogin) R.string.stock_dl_validating_login
+                                            else R.string.stock_dl_btn_login
+                                        )
+                                    )
+                                }
+                                if (vm.waitingForBrowserLogin) {
+                                    Text(
+                                        text = stringResource(R.string.stock_dl_browser_waiting_hint),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    OutlinedTextField(
+                                        value = vm.manualMotoCallbackInput,
+                                        onValueChange = vm::updateManualMotoCallbackInput,
+                                        label = { Text(stringResource(R.string.stock_dl_manual_callback_label)) },
+                                        singleLine = true,
+                                        enabled = !vm.isValidatingMotoLogin,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    if (vm.manualMotoCallbackInput.isNotBlank()) {
+                                        FilledTonalButton(
+                                            onClick = vm::submitManualMotoCallback,
+                                            enabled = !vm.isValidatingMotoLogin,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(stringResource(R.string.stock_dl_btn_confirm_login))
+                                        }
+                                    }
                                 }
                             } else {
                                 Row(
@@ -546,136 +559,6 @@ private fun FirmwareResultCard(
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun MotoInAppLoginWebViewDialog(
-    loginUrl: String,
-    isValidating: Boolean,
-    onCallbackCaptured: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var loadProgress by remember { mutableIntStateOf(0) }
-    var callbackSent by remember(loginUrl) { mutableStateOf(false) }
-
-    fun maybeHandleCallback(candidateUrl: String?): Boolean {
-        val url = candidateUrl?.trim().orEmpty()
-        if (url.isEmpty()) return false
-        val isCustomScheme = url.startsWith("softwarefix://", ignoreCase = true)
-        val extracted = MotorolaStockProtocol.extractAuthTokenFromInput(url)
-        if (isCustomScheme || extracted != null) {
-            if (!callbackSent && extracted != null) {
-                callbackSent = true
-                onCallbackCaptured(url)
-            }
-            return isCustomScheme
-        }
-        return false
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.surface
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainer)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Login,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.stock_dl_webview_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = null)
-                    }
-                }
-
-                if (loadProgress in 1..99 || isValidating) {
-                    LinearProgressIndicator(
-                        progress = { if (isValidating) 0.9f else loadProgress / 100f },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            WebView(ctx).apply {
-                                val cookieManager = CookieManager.getInstance()
-                                cookieManager.setAcceptCookie(true)
-                                cookieManager.setAcceptThirdPartyCookies(this, true)
-                                settings.apply {
-                                    javaScriptEnabled = true
-                                    domStorageEnabled = true
-                                    databaseEnabled = true
-                                    useWideViewPort = true
-                                    loadWithOverviewMode = true
-                                    javaScriptCanOpenWindowsAutomatically = true
-                                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                                    userAgentString = MotorolaStockProtocol.USER_AGENT
-                                }
-                                webChromeClient = object : WebChromeClient() {
-                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                        loadProgress = newProgress
-                                    }
-                                }
-                                webViewClient = object : WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(
-                                        view: WebView?,
-                                        request: WebResourceRequest?
-                                    ): Boolean = maybeHandleCallback(request?.url?.toString())
-
-                                    override fun onLoadResource(view: WebView?, url: String?) {
-                                        super.onLoadResource(view, url)
-                                        maybeHandleCallback(url)
-                                    }
-                                }
-                                loadUrl(loginUrl)
-                            }
-                        }
-                    )
-
-                    if (isValidating) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                CircularProgressIndicator()
-                                Text(
-                                    text = stringResource(R.string.stock_dl_validating_login),
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 @Composable
 fun UsbOtgFlashDialog(
     vm: StomoViewModel,
@@ -683,14 +566,75 @@ fun UsbOtgFlashDialog(
     onRequestUsbPermission: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    var showStartOtgConfirmation by remember { mutableStateOf(false) }
+    var showCancelOtgConfirmation by remember { mutableStateOf(false) }
+
+    val activePlan = vm.otgFlashPlan
+    if (showStartOtgConfirmation && !vm.isFlashingOtg && activePlan != null) {
+        val typeLabel = if (activePlan.packageType == OtgRomPackageType.STOMO_OS) "Stomo OS" else "Motorola Stock ROM"
+        AlertDialog(
+            onDismissRequest = { showStartOtgConfirmation = false },
+            title = { DialogTitle(stringResource(R.string.otg_confirm_start_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.otg_confirm_start_message,
+                        typeLabel,
+                        activePlan.steps.size
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showStartOtgConfirmation = false
+                    vm.startOtgFlash()
+                }) {
+                    Text(stringResource(R.string.otg_btn_start_flash))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStartOtgConfirmation = false }) {
+                    Text(stringResource(R.string.addon_cancel))
+                }
+            }
+        )
+    }
+
+    if (showCancelOtgConfirmation && vm.isFlashingOtg) {
+        AlertDialog(
+            onDismissRequest = { showCancelOtgConfirmation = false },
+            title = { DialogTitle(stringResource(R.string.otg_confirm_cancel_title)) },
+            text = { Text(stringResource(R.string.otg_confirm_cancel_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showCancelOtgConfirmation = false
+                    vm.cancelOtgFlash()
+                }) {
+                    Text(stringResource(R.string.otg_btn_cancel_flash))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCancelOtgConfirmation = false }) {
+                    Text(stringResource(R.string.addon_cancel))
+                }
+            }
+        )
+    }
+
+    val isOtgConfirmOpen =
+        (showStartOtgConfirmation && !vm.isFlashingOtg && activePlan != null) ||
+        (showCancelOtgConfirmation && vm.isFlashingOtg)
+
     Dialog(
         onDismissRequest = { if (!vm.isFlashingOtg) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        DialogBlurBehind()
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.95f)
-                .heightIn(max = 680.dp),
+                .heightIn(max = 680.dp)
+                .then(if (isOtgConfirmOpen) Modifier.blur(8.dp) else Modifier),
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp
@@ -931,8 +875,8 @@ fun UsbOtgFlashDialog(
 
                 Button(
                     onClick = {
-                        if (vm.isFlashingOtg) vm.cancelOtgFlash()
-                        else vm.startOtgFlash()
+                        if (vm.isFlashingOtg) showCancelOtgConfirmation = true
+                        else showStartOtgConfirmation = true
                     },
                     enabled = if (vm.isFlashingOtg) {
                         true
