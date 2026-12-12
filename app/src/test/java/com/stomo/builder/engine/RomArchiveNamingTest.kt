@@ -2,6 +2,7 @@ package com.stomo.builder.engine
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -15,11 +16,11 @@ class RomArchiveNamingTest {
             listOf(FsType.EXT4, FsType.EROFS, FsType.EROFS),
             "20261204_212000"
         )
-
         assertEquals(
-            "Stomo-XT2401_1-edge+24-15-build-tip-EROFS-EXT4-T1TRS33.12-45-6-20261204_212000.zip",
+            "Stomo-XT2401_1-edge+24-15-EROFS-EXT4-T1TRS33.12-45-6-20261204_212000.zip",
             filename
         )
+        assertFalse(filename.contains("build-tip"))
     }
 
     @Test
@@ -29,34 +30,54 @@ class RomArchiveNamingTest {
             listOf(FsType.F2FS),
             "20261204_212000"
         )
-
-        assertTrue(filename.contains("-build-tip-F2FS-"))
+        assertTrue(filename.contains("-15-F2FS-"))
+        assertFalse(filename.contains("build-tip"))
     }
 
     @Test
-    fun insertsMaintainerBeforeTimestampAndBuildsInstallerIdentity() = withBuildProp(
+    fun stripsMotorolaPrefixProductSuffixAndBuildTipInZipFilename() = withBuildProp(
         """
-            ro.product.product.model=Motorola Edge 50 Ultra
+            ro.product.product.model=motorola edge 50 ultra
             ro.product.product.name=ctwo_g
             ro.product.build.version.release=17
             ro.product.build.id=A171UVM-A171-ST8
-            ro.product.device=A171UVM
+            ro.product.device=ctwo_g
         """.trimIndent()
     ) { buildProp ->
         val metadata = RomArchiveNaming.createMetadata(
             buildProp,
             listOf(FsType.EROFS),
-            "20261208_050024",
+            "20261212_043214",
             "allexwin50"
         )
-
         assertEquals(
-            "Stomo-Motorola_Edge_50_Ultra-ctwo_g-17-build-tip-EROFS-A171UVM-A171-ST8-Maintainer-allexwin50-20261208_050024.zip",
+            "Stomo-edge_50_ultra-ctwo-17-EROFS-A171UVM-A171-ST8-Maintainer-allexwin50-20261212_043214.zip",
             metadata.filename
         )
         assertEquals(
-            RomBuildIdentity("17", "Motorola Edge 50 Ultra", "A171UVM", "allexwin50"),
+            RomBuildIdentity("17", "motorola edge 50 ultra", "ctwo_g", "allexwin50"),
             metadata.identity
+        )
+    }
+
+    @Test
+    fun stripsMultiSegmentRegionalSuffixLikeGSysFromCodename() = withBuildProp(
+        """
+            ro.product.product.model=motorola edge 60 pro
+            ro.product.product.name=cybert_g_sys
+            ro.product.build.version.release=17
+            ro.product.build.id=W1VVS37.1-1
+            ro.product.device=cybert
+        """.trimIndent()
+    ) { buildProp ->
+        val filename = RomArchiveNaming.createFilename(
+            buildProp,
+            listOf(FsType.EROFS),
+            "20261212_043214"
+        )
+        assertEquals(
+            "Stomo-edge_60_pro-cybert-17-EROFS-W1VVS37.1-1-20261212_043214.zip",
+            filename
         )
     }
 
@@ -108,14 +129,12 @@ class RomArchiveNamingTest {
                     ro.product.build.id=T1TRS33.12-45-6
                 """.trimIndent()
             )
-
             val filename = RomArchiveNaming.createFilename(
                 File(root, "etc/build.prop"),
                 listOf(FsType.EROFS),
                 "20261204_212000"
             )
-
-            assertTrue(filename.contains("Stomo-XT2401_1-edge+24-15-build-tip-EROFS"))
+            assertTrue(filename.contains("Stomo-XT2401_1-edge+24-15-EROFS"))
         } finally {
             root.deleteRecursively()
         }
