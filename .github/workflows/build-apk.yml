@@ -1,4 +1,4 @@
-name: Build & Release Stomo Builder APK
+name: Build & Release Stomo Engine APK
 
 on:
   push:
@@ -376,7 +376,7 @@ jobs:
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v5
         with:
-          name: StomoBuilder-release
+          name: StomoEngine-release
           path: app/build/outputs/apk/release/app-release.apk
 
       - name: Publish Release APK (Manual Only)
