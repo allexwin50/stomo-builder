@@ -1,6 +1,6 @@
 #!/bin/sh
 # romtool.sh - extrai/recompila imagens Android (EROFS / EXT4 / F2FS) e patcha vbmeta
-# Compatível com Android (root/su ou Termux) e Linux/WSL.
+# Compatível com Android (sem root / userspace, root/su ou Termux) e Linux/WSL.
 #
 # Dependências (em $TOOLS ou no $PATH):
 #   simg2img   img2simg                        -> android-tools
@@ -35,7 +35,7 @@ TOOLS="${TOOLS:-$(cd "$(dirname "$0")" && pwd)/tools}"
 export PATH="$TOOLS:$PATH"
 TMP="${TMPDIR:-/data/local/tmp}/romtool.$$"
 mkdir -p "$TMP" || { echo "Sem permissão para criar $TMP"; exit 1; }
-trap 'rm -rf "$TMP"' EXIT INT TERM
+trap 'find "$TMP" ! -type l -exec chmod u+rwX {} + 2>/dev/null || true; rm -rf "$TMP"' EXIT INT TERM
 
 stomo_tr() {
   case "${STOMO_LANG:-pt}" in
@@ -131,7 +131,7 @@ gen_fsconfig() {  # <pasta> <prefixo_ou_vazio> <saida>
       done
       exit 1
     fi
-    awk -v prefix="$prefix" '
+    awk -v prefix="$prefix" -v rootless="${ROMTOOL_ROOTLESS:-0}" '
       BEGIN {
         print "/ 0 0 0755"
         if (prefix != "") print "/" prefix " 0 0 0755"
@@ -147,11 +147,12 @@ gen_fsconfig() {  # <pasta> <prefixo_ou_vazio> <saida>
         sub(/^[^ ]+ [^ ]+ [^ ]+ /, "", path)
         sub(/^\.\//, "", path)
         if (path == "") next
-        if (prefix != "") {
-          printf "/%s/%s %s %s %s\n", prefix, path, uid, gid, mode
-        } else {
-          printf "/%s %s %s %s\n", path, uid, gid, mode
+        full_path = (prefix != "") ? ("/" prefix "/" path) : ("/" path)
+        if (rootless == "1") {
+          uid = "0"
+          gid = (full_path ~ /(^|\/)(s?bin|xbin)(\/|$)/) ? "2000" : "0"
         }
+        printf "%s %s %s %s\n", full_path, uid, gid, mode
       }
     ' "$raw_stat"
   ) > "$out_file"
@@ -321,6 +322,10 @@ do_unpack() {
       fi
     fi
   fi
+  if [ "${ROMTOOL_ROOTLESS:-0}" = 1 ]; then
+    find "$OUT" -type d -exec chmod u+rwx {} + 2>/dev/null || true
+    find "$OUT" -type f -exec chmod u+rw {} + 2>/dev/null || true
+  fi
   info_i18n "extraído em: $OUT" "unpacked to: $OUT" "extraído en: $OUT"
 }
 
@@ -375,10 +380,12 @@ do_validate_boot() {
     SOURCE="$DIR/$ENTRY"
     IMAGE_ENTRY="$VERIFY/$ENTRY"
     [ -d "$IMAGE_ENTRY" ] || continue
-    SOURCE_META="$(stat -c '%u:%g:%a' "$SOURCE")"
-    IMAGE_META="$(stat -c '%u:%g:%a' "$IMAGE_ENTRY")"
-    [ "$SOURCE_META" = "$IMAGE_META" ] ||
-      die "proprietário ou permissões alterados após recompilação: $ENTRY ($SOURCE_META != $IMAGE_META)"
+    if [ "${ROMTOOL_ROOTLESS:-0}" != 1 ]; then
+      SOURCE_META="$(stat -c '%u:%g:%a' "$SOURCE")"
+      IMAGE_META="$(stat -c '%u:%g:%a' "$IMAGE_ENTRY")"
+      [ "$SOURCE_META" = "$IMAGE_META" ] ||
+        die "proprietário ou permissões alterados após recompilação: $ENTRY ($SOURCE_META != $IMAGE_META)"
+    fi
   done < "$TMP/source.directories"
 
   while IFS= read -r ENTRY; do
@@ -397,10 +404,20 @@ do_validate_boot() {
       [ "$(stat -c '%F' "$SOURCE")" = "$(stat -c '%F' "$IMAGE_ENTRY")" ] ||
         die "tipo de arquivo alterado após recompilação: $ENTRY"
     fi
-    SOURCE_META="$(stat -c '%u:%g:%a' "$SOURCE")"
-    IMAGE_META="$(stat -c '%u:%g:%a' "$IMAGE_ENTRY")"
-    [ "$SOURCE_META" = "$IMAGE_META" ] ||
-      die "proprietário ou permissões alterados após recompilação: $ENTRY ($SOURCE_META != $IMAGE_META)"
+    if [ "${ROMTOOL_ROOTLESS:-0}" = 1 ]; then
+      if [ -f "$SOURCE" ] && [ ! -L "$SOURCE" ]; then
+        if [ -x "$SOURCE" ]; then
+          [ -x "$IMAGE_ENTRY" ] || die "permissão de execução perdida após recompilação: $ENTRY"
+        else
+          [ ! -x "$IMAGE_ENTRY" ] || die "permissão de execução inesperada após recompilação: $ENTRY"
+        fi
+      fi
+    else
+      SOURCE_META="$(stat -c '%u:%g:%a' "$SOURCE")"
+      IMAGE_META="$(stat -c '%u:%g:%a' "$IMAGE_ENTRY")"
+      [ "$SOURCE_META" = "$IMAGE_META" ] ||
+        die "proprietário ou permissões alterados após recompilação: $ENTRY ($SOURCE_META != $IMAGE_META)"
+    fi
   done < "$TMP/source.manifest"
 
   COUNT="$(wc -l < "$TMP/source.manifest" | tr -d ' ')"
