@@ -8,19 +8,13 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.lifecycleScope
 import com.stomo.builder.ui.HomeScreen
 import com.stomo.builder.ui.theme.StomoBuilderTheme
-import java.io.IOException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val notificationPermissionLauncher =
@@ -29,11 +23,11 @@ class MainActivity : ComponentActivity() {
         }
     private val storagePermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            requestRootPermission()
+            // Storage permission result handled by the system; no root access required.
         }
     private val allFilesAccessLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            requestRootPermission()
+            // All files access result handled by the system; no root access required.
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,32 +72,7 @@ class MainActivity : ComponentActivity() {
             }
             if (missingPermissions.isNotEmpty()) {
                 storagePermissionLauncher.launch(missingPermissions.toTypedArray())
-            } else {
-                requestRootPermission()
             }
-        } else {
-            requestRootPermission()
-        }
-    }
-
-    private fun requestRootPermission() {
-        lifecycleScope.launch {
-            val granted = withContext(Dispatchers.IO) {
-                try {
-                    val process = ProcessBuilder("su", "-c", "id -u")
-                        .redirectErrorStream(true)
-                        .start()
-                    val output = process.inputStream.bufferedReader().use { it.readText().trim() }
-                    process.waitFor() == 0 && output == "0"
-                } catch (_: IOException) {
-                    false
-                }
-            }
-            Toast.makeText(
-                this@MainActivity,
-                getString(if (granted) R.string.startup_root_granted else R.string.startup_root_denied),
-                Toast.LENGTH_LONG
-            ).show()
         }
     }
 }
