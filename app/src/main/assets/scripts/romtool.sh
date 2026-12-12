@@ -31,6 +31,7 @@
 #   --source-name <nome>       nome físico da imagem de origem (ex.: system_a)
 #   --ts <epoch>               timestamp fixo (padrão: 1230768000)
 
+umask 022
 TOOLS="${TOOLS:-$(cd "$(dirname "$0")" && pwd)/tools}"
 export PATH="$TOOLS:$PATH"
 TMP="${TMPDIR:-/data/local/tmp}/romtool.$$"
@@ -120,11 +121,11 @@ gen_fsconfig() {  # <pasta> <prefixo_ou_vazio> <saida>
   out_file="$3"
   raw_stat="$TMP/stat.$$.raw"
   ( cd "$source_dir" || exit 1
-    if ! find . -mindepth 1 -exec stat -c '%u %g %a %n' {} + > "$raw_stat" 2>/dev/null; then
+    if ! find . -mindepth 1 -exec stat -c '%u %g %a %A %n' {} + > "$raw_stat" 2>/dev/null; then
       # Fallback somente em caso de erro para apontar o arquivo exato que falhou
       find . -mindepth 1 -print | sed 's|^\./||' | while IFS= read -r p; do
         [ -n "$p" ] || continue
-        stat -c '%u %g %a' "$p" >/dev/null 2>&1 || {
+        stat -c '%u %g %a %A' "$p" >/dev/null 2>&1 || {
           echo "ERRO: não foi possível ler proprietário e permissões de $p" >&2
           exit 1
         }
@@ -137,20 +138,35 @@ gen_fsconfig() {  # <pasta> <prefixo_ou_vazio> <saida>
         if (prefix != "") print "/" prefix " 0 0 0755"
       }
       {
-        uid = $1; gid = $2; mode = $3
-        if (uid !~ /^[0-9]+$/ || gid !~ /^[0-9]+$/ || mode !~ /^[0-7]+$/ || length(mode) > 4) {
+        uid = $1; gid = $2; mode = $3; perms = $4
+        if (uid !~ /^[0-9]+$/ || gid !~ /^[0-9]+$/ || mode !~ /^[0-7]+$/ || length(mode) > 4 || length(perms) < 10) {
           print "ERRO: metadados inválidos: " $0 > "/dev/stderr"
           exit 1
         }
         while (length(mode) < 4) mode = "0" mode
         path = $0
-        sub(/^[^ ]+ [^ ]+ [^ ]+ /, "", path)
+        sub(/^[^ ]+ [^ ]+ [^ ]+ [^ ]+ /, "", path)
         sub(/^\.\//, "", path)
         if (path == "") next
         full_path = (prefix != "") ? ("/" prefix "/" path) : ("/" path)
         if (rootless == "1") {
           uid = "0"
           gid = (full_path ~ /(^|\/)(s?bin|xbin)(\/|$)/) ? "2000" : "0"
+          ftype = substr(perms, 1, 1)
+          if (ftype == "l") {
+            mode = "0777"
+          } else if (ftype == "d") {
+            mode = "0755"
+          } else if (ftype == "-") {
+            lower_path = tolower(full_path)
+            if (full_path ~ /(^|\/)(s?bin|xbin)\// || full_path ~ /(^|\/)etc\/init\.d\// || lower_path ~ /\.sh$/) {
+              mode = "0755"
+            } else if (substr(perms, 4, 1) == "x" && lower_path !~ /\.(apk|jar|xml|prop|rc|so|odex|vdex|art|prof|dm|idsig|json|conf|cfg|txt|png|jpg|jpeg|webp|svg|ogg|mp3|wav|flac|ttf|otf|ttc|zip|gz|pb|dat|pem|der|crt|key|db|sql|bin|img|mbn|fw|lic|md|html|css|js)$/) {
+              mode = "0755"
+            } else {
+              mode = "0644"
+            }
+          }
         }
         printf "%s %s %s %s\n", full_path, uid, gid, mode
       }
@@ -407,9 +423,15 @@ do_validate_boot() {
     if [ "${ROMTOOL_ROOTLESS:-0}" = 1 ]; then
       if [ -f "$SOURCE" ] && [ ! -L "$SOURCE" ]; then
         if [ -x "$SOURCE" ]; then
-          [ -x "$IMAGE_ENTRY" ] || die "permissão de execução perdida após recompilação: $ENTRY"
+          case "$(printf '%s' "$ENTRY" | tr 'A-Z' 'a-z')" in
+            *.apk|*.jar|*.xml|*.prop|*.rc|*.so|*.odex|*.vdex|*.art|*.prof|*.dm|*.idsig|*.json|*.conf|*.cfg|*.txt|*.png|*.jpg|*.jpeg|*.webp|*.svg|*.ogg|*.mp3|*.wav|*.flac|*.ttf|*.otf|*.ttc|*.zip|*.gz|*.pb|*.dat|*.pem|*.der|*.crt|*.key|*.db|*.sql|*.bin|*.img|*.mbn|*.fw|*.lic|*.md|*.html|*.css|*.js) ;;
+            *) [ -x "$IMAGE_ENTRY" ] || die "permissão de execução perdida após recompilação: $ENTRY" ;;
+          esac
         else
-          [ ! -x "$IMAGE_ENTRY" ] || die "permissão de execução inesperada após recompilação: $ENTRY"
+          case "/$ENTRY" in
+            */bin/*|*/sbin/*|*/xbin/*|*/etc/init.d/*|*.sh) ;;
+            *) [ ! -x "$IMAGE_ENTRY" ] || die "permissão de execução inesperada após recompilação: $ENTRY" ;;
+          esac
         fi
       fi
     else
