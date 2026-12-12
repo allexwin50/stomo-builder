@@ -95,7 +95,7 @@
     <string name="console_idle">Listo. Selecciona Stock ROM y configura los parches.</string>
     <string name="btn_copy_log">Copiar registro</string>
     <string name="directory_open_error">Ningún gestor de archivos pudo abrir %1$s.</string>
-    <string name="console_copied">Registro completo copiado.</string>
+    <string name="console_copied">Resultado del registro copiado.</string>
     <string name="confirm_start_build_title">¿Iniciar compilación?</string>
     <string name="confirm_start_build_message">La compilación se ejecutará en segundo plano y sobrescribirá el espacio de trabajo temporal anterior.</string>
     <string name="confirm_cancel_build_title">¿Cancelar compilación?</string>
