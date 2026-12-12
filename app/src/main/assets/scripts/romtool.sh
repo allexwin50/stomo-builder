@@ -121,17 +121,36 @@ gen_fsconfig() {  # <pasta> <prefixo_ou_vazio> <saida>
   out_file="$3"
   raw_stat="$TMP/stat.$$.raw"
   ( cd "$source_dir" || exit 1
-    if ! find . -mindepth 1 -exec stat -c '%u %g %a %A %n' {} + > "$raw_stat" 2>/dev/null; then
-      # Fallback somente em caso de erro para apontar o arquivo exato que falhou
-      find . -mindepth 1 -print | sed 's|^\./||' | while IFS= read -r p; do
-        [ -n "$p" ] || continue
-        stat -c '%u %g %a %A' "$p" >/dev/null 2>&1 || {
-          echo "ERRO: não foi possível ler proprietário e permissões de $p" >&2
+    stat_probe="$(stat -c '%A' . 2>/dev/null || true)"
+    case "$stat_probe" in
+      d?????????)
+        if ! find . -mindepth 1 -exec stat -c '%u %g %a %A %n' {} + > "$raw_stat" 2>/dev/null; then
+          find . -mindepth 1 -print | sed 's|^\./||' | while IFS= read -r p; do
+            [ -n "$p" ] || continue
+            stat -c '%u %g %a %A' "$p" >/dev/null 2>&1 || {
+              echo "ERRO: não foi possível ler proprietário e permissões de $p" >&2
+              exit 1
+            }
+          done
           exit 1
-        }
-      done
-      exit 1
-    fi
+        fi ;;
+      *)
+        : > "$raw_stat"
+        if ! {
+          find . -mindepth 1 -type d -exec stat -c '%u %g %a d--------- %n' {} + >> "$raw_stat" 2>/dev/null &&
+          find . -mindepth 1 -type l -exec stat -c '%u %g %a l--------- %n' {} + >> "$raw_stat" 2>/dev/null &&
+          find . -mindepth 1 ! -type d ! -type l -exec stat -c '%u %g %a ---------- %n' {} + >> "$raw_stat" 2>/dev/null
+        }; then
+          find . -mindepth 1 -print | sed 's|^\./||' | while IFS= read -r p; do
+            [ -n "$p" ] || continue
+            stat -c '%u %g %a' "$p" >/dev/null 2>&1 || {
+              echo "ERRO: não foi possível ler proprietário e permissões de $p" >&2
+              exit 1
+            }
+          done
+          exit 1
+        fi ;;
+    esac
     awk -v prefix="$prefix" -v rootless="${ROMTOOL_ROOTLESS:-0}" '
       BEGIN {
         print "/ 0 0 0755"
@@ -153,6 +172,8 @@ gen_fsconfig() {  # <pasta> <prefixo_ou_vazio> <saida>
           uid = "0"
           gid = (full_path ~ /(^|\/)(s?bin|xbin)(\/|$)/) ? "2000" : "0"
           ftype = substr(perms, 1, 1)
+          owner_oct = substr(mode, 2, 1)
+          owner_exec = (owner_oct == "1" || owner_oct == "3" || owner_oct == "5" || owner_oct == "7")
           if (ftype == "l") {
             mode = "0777"
           } else if (ftype == "d") {
@@ -161,7 +182,7 @@ gen_fsconfig() {  # <pasta> <prefixo_ou_vazio> <saida>
             lower_path = tolower(full_path)
             if (full_path ~ /(^|\/)(s?bin|xbin)\// || full_path ~ /(^|\/)etc\/init\.d\// || lower_path ~ /\.sh$/) {
               mode = "0755"
-            } else if (substr(perms, 4, 1) == "x" && lower_path !~ /\.(apk|jar|xml|prop|rc|so|odex|vdex|art|prof|dm|idsig|json|conf|cfg|txt|png|jpg|jpeg|webp|svg|ogg|mp3|wav|flac|ttf|otf|ttc|zip|gz|pb|dat|pem|der|crt|key|db|sql|bin|img|mbn|fw|lic|md|html|css|js)$/) {
+            } else if (owner_exec && lower_path !~ /\.(apk|jar|xml|prop|rc|so|odex|vdex|art|prof|dm|idsig|json|conf|cfg|txt|png|jpg|jpeg|webp|svg|ogg|mp3|wav|flac|ttf|otf|ttc|zip|gz|pb|dat|pem|der|crt|key|db|sql|bin|img|mbn|fw|lic|md|html|css|js)$/) {
               mode = "0755"
             } else {
               mode = "0644"
