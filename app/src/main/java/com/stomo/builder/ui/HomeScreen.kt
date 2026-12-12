@@ -37,6 +37,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -79,6 +80,7 @@ import com.stomo.builder.model.ImageContainerFormat
 import com.stomo.builder.model.ImageSizeMode
 import com.stomo.builder.model.OutputFilesystem
 import com.stomo.builder.otg.UsbOtgFastbootFlasher
+import com.stomo.builder.stock.MotoAuthCallbackBus
 import com.stomo.builder.update.AppUpdateManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -128,6 +130,15 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showStockDownloaderDialog by remember { mutableStateOf(false) }
     var showOtgFlashDialog by remember { mutableStateOf(false) }
+    val pendingMotoAuthUri by MotoAuthCallbackBus.pendingCallbackUri.collectAsState()
+
+    LaunchedEffect(pendingMotoAuthUri) {
+        val callbackUri = pendingMotoAuthUri ?: return@LaunchedEffect
+        MotoAuthCallbackBus.consume()
+        vm.prepareStockDownloaderModal()
+        showStockDownloaderDialog = true
+        vm.handleMotoLoginCallback(callbackUri)
+    }
 
     val otgZipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { vm.setOtgRomZip(it) }
@@ -444,6 +455,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     if (showStockDownloaderDialog) {
         StockRomDownloaderDialog(
             vm = vm,
+            onOpenExternalBrowser = ::openExternalUrl,
             onDismiss = { showStockDownloaderDialog = false }
         )
     }
@@ -457,7 +469,18 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         )
     }
 
+    val isAnyOverlayOpen =
+        (showUpdateDialog && pendingUpdate != null) ||
+        (showStartBuildConfirmation && !vm.isBuilding) ||
+        (showCancelBuildConfirmation && vm.isBuilding) ||
+        vm.isPreparingAddons ||
+        vm.addonSelectionError != null ||
+        (vm.showAddonSelectionDialog && !vm.isBuilding) ||
+        showStockDownloaderDialog ||
+        showOtgFlashDialog
+
     Scaffold(
+        modifier = if (isAnyOverlayOpen) Modifier.blur(10.dp) else Modifier,
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -1415,13 +1438,13 @@ private fun ZipSelectorCard(
 }
 
 @Composable
-private fun DialogTitle(text: String) {
+internal fun DialogTitle(text: String) {
     DialogBlurBehind()
     Text(text)
 }
 
 @Composable
-private fun DialogBlurBehind() {
+internal fun DialogBlurBehind() {
     val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
     val blurRadius = with(LocalDensity.current) { 28.dp.roundToPx() }
     DisposableEffect(dialogWindow, blurRadius) {
