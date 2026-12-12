@@ -150,8 +150,8 @@
     <string name="stock_dl_title">Baixar Stock ROM (Motorola)</string>
     <string name="stock_dl_login_active">Sessão Motorola ativa</string>
     <string name="stock_dl_login_required">Login Motorola obrigatório</string>
-    <string name="stock_dl_login_desc">Faça login na sua conta Motorola/Lenovo pelo navegador interno do app antes de buscar. Após o login, você voltará automaticamente para cá.</string>
-    <string name="stock_dl_btn_login">Entrar na conta Motorola</string>
+    <string name="stock_dl_login_desc">Faça login na sua conta Motorola/Lenovo pelo navegador do aparelho antes de buscar. Após concluir, você voltará automaticamente para cá.</string>
+    <string name="stock_dl_btn_login">Abrir login Motorola no navegador</string>
     <string name="stock_dl_btn_logout">Sair</string>
     <string name="stock_dl_webview_title">Login Motorola / Lenovo</string>
     <string name="stock_dl_validating_login">Confirmando login Motorola...</string>
@@ -184,4 +184,11 @@
     <string name="otg_btn_start_flash">Iniciar instalação via OTG</string>
     <string name="otg_btn_cancel_flash">Cancelar instalação OTG</string>
     <string name="btn_cancel">Cancelar</string>
+    <string name="stock_dl_browser_waiting_hint">Conclua o login no navegador para voltar automaticamente. Se o navegador não redirecionar sozinho, cole o link softwareFix:// ou o token abaixo:</string>
+    <string name="stock_dl_manual_callback_label">Link de retorno ou token (opcional)</string>
+    <string name="stock_dl_btn_confirm_login">Confirmar login</string>
+    <string name="otg_confirm_start_title">Iniciar instalação via OTG?</string>
+    <string name="otg_confirm_start_message">Tem certeza que deseja gravar %1$s (%2$d etapas) no aparelho conectado via USB OTG? Não desconecte o cabo durante o processo.</string>
+    <string name="otg_confirm_cancel_title">Abortar instalação via OTG?</string>
+    <string name="otg_confirm_cancel_message">Tem certeza que deseja interromper o flash via OTG agora? Se abortar no meio da gravação, será necessário refazer a instalação antes de reiniciar o aparelho.</string>
 </resources>
