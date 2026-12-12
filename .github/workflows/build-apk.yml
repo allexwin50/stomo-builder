@@ -361,6 +361,75 @@ jobs:
           -PappVersionCode=${{ steps.version.outputs.code }}
           --build-cache --parallel
 
+      - name: Restore signing keys
+        id: restore-keys
+        env:
+          PLATFORM_PK8: ${{ secrets.PLATFORM_PK8 }}
+          PLATFORM_X509_PEM: ${{ secrets.PLATFORM_X509_PEM }}
+        run: |
+          set -euo pipefail
+          SIGN_DIR="$RUNNER_TEMP/signing"
+          mkdir -p "$SIGN_DIR"
+          chmod 700 "$SIGN_DIR"
+
+          if [ -z "${PLATFORM_PK8:-}" ] || [ -z "${PLATFORM_X509_PEM:-}" ]; then
+            if [ "${{ github.event_name }}" = "pull_request" ]; then
+              echo "[WARN] Secrets PLATFORM_PK8/PLATFORM_X509_PEM indisponíveis em PR; mantendo assinatura de teste."
+              echo "has_keys=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "[ERRO] Secrets PLATFORM_PK8 e/ou PLATFORM_X509_PEM não configuradas no repositório." >&2
+            exit 1
+          fi
+
+          printf '%s' "$PLATFORM_PK8" | tr -d '\r\n ' | base64 -d > "$SIGN_DIR/platform.pk8"
+          if grep -q 'BEGIN CERTIFICATE' <<< "$PLATFORM_X509_PEM"; then
+            printf '%s\n' "$PLATFORM_X509_PEM" > "$SIGN_DIR/platform.x509.pem"
+          else
+            printf '%s' "$PLATFORM_X509_PEM" | tr -d '\r\n ' | base64 -d > "$SIGN_DIR/platform.x509.pem"
+          fi
+
+          if grep -q 'BEGIN.*PRIVATE KEY' "$SIGN_DIR/platform.pk8" 2>/dev/null; then
+            openssl pkcs8 -topk8 -nocrypt -inform PEM -outform DER \
+              -in "$SIGN_DIR/platform.pk8" -out "$SIGN_DIR/platform.der.pk8"
+            mv "$SIGN_DIR/platform.der.pk8" "$SIGN_DIR/platform.pk8"
+          fi
+
+          chmod 600 "$SIGN_DIR/platform.pk8" "$SIGN_DIR/platform.x509.pem"
+          test -s "$SIGN_DIR/platform.pk8"
+          test -s "$SIGN_DIR/platform.x509.pem"
+          echo "has_keys=true" >> "$GITHUB_OUTPUT"
+
+      - name: Sign APK
+        if: steps.restore-keys.outputs.has_keys == 'true'
+        run: |
+          set -euo pipefail
+          SIGN_DIR="$RUNNER_TEMP/signing"
+          trap 'rm -rf "$SIGN_DIR"' EXIT
+
+          APK="app/build/outputs/apk/release/app-release.apk"
+          UNSIGNED_APK="$RUNNER_TEMP/app-unsigned.apk"
+          ALIGNED_APK="$RUNNER_TEMP/app-aligned.apk"
+          SIGNED_APK="$RUNNER_TEMP/app-signed.apk"
+
+          cp "$APK" "$UNSIGNED_APK"
+          zip -qd "$UNSIGNED_APK" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' 'META-INF/MANIFEST.MF' || true
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -p -f 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
+            --key "$SIGN_DIR/platform.pk8" \
+            --cert "$SIGN_DIR/platform.x509.pem" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$SIGNED_APK" \
+            "$ALIGNED_APK"
+          mv "$SIGNED_APK" "$APK"
+          rm -f "$UNSIGNED_APK" "$ALIGNED_APK"
+
+      - name: Cleanup signing keys
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/signing"
+
       - name: Verify Release APK
         run: |
           set -euo pipefail
@@ -371,7 +440,7 @@ jobs:
           cmp -s app/src/main/assets/bin/apktool.jar /tmp/packed-apktool.jar
           ! unzip -Z1 "$APK" | grep -Eq '(^|/)(framework|services)\.jar$'
           unzip -Z1 "$APK" | grep -Fxq 'assets/scripts/romtool.sh'
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v5
