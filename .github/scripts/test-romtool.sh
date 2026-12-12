@@ -149,6 +149,11 @@ mount_name="${mount_point#/}"
 test -n "$fsconfig"
 if [ "${TEST_EXPECT_FS_CONFIG:-0}" = 1 ]; then
   grep -Fxq '/system/bin/init 0 0 0750 capabilities=0x1' "$fsconfig"
+elif [ "${TEST_EXPECT_ROOTLESS_FS:-0}" = 1 ]; then
+  grep -Fxq "/ 0 0 0755" "$fsconfig"
+  grep -Fxq "/system/bin/run-as 0 2000 0750 capabilities=0xc0" "$fsconfig"
+  grep -Fxq "/system/bin/stomo_addon 0 2000 0755" "$fsconfig"
+  grep -Fxq "/system/etc/stomo.conf 0 0 0644" "$fsconfig"
 elif [ "${TEST_EXPECT_SAR_CAP:-0}" = 1 ]; then
   grep -Fxq "/ 0 0 0755" "$fsconfig"
   grep -Fxq "/system/bin/run-as 0 2000 0750 capabilities=0xc0" "$fsconfig"
@@ -528,4 +533,32 @@ TEST_SKIP_PACKED_PREFIX=1 TEST_EXPECT_CANNED_CAP=1 TOOLS="$TOOLS" TMPDIR="$TEST_
     --raw --mountpoint / --source-name system_a --fsconfig "$SAR_ORIG_FSCONF" --size 16777216 >/dev/null
 grep -q '^sload\.f2fs .* -t / ' "$TEST_CALLS"
 
-echo "[OK] romtool.sh detect, unpack, pack EROFS/EXT4/F2FS, SAR and VBMeta passed."
+ROOTLESS_SRC="$TEST_ROOT/rootless_system"
+mkdir -p "$ROOTLESS_SRC/system/bin" "$ROOTLESS_SRC/system/etc"
+printf 'ro.build.version.release=15\n' > "$ROOTLESS_SRC/system/build.prop"
+printf '#!/system/bin/sh\n' > "$ROOTLESS_SRC/system/bin/init"
+printf 'bin' > "$ROOTLESS_SRC/system/bin/run-as"
+printf 'tool' > "$ROOTLESS_SRC/system/bin/stomo_addon"
+printf 'cfg=1\n' > "$ROOTLESS_SRC/system/etc/stomo.conf"
+printf 'ro\n' > "$ROOTLESS_SRC/system/etc/readonly.prop"
+ln -s /system/bin/init "$ROOTLESS_SRC/init"
+chmod 0755 "$ROOTLESS_SRC/system/bin/init" "$ROOTLESS_SRC/system/bin/stomo_addon"
+chmod 0750 "$ROOTLESS_SRC/system/bin/run-as"
+chmod 0644 "$ROOTLESS_SRC/system/etc/stomo.conf"
+chmod 0444 "$ROOTLESS_SRC/system/etc/readonly.prop"
+
+ROMTOOL_ROOTLESS=1 TEST_EXPECT_ROOTLESS_FS=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" pack "$ROOTLESS_SRC" erofs "$TEST_ROOT/system-rootless.img" \
+    --raw --mountpoint system --source-name system_a --fsconfig "$SAR_ORIG_FSCONF" >/dev/null
+ROMTOOL_ROOTLESS=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" validate "$ROOTLESS_SRC" erofs "$TEST_ROOT/system-rootless.img" \
+    >"$TEST_ROOT/rootless-validate.log" 2>&1
+grep -Fxq "ROMTOOL_VALIDATE=OK" "$TEST_ROOT/rootless-validate.log"
+
+ROOTLESS_UNPACK="$TEST_ROOT/rootless-unpacked"
+ROMTOOL_ROOTLESS=1 TOOLS="$TOOLS" TMPDIR="$TEST_ROOT/tmp" \
+  sh "$ROMTOOL" unpack "$TEST_ROOT/system-rootless.img" "$ROOTLESS_UNPACK" system >/dev/null
+test -w "$ROOTLESS_UNPACK/system/etc/readonly.prop"
+chmod 0644 "$ROOTLESS_SRC/system/etc/readonly.prop"
+
+echo "[OK] romtool.sh detect, unpack, pack EROFS/EXT4/F2FS, SAR, rootless and VBMeta passed."
