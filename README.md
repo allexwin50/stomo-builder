@@ -134,3 +134,9 @@ Não é necessário baixar ou configurar binários manualmente. O workflow `.git
 Desenvolvido e mantido por **[David Allex](https://t.me/allexwin50)**
 
 </div>
+
+### Novos recursos integrados
+- **Barra inferior flutuante com 3 botões:** download da Stock ROM (esquerda), Compilar/Cancelar Stomo (centro) e Instalação via USB OTG (direita).
+- **Download da Stock ROM Motorola no próprio app:** login obrigatório na conta Motorola/Lenovo via navegador interno (WebView) com retorno automático, detecção automática do código `XT...`, campo IMEI mascarado (`****`) com dica `*#06#` e opção de **Busca Global** (protocolo baseado no Moto Firmware Downloader de JoshRob, licença MIT).
+- **Instalação de Stomo OS ou Stock ROM via USB OTG:** flash Fastboot direto pelo cabo OTG a partir do ZIP selecionado, sem necessidade de PC ou root.
+- **Novo padrão de nome do ZIP:** `Stomo-edge_50_ultra-ctwo-17-EROFS-A171UVM-A171-ST8-Maintainer-allexwin50-20261212_043214.zip` (sem `motorola_`, sem sufixo `_g` e sem `build-tip`).
