@@ -79,7 +79,7 @@ import kotlin.math.roundToInt
 
 private const val URL_YOUTUBE = "https://youtu.be/0AqU8c44eDs"
 private const val URL_GOOGLE_DRIVE = "https://drive.google.com/drive/folders/1T54Qh6_FJrtXd5uB8K8-HIU57K32ZdrW"
-private const val URL_PLATFORM_TOOLS = "https://developer.android.com/tools/releases/platform-tools"
+private const val URL_PLATFORM_TOOLS = "https://dl.google.com/android/repository/platform-tools_r35.0.0-windows.zip"
 private const val URL_GITHUB = "https://github.com/allexwin50/stomo-builder"
 private const val URL_TELEGRAM = "https://t.me/getstomo"
 private const val URL_ABOUT_PROJECT = "https://educated-knife-638.notion.site/Project-Stomo-355c3544aef580579119d11fe2513ca1?source=copy_link"
@@ -653,24 +653,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                 }
                             }
                         }
-                    }
-                    FilledTonalButton(
-                        onClick = vm::toggleBuildPause,
-                        enabled = vm.isBuilding && !vm.isCancellingBuild,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            if (vm.isBuildPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                            contentDescription = null
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            stringResource(
-                                if (vm.isBuildPaused) R.string.btn_resume_build
-                                else R.string.btn_pause_build
-                            ),
-                            maxLines = 1
-                        )
                     }
                 }
             }
