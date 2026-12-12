@@ -32,11 +32,14 @@ Todos os recursos oficiais estão integrados diretamente no cabeçalho do aplica
 | :--- | :--- | :--- |
 | **YouTube** | Tutorial e demonstração oficial | [youtu.be/0AqU8c44eDs](https://youtu.be/0AqU8c44eDs) |
 | **Google Drive** | Repositório dos pacotes *Stomo Base* e *Stomo Devices* | [Acessar Drive](https://drive.google.com/drive/folders/1T54Qh6_FJrtXd5uB8K8-HIU57K32ZdrW) |
-| **Platform-Tools** | Ferramentas oficiais `adb` e `fastboot` do Android | [Android Developers](https://developer.android.com/tools/releases/platform-tools) |
+| **Platform-Tools `r35.0.0`** | Versão recomendada de `adb` e `fastboot` (Windows ZIP) | [Download direto (`r35.0.0`)](https://dl.google.com/android/repository/platform-tools_r35.0.0-windows.zip) |
 | **Telegram** | Canal oficial de avisos, downloads e suporte | [t.me/getstomo](https://t.me/getstomo) |
 | **Sobre o Projeto** | Arquitetura, objetivos e guia detalhado do Project Stomo | [Notion — Project Stomo](https://educated-knife-638.notion.site/Project-Stomo-355c3544aef580579119d11fe2513ca1?source=copy_link) |
 | **Mudanças** | Histórico completo de versões e alterações | [Notion — Changelog](https://educated-knife-638.notion.site/Hist-rico-completo-de-mudan-as-3b0c3544aef580aeb4d7ea84cab5d18f?source=copy_link) |
 | **Spoofs** | Relação de spoofs aplicados por aplicativo | [Notion — Spoofs](https://educated-knife-638.notion.site/Spoofs-por-aplicativo-404c3544aef5800ebd2be5720c3c20ea?source=copy_link) |
+
+> **Por que o Platform-Tools `r35.0.0` em vez de versões mais novas?**  
+> Versões mais recentes do Android Platform-Tools (`36.x` e superiores) introduziram alterações no protocolo `fastboot` que causam falhas de compatibilidade em bootloaders da Motorola — especialmente em aparelhos com chipset MediaTek — gerando erros como `fetch:super` e falhas ao recriar ou gravar partições dinâmicas em `fastbootd`. A revisão **`r35.0.0`** é mantida como padrão oficial do projeto por ser a versão estável comprovadamente compatível com todos os scripts de flash Motorola.
 
 ---
 
@@ -140,3 +143,4 @@ Desenvolvido e mantido por **[David Allex](https://t.me/allexwin50)**
 - **Download da Stock ROM Motorola no próprio app:** login obrigatório na conta Motorola/Lenovo pelo navegador do aparelho com retorno automático via `softwareFix://`, detecção automática do código `XT...`, campo IMEI mascarado (`****`) com dica `*#06#`, opção de **Busca Global** e confirmação obrigatória para iniciar ou cancelar o download (protocolo baseado no Moto Firmware Downloader de JoshRob, licença MIT).
 - **Instalação de Stomo OS ou Stock ROM via USB OTG:** flash Fastboot direto pelo cabo OTG a partir do ZIP selecionado, sem necessidade de PC ou root, protegido por popups obrigatórios de confirmação para iniciar e abortar o processo.
 - **Novo padrão de nome do ZIP:** `Stomo-edge_50_ultra-ctwo-17-EROFS-A171UVM-A171-ST8-Maintainer-allexwin50-20261212_043214.zip` (sem `motorola_`, sem sufixo `_g` e sem `build-tip`).
+- **Apoiar o projeto (Doações):** cartão dedicado na tela inicial que abre um popup moderno com desfoque de fundo exibindo os QR Codes oficiais de **PicPay** e **PayPal**, com opção para salvar a imagem do QR Code em `Download/STOMO_BUILD/`.
