@@ -131,6 +131,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
     var autoPromptedUpdateVersion by remember { mutableStateOf<String?>(null) }
     var showStockDownloaderDialog by remember { mutableStateOf(false) }
     var showOtgFlashDialog by remember { mutableStateOf(false) }
+    var showDonationDialog by remember { mutableStateOf(false) }
     val pendingMotoAuthUri by MotoAuthCallbackBus.pendingCallbackUri.collectAsState()
 
     LaunchedEffect(pendingMotoAuthUri) {
@@ -479,6 +480,12 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         )
     }
 
+    if (showDonationDialog) {
+        DonationDialog(
+            onDismiss = { showDonationDialog = false }
+        )
+    }
+
     val isAnyOverlayOpen =
         (showUpdateDialog && pendingUpdate != null) ||
         (showStartBuildConfirmation && !vm.isBuilding) ||
@@ -487,7 +494,8 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
         (vm.addonPreparationError != null && !vm.isBuilding) ||
         (vm.showAddonSelectionDialog && !vm.isBuilding) ||
         showStockDownloaderDialog ||
-        showOtgFlashDialog
+        showOtgFlashDialog ||
+        showDonationDialog
 
     Scaffold(
         modifier = if (isAnyOverlayOpen) Modifier.blur(10.dp) else Modifier,
@@ -1265,6 +1273,59 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             icon = Icons.Rounded.VerifiedUser,
                             title = stringResource(R.string.question_spoofs),
                             onClick = { openExternalUrl(URL_SPOOFS) }
+                        )
+                    }
+                }
+            }
+
+            item {
+                ElevatedCard(
+                    onClick = { showDonationDialog = true },
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.elevatedCardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VolunteerActivism,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.donation_card_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                text = stringResource(R.string.donation_card_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.QrCode2,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
