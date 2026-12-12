@@ -15,9 +15,9 @@ on:
         default: false
         type: boolean
       publish_release:
-        description: 'Publicar GitHub Release automaticamente'
+        description: 'Publicar GitHub Release manualmente (desativado por padrão)'
         required: false
-        default: true
+        default: false
         type: boolean
 
 permissions:
@@ -379,14 +379,8 @@ jobs:
           name: StomoBuilder-release
           path: app/build/outputs/apk/release/app-release.apk
 
-      - name: Publish Release APK Automatically
-        if: |
-          github.event_name != 'pull_request' &&
-          (
-            github.ref == 'refs/heads/main' ||
-            startsWith(github.ref, 'refs/tags/v') ||
-            (github.event_name == 'workflow_dispatch' && inputs.publish_release)
-          )
+      - name: Publish Release APK (Manual Only)
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
         env:
           GH_TOKEN: ${{ github.token }}
           APP_VERSION_NAME: ${{ steps.version.outputs.name }}
