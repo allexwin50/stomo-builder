@@ -1,6 +1,8 @@
 package com.stomo.builder.engine
 
+import android.app.DownloadManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
@@ -22,6 +24,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -47,7 +50,7 @@ class StomoEngine(private val context: Context) {
     private val appFilesDir = context.filesDir
     private val nativeLibDir = context.applicationInfo.nativeLibraryDir
     private val scriptsDir = File(appFilesDir, "scripts")
-    val projectDir = File("/data/STOMO/com.stomo.builder")
+    val projectDir = File(appFilesDir, "stomo")
     private val stomoRoot = projectDir
     private val workRoot = File(projectDir, "workspace")
     private val addonRoot = File(stomoRoot, "addons")
@@ -139,10 +142,12 @@ class StomoEngine(private val context: Context) {
         )
         for ((assetPath, destName) in assetsToCopy) {
             val outFile = File(scriptsDir, destName)
+            if (outFile.exists()) outFile.setWritable(true)
             context.assets.open(assetPath).use { input ->
                 FileOutputStream(outFile).use { output -> input.copyTo(output) }
             }
             if (destName.endsWith(".sh")) outFile.setExecutable(true)
+            if (destName.endsWith(".jar")) outFile.setReadOnly()
         }
         onLog(stomoTr("[OK] Ambiente interno pronto em ${workRoot.absolutePath}", "[OK] Internal environment ready at ${workRoot.absolutePath}", "[OK] Entorno interno listo en ${workRoot.absolutePath}"))
     }
@@ -175,18 +180,17 @@ class StomoEngine(private val context: Context) {
         }
         val logContent = lines.joinToString(separator = "\n", postfix = "\n")
         try {
-            prepareStomoStorage {}
-            writeBuildLog(File(stomoRoot, "logs"), fileName, logContent)
-        } catch (rootStorageError: CancellationException) {
-            throw rootStorageError
-        } catch (rootStorageError: Exception) {
+            writeBuildLog(buildOutputDir, fileName, logContent)
+        } catch (outputStorageError: CancellationException) {
+            throw outputStorageError
+        } catch (outputStorageError: Exception) {
             try {
                 writeBuildLog(File(context.filesDir, "build-logs"), fileName, logContent)
             } catch (fallbackError: Exception) {
-                rootStorageError.addSuppressed(fallbackError)
+                outputStorageError.addSuppressed(fallbackError)
                 throw IllegalStateException(
-                    stomoTr("Não foi possível salvar o log em /data/STOMO nem no armazenamento privado do app.", "Could not save build log to /data/STOMO or private app storage.", "No se pudo guardar el registro en /data/STOMO ni en el almacenamiento privado de la app."),
-                    rootStorageError
+                    stomoTr("Não foi possível salvar o log em Download/STOMO_BUILD nem no armazenamento privado do app.", "Could not save build log to Download/STOMO_BUILD or private app storage.", "No se pudo guardar el registro en Download/STOMO_BUILD ni en el almacenamiento privado de la app."),
+                    outputStorageError
                 )
             }
         }
@@ -201,35 +205,47 @@ class StomoEngine(private val context: Context) {
         return logFile
     }
 
-    suspend fun openDirectory(path: String) = withContext(Dispatchers.IO) {
+    suspend fun openDirectory(path: String) = withContext(Dispatchers.Main) {
         require(
             path == projectDir.absolutePath ||
                 path == buildOutputDir.absolutePath
         ) {
             "Diretório fora dos caminhos permitidos."
         }
-        val output = mutableListOf<String>()
-        runRootProcess(
+        val candidates = if (path == buildOutputDir.absolutePath) {
             listOf(
-                "/system/bin/am",
-                "start",
-                "-a",
-                "android.intent.action.VIEW",
-                "-d",
-                Uri.fromFile(File(path)).toString(),
-                "-t",
-                DocumentsContract.Document.MIME_TYPE_DIR
-            ),
-            emptyMap(),
-            { line -> output.add(line) }
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(
+                        Uri.parse("content://com.android.externalstorage.documents/document/primary:Download%2FSTOMO_BUILD"),
+                        DocumentsContract.Document.MIME_TYPE_DIR
+                    )
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+                Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        } else {
+            listOf(
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(Uri.fromFile(File(path)), DocumentsContract.Document.MIME_TYPE_DIR)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        }
+        var lastError: Exception? = null
+        for (intent in candidates) {
+            try {
+                context.startActivity(intent)
+                return@withContext
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw IllegalStateException(
+            lastError?.message ?: stomoTr("Não foi possível abrir o diretório.", "Could not open directory.", "No se pudo abrir el directorio."),
+            lastError
         )
-        val launchError = output.firstOrNull {
-            it.contains("Error:", ignoreCase = true) ||
-                it.contains("unable to resolve", ignoreCase = true)
-        }
-        if (launchError != null) {
-            throw IllegalStateException(launchError)
-        }
     }
 
     suspend fun runFullBuild(
@@ -246,11 +262,10 @@ class StomoEngine(private val context: Context) {
         var completedZip: File? = null
         try {
             prepareEnvironment(onLog)
-            requireRoot(onLog)
             prepareStomoStorage(onLog)
             removeObsoleteInspectionExports(onLog)
 
-            runRootProcess(listOf("rm", "-rf", workRoot.absolutePath), emptyMap(), onLog)
+            forceDeletePath(workRoot, onLog)
             superWorkDir.mkdirs()
             stockRawDir.mkdirs()
             extractedDir.mkdirs()
@@ -367,7 +382,7 @@ class StomoEngine(private val context: Context) {
                 put("STOMO_ZIP_BIN", zipBin)
                 put("STOMO_LANG", stomoScriptLang())
             }
-            runScript("01-debloater.sh", scriptEnv, onLog, asRoot = true)
+            runScript("01-debloater.sh", scriptEnv, onLog)
 
             val hasJarPatches = options.patchScreenCapture ||
                 options.patchGamesSpoof ||
@@ -380,7 +395,7 @@ class StomoEngine(private val context: Context) {
                 onLog(stomoTr("[INFO] 00-patch_stomo_unificado.sh desativado pelas opções.", "[INFO] 00-patch_stomo_unificado.sh disabled by options.", "[INFO] 00-patch_stomo_unificado.sh desactivado por las opciones."))
             }
 
-            runScript("02-optimizations.sh", scriptEnv, onLog, asRoot = true)
+            runScript("02-optimizations.sh", scriptEnv, onLog)
 
             onLog(stomoTr(">>> [6/11] Aplicando os arquivos do pacote Stomo Base...", ">>> [6/11] Applying Stomo Base package files...", ">>> [6/11] Aplicando los archivos del paquete Stomo Base..."))
             copySelectedBaseAddons(stomoBaseUri, stomoBaseVersion, onLog)
@@ -389,7 +404,7 @@ class StomoEngine(private val context: Context) {
             copySelectedDeviceAddons(stomoDevicesUri, stomoDeviceVariant, onLog)
 
             onLog(stomoTr(">>> [8/11] Executando a padronização de wallpapers...", ">>> [8/11] Running wallpaper standardization...", ">>> [8/11] Ejecutando la estandarización de wallpapers..."))
-            runScript("03-fix_wallpapers.sh", scriptEnv, onLog, asRoot = true)
+            runScript("03-fix_wallpapers.sh", scriptEnv, onLog)
 
             val flashXml = findStockFileOrNull("flashfile.xml")
             val serviceXml = findStockFileOrNull("servicefile.xml")
@@ -509,12 +524,16 @@ class StomoEngine(private val context: Context) {
     private fun runScript(
         scriptName: String,
         env: Map<String, String>,
-        onLog: (String) -> Unit,
-        asRoot: Boolean
+        onLog: (String) -> Unit
     ) {
         val scriptFile = File(scriptsDir, scriptName)
         val command = listOf("/system/bin/sh", scriptFile.absolutePath, extractedDir.absolutePath)
-        if (asRoot) runRootProcess(command, env, onLog) else runProcess(command, env, onLog)
+        runToolProcess(
+            command,
+            env,
+            onLog,
+            additionalPathEntries = listOf(romToolDir.absolutePath)
+        )
     }
 
     private fun runPatchScript(
@@ -524,6 +543,8 @@ class StomoEngine(private val context: Context) {
     ) {
         val source = File(scriptsDir, "00-patch_stomo_unificado.sh")
         val configured = File(scriptsDir, ".00-patch_stomo_unificado.runtime.sh")
+        val dalvikDataDir = File(workRoot, "dalvik_data")
+        File(dalvikDataDir, "dalvik-cache").mkdirs()
         try {
             configured.writeText(
                 PatchScriptConfigurator.configure(
@@ -532,14 +553,17 @@ class StomoEngine(private val context: Context) {
                     extractedDir
                 )
             )
-            runRootProcess(
-                listOf("ln", "-sf", zipBin, File(scriptsDir, "zip").absolutePath),
+            runToolProcess(
+                listOf("/system/bin/ln", "-sf", zipBin, File(scriptsDir, "zip").absolutePath),
                 emptyMap(),
                 onLog
             )
-            runRootProcess(
+            runToolProcess(
                 listOf("/system/bin/sh", configured.absolutePath),
-                env,
+                env + mapOf(
+                    "ANDROID_DATA" to dalvikDataDir.absolutePath,
+                    "TMPDIR" to workRoot.absolutePath
+                ),
                 onLog,
                 additionalPathEntries = listOf(romToolDir.absolutePath)
             )
@@ -597,14 +621,14 @@ class StomoEngine(private val context: Context) {
         }
     }
 
-    private fun runRootProcess(
+    private fun runToolProcess(
         command: List<String>,
         env: Map<String, String>,
         onLog: (String) -> Unit,
         allowDuringCancellation: Boolean = false,
         additionalPathEntries: List<String> = emptyList()
     ) {
-        val rootPath = listOf(
+        val toolPath = listOf(
             "/system/bin",
             "/system/xbin",
             "/system_ext/bin",
@@ -614,27 +638,38 @@ class StomoEngine(private val context: Context) {
             "/apex/com.android.art/bin",
             "/apex/com.android.runtime/bin"
         ) + additionalPathEntries + nativeLibDir
-        val rootEnv = env + mapOf(
-            "LD_LIBRARY_PATH" to nativeLibDir,
-            "PATH" to rootPath.distinct().joinToString(File.pathSeparator)
-        )
-        val shellCommand = buildString {
-            rootEnv.forEach { (key, value) ->
-                require(key.matches(Regex("[A-Za-z_][A-Za-z0-9_]*")))
-                append("export ")
-                append(key)
-                append("=")
-                append(shellQuote(value))
-                append("; ")
-            }
-            append(command.joinToString(" ") { shellQuote(it) })
-        }
+        val toolEnv = mapOf(
+            "TMPDIR" to workRoot.absolutePath,
+            "HOME" to workRoot.absolutePath,
+            "PATH" to toolPath.distinct().joinToString(File.pathSeparator)
+        ) + env
         runProcess(
-            listOf("su", "-c", shellCommand),
-            emptyMap(),
+            command,
+            toolEnv,
             onLog,
             allowDuringCancellation,
-            includeNativeLibraryPath = false
+            includeNativeLibraryPath = true
+        )
+    }
+
+    private fun forceDeletePath(
+        path: File,
+        onLog: (String) -> Unit,
+        allowDuringCancellation: Boolean = false
+    ) {
+        val quoted = shellQuote(path.absolutePath)
+        runToolProcess(
+            listOf(
+                "/system/bin/sh",
+                "-c",
+                "if [ -e $quoted ] || [ -L $quoted ]; then " +
+                    "find $quoted ! -type l -exec chmod u+rwX {} + 2>/dev/null || true; " +
+                    "/system/bin/rm -rf $quoted; " +
+                    "fi"
+            ),
+            emptyMap(),
+            onLog,
+            allowDuringCancellation = allowDuringCancellation
         )
     }
 
@@ -648,26 +683,26 @@ class StomoEngine(private val context: Context) {
             )
         }
 
+        val busyboxLib = File(nativeLibDir, "libbusybox.so").absolutePath
         val script = buildString {
-            append("mkdir -p ").append(shellQuote(romToolDir.absolutePath))
+            append("/system/bin/mkdir -p ").append(shellQuote(romToolDir.absolutePath))
             romToolBinaries.forEach { (tool, library) ->
                 val destination = File(romToolDir, tool).absolutePath
                 val source = File(nativeLibDir, library).absolutePath
-                append(" && ln -sf ").append(shellQuote(source))
+                append(" && /system/bin/ln -sf ").append(shellQuote(source))
                     .append(" ").append(shellQuote(destination))
             }
-            val busybox = File(romToolDir, "busybox").absolutePath
             listOf(
                 "awk", "basename", "cat", "comm", "cp", "date", "dd", "dirname", "du",
                 "find", "grep", "head", "md5sum", "mkdir", "mv", "nproc", "od", "rm",
                 "sed", "sort", "stat", "tail", "touch", "tr", "unzip", "wc", "xargs"
             )
                 .forEach { applet ->
-                    append(" && ln -sf ").append(shellQuote(busybox))
+                    append(" && /system/bin/ln -sf ").append(shellQuote(busyboxLib))
                         .append(" ").append(shellQuote(File(romToolDir, applet).absolutePath))
                 }
         }
-        runRootProcess(listOf("/system/bin/sh", "-c", script), emptyMap(), onLog)
+        runToolProcess(listOf("/system/bin/sh", "-c", script), emptyMap(), onLog)
     }
 
     private fun runRomTool(
@@ -681,9 +716,10 @@ class StomoEngine(private val context: Context) {
             put("TMPDIR", workRoot.absolutePath)
             put("MKE2FS_CONFIG", File(scriptsDir, "mke2fs.conf").absolutePath)
             put("STOMO_LANG", stomoScriptLang())
+            put("ROMTOOL_ROOTLESS", "1")
             if (noVbmetaBackup) put("ROMTOOL_NO_BACKUP", "1")
         }
-        runRootProcess(
+        runToolProcess(
             listOf("/system/bin/sh", romToolScript.absolutePath) + arguments,
             env,
             onLog = { line ->
@@ -1345,15 +1381,14 @@ class StomoEngine(private val context: Context) {
         val destPath = shellQuote(extractedDir.absolutePath)
         val cmd = buildString {
             append("if [ -d ").append(stagePath).append(" ] && [ -n \"\$(ls -A ").append(stagePath).append(" 2>/dev/null)\" ]; then ")
-            append("chown -R 0:0 ").append(stagePath)
-            append(" && find ").append(stagePath).append(" -type d -exec chmod 0755 {} +")
+            append("find ").append(stagePath).append(" -type d -exec chmod 0755 {} +")
             append(" && find ").append(stagePath).append(" -type f -exec chmod 0644 {} +")
             append(" && find ").append(stagePath).append(" -type f \\( -path '*/bin/*' -o -path '*/xbin/*' -o -name '*.sh' \\) -exec chmod 0755 {} +")
             append(" && mkdir -p ").append(destPath)
             append(" && cp -a ").append(stagePath).append("/. ").append(destPath).append("/.")
             append("; fi")
         }
-        runRootProcess(listOf("/system/bin/sh", "-c", cmd), emptyMap(), onLog)
+        runToolProcess(listOf("/system/bin/sh", "-c", cmd), emptyMap(), onLog)
     }
 
     private fun copySelectedBaseAddons(
@@ -1367,7 +1402,7 @@ class StomoEngine(private val context: Context) {
         }
         if (DocumentsContract.isTreeUri(stomoBaseUri)) {
             val stageDir = File(workRoot, "stage_base")
-            runRootProcess(listOf("rm", "-rf", stageDir.absolutePath), emptyMap(), onLog)
+            forceDeletePath(stageDir, onLog)
             if (!stageDir.mkdirs() && !stageDir.isDirectory) {
                 throw IllegalStateException("Não foi possível criar ${stageDir.absolutePath}.")
             }
@@ -1429,7 +1464,7 @@ class StomoEngine(private val context: Context) {
         }
         if (DocumentsContract.isTreeUri(stomoDevicesUri)) {
             val stageDir = File(workRoot, "stage_device")
-            runRootProcess(listOf("rm", "-rf", stageDir.absolutePath), emptyMap(), onLog)
+            forceDeletePath(stageDir, onLog)
             if (!stageDir.mkdirs() && !stageDir.isDirectory) {
                 throw IllegalStateException("Não foi possível criar ${stageDir.absolutePath}.")
             }
@@ -1478,7 +1513,7 @@ class StomoEngine(private val context: Context) {
         } else {
             "cp -a $sourcePath $destinationPath/"
         }
-        runRootProcess(
+        runToolProcess(
             listOf(
                 "/system/bin/sh",
                 "-c",
@@ -1591,7 +1626,7 @@ class StomoEngine(private val context: Context) {
             }
             val rawLength = rawImage.length()
             if (options.imageContainerFormat == ImageContainerFormat.SPARSE) {
-                runRootProcess(
+                runToolProcess(
                     listOf(img2simgBin, rawImage.absolutePath, outputImage.absolutePath),
                     emptyMap(),
                     onLog
@@ -1603,7 +1638,7 @@ class StomoEngine(private val context: Context) {
                     throw IllegalStateException(stomoTr("${outputImage.name} não contém um cabeçalho Android sparse válido.", "${outputImage.name} does not contain a valid Android sparse header.", "${outputImage.name} no contiene una cabecera Android sparse válida."))
                 }
             } else {
-                runRootProcess(
+                runToolProcess(
                     listOf(
                         File(romToolDir, "mv").absolutePath,
                         "-f",
@@ -1639,12 +1674,7 @@ class StomoEngine(private val context: Context) {
         }
         if (!path.exists()) return
 
-        runRootProcess(
-            listOf("rm", "-rf", path.absolutePath),
-            emptyMap(),
-            onLog,
-            allowDuringCancellation = true
-        )
+        forceDeletePath(path, onLog, allowDuringCancellation = true)
         if (path.exists()) {
             throw IllegalStateException("Não foi possível remover o temporário ${path.name}.")
         }
@@ -1652,16 +1682,8 @@ class StomoEngine(private val context: Context) {
     }
 
     private fun removeObsoleteInspectionExports(onLog: (String) -> Unit) {
-        runRootProcess(
-            listOf(
-                "rm",
-                "-rf",
-                File(buildOutputDir, "decompiled").absolutePath,
-                File(buildOutputDir, "decompiled.tmp").absolutePath
-            ),
-            emptyMap(),
-            onLog
-        )
+        forceDeletePath(File(buildOutputDir, "decompiled"), onLog)
+        forceDeletePath(File(buildOutputDir, "decompiled.tmp"), onLog)
         onLog(stomoTr("[LIMPEZA] Exportações decompiladas antigas removidas da pasta de saída.", "[CLEANUP] Removed previous unpacked exports from output folder.", "[LIMPIEZA] Exportaciones decompiladas anteriores eliminadas de la carpeta de salida."))
     }
 
@@ -1693,12 +1715,7 @@ class StomoEngine(private val context: Context) {
             throw SecurityException("Tentativa de limpar um caminho fora dos arquivos do app: $targetPath")
         }
         if (!directory.exists()) return
-        runRootProcess(
-            listOf("rm", "-rf", directory.absolutePath),
-            emptyMap(),
-            onLog,
-            allowDuringCancellation = true
-        )
+        forceDeletePath(directory, onLog, allowDuringCancellation = true)
         if (directory.exists()) {
             throw IllegalStateException("Não foi possível remover o cache ${directory.name}.")
         }
@@ -1709,16 +1726,11 @@ class StomoEngine(private val context: Context) {
         val stomoPath = stomoRoot.canonicalPath
         val targetPath = path.canonicalPath
         if (!targetPath.startsWith(stomoPath + File.separator)) {
-            throw SecurityException("Tentativa de limpar um caminho fora de /data/STOMO: $targetPath")
+            throw SecurityException("Tentativa de limpar um caminho fora do diretório Stomo: $targetPath")
         }
         if (!path.exists()) return
 
-        runRootProcess(
-            listOf("rm", "-rf", path.absolutePath),
-            emptyMap(),
-            onLog,
-            allowDuringCancellation = true
-        )
+        forceDeletePath(path, onLog, allowDuringCancellation = true)
         if (path.exists()) {
             throw IllegalStateException("Não foi possível remover o temporário ${path.name}.")
         }
@@ -1842,7 +1854,7 @@ class StomoEngine(private val context: Context) {
                     "[INFO] Extrayendo $label en ${destination.absolutePath} con los modos del archivo ZIP$modeNote."
                 )
             )
-            runRootProcess(listOf("rm", "-rf", destination.absolutePath), emptyMap(), onLog)
+            forceDeletePath(destination, onLog)
             if (!destination.mkdirs() && !destination.isDirectory) {
                 throw IllegalStateException("Não foi possível criar ${destination.absolutePath}.")
             }
@@ -1855,7 +1867,7 @@ class StomoEngine(private val context: Context) {
                 add(archive.absolutePath)
                 addAll(includePatterns)
             }
-            runRootProcess(command, emptyMap(), onLog)
+            runToolProcess(command, emptyMap(), onLog)
         } catch (error: Exception) {
             extractionFailure = error
             throw error
@@ -1868,37 +1880,31 @@ class StomoEngine(private val context: Context) {
     }
 
     private fun prepareStomoStorage(onLog: (String) -> Unit) {
-        val uid = context.applicationInfo.uid
-        val path = shellQuote(stomoRoot.absolutePath)
-        runRootProcess(
-            listOf(
-                "/system/bin/sh",
-                "-c",
-                "if [ -L $path ]; then echo 'Diretório Stomo não pode ser link simbólico.' >&2; exit 1; fi; " +
-                    "mkdir -p $path && " +
-                    "chown $uid:$uid $path && " +
-                    "chmod 0700 $path && " +
-                    "context=\$(/system/bin/ls -Zd ${shellQuote(appFilesDir.absolutePath)}) && " +
-                    "context=\${context%% *} && " +
-                    "[ -n \"\$context\" ] && " +
-                    "chcon \"\$context\" $path"
-            ),
-            emptyMap(),
-            onLog
-        )
-    }
-
-    private fun requireRoot(onLog: (String) -> Unit) {
-        try {
-            runRootProcess(
-                listOf("/system/bin/sh", "-c", "test \"$(id -u)\" = 0"),
-                emptyMap(),
-                onLog
+        if (Files.isSymbolicLink(stomoRoot.toPath())) {
+            throw SecurityException(
+                stomoTr(
+                    "Diretório Stomo não pode ser link simbólico.",
+                    "Stomo workspace directory cannot be a symbolic link.",
+                    "El directorio Stomo no puede ser un enlace simbólico."
+                )
             )
-            onLog(stomoTr("[OK] Root obrigatório concedido.", "[OK] Required root access granted.", "[OK] Acceso root obligatorio concedido."))
-        } catch (error: Exception) {
-            throw SecurityException(stomoTr("O acesso root é obrigatório para extrair e compilar a ROM.", "Root access is required to unpack and build the ROM.", "Se requiere acceso root para extraer y compilar la ROM."), error)
         }
+        if (!stomoRoot.isDirectory && !stomoRoot.mkdirs()) {
+            throw IllegalStateException(
+                stomoTr(
+                    "Não foi possível preparar o diretório de trabalho em ${stomoRoot.absolutePath}.",
+                    "Could not prepare workspace directory at ${stomoRoot.absolutePath}.",
+                    "No se pudo preparar el directorio de trabajo en ${stomoRoot.absolutePath}."
+                )
+            )
+        }
+        onLog(
+            stomoTr(
+                "[OK] Modo sem root ativo em ${stomoRoot.absolutePath}.",
+                "[OK] Rootless mode active at ${stomoRoot.absolutePath}.",
+                "[OK] Modo sin root activo en ${stomoRoot.absolutePath}."
+            )
+        )
     }
 
     private fun selectedAddonDir(parentDir: File, name: String): File {
@@ -1919,7 +1925,7 @@ class StomoEngine(private val context: Context) {
         onLog: (String) -> Unit
     ) {
         val stageDir = File(workRoot, "platform_tools_stage")
-        runRootProcess(listOf("rm", "-rf", stageDir.absolutePath), emptyMap(), onLog)
+        forceDeletePath(stageDir, onLog)
         stageDir.mkdirs()
         try {
             onLog(
@@ -1955,14 +1961,12 @@ class StomoEngine(private val context: Context) {
                 )
                 return
             }
-            val uid = context.applicationInfo.uid
-            runRootProcess(
+            runToolProcess(
                 listOf(
                     "/system/bin/sh",
                     "-c",
                     "cp -a ${shellQuote(platformToolsDir.absolutePath)}/. ${shellQuote(firmwareDir.absolutePath)}/ && " +
-                        "chown -R $uid:$uid ${shellQuote(firmwareDir.absolutePath)} && " +
-                        "chmod -R a+rX ${shellQuote(firmwareDir.absolutePath)}"
+                        "find ${shellQuote(firmwareDir.absolutePath)} ! -type l -exec chmod u+rwX,a+rX {} + 2>/dev/null || true"
                 ),
                 emptyMap(),
                 onLog
