@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import com.stomo.builder.stock.MotoAuthCallbackBus
 import com.stomo.builder.ui.HomeScreen
 import com.stomo.builder.ui.theme.StomoBuilderTheme
 
@@ -38,12 +39,24 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleIncomingAuthIntent(intent)
         setContent {
             StomoBuilderTheme {
                 HomeScreen()
             }
         }
         window.decorView.post(::requestStartupPermissions)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingAuthIntent(intent)
+    }
+
+    private fun handleIncomingAuthIntent(incomingIntent: Intent?) {
+        val rawUri = incomingIntent?.dataString ?: return
+        MotoAuthCallbackBus.emit(rawUri)
     }
 
     private fun requestStartupPermissions() {
