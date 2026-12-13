@@ -86,7 +86,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private const val URL_YOUTUBE = "https://youtu.be/0AqU8c44eDs"
+private const val URL_YOUTUBE = "https://youtu.be/U12p-oUHZ6w?is=Hi-XWM_Vf248YLWy"
 private const val URL_GOOGLE_DRIVE = "https://drive.google.com/drive/folders/1T54Qh6_FJrtXd5uB8K8-HIU57K32ZdrW"
 private const val URL_PLATFORM_TOOLS = "https://dl.google.com/android/repository/platform-tools_r35.0.0-windows.zip"
 private const val URL_GITHUB = "https://github.com/allexwin50/stomo-builder"
