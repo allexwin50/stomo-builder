@@ -409,7 +409,7 @@ class StomoEngine(private val context: Context) {
                 deleteWorkspacePath(superWorkDir, onLog)
                 deleteWorkspacePath(superSlotBDir, onLog)
             } else {
-                val preservedCount = (superWorkDir.listFiles().orEmpty() + superSlotBDir.listFiles().orEmpty())
+                val preservedCount = (superWorkDir.listFiles()?.toList().orEmpty() + superSlotBDir.listFiles()?.toList().orEmpty())
                     .count { it.isFile && it.name.endsWith(".img") && it.length() > 0L }
                 onLog(
                     stomoTr(
