@@ -304,7 +304,13 @@ object SuperPartitionMetadata {
             args += listOf("--group", "${group.name}:$effectiveMaxSize")
         }
 
-        for (part in layout.partitions) {
+        // Emite todas as partições não-_b (_a e sem sufixo) primeiro e todas as _b por último.
+        // No AOSP liblp (builder.cpp:GrowPartition), partições "_b" usam PrioritizeSecondHalfOfSuper()
+        // e são alocadas na segunda metade da super, enquanto "_a" ficam na primeira metade.
+        // Se "_a" e "_b" forem intercaladas no lpmake, os extents ficam fora de ordem crescente e
+        // ImageBuilder::CheckExtentOrdering() (images.cpp:433) aborta com código 73.
+        val orderedPartitions = layout.partitions.sortedBy { if (it.name.endsWith("_b")) 1 else 0 }
+        for (part in orderedPartitions) {
             val groupName = layout.groups.getOrNull(part.groupIndex)?.name?.ifBlank { "default" } ?: "default"
             val attr = if (part.isReadOnly) "readonly" else "none"
             val imageFile = partitionImages[part.name]?.takeIf { it.isFile && it.length() > 0L }
