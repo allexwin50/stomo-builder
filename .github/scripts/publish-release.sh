@@ -34,7 +34,7 @@ else
   fi
 fi
 
-OUT_APK="StomoBuilder-${TAG}-release.apk"
+OUT_APK="StomoEngine-${TAG}-release.apk"
 cp "$APK_PATH" "$OUT_APK"
 sha256sum "$OUT_APK" > SHA256SUMS.txt
 
@@ -47,7 +47,7 @@ else
   gh release create "$TAG" \
     "$OUT_APK" \
     SHA256SUMS.txt \
-    --title "Stomo Builder $TAG" \
+    --title "Stomo Engine $TAG" \
     --generate-notes \
     --prerelease=false \
     --latest
