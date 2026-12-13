@@ -23,7 +23,8 @@ object MotorolaFlashScripts {
         outputDir: File,
         partitionSizes: Map<String, Long>,
         identity: RomBuildIdentity,
-        onLog: (String) -> Unit
+        onLog: (String) -> Unit,
+        rebuiltSuperFiles: List<String> = emptyList()
     ) {
         require(xmlFiles.isNotEmpty()) { "Nenhum XML Motorola foi informado." }
         val plans = xmlFiles.map { it to parse(it) }
@@ -31,11 +32,11 @@ object MotorolaFlashScripts {
             val name = xmlFile.nameWithoutExtension
             writeScript(
                 File(outputDir, "$name.sh"),
-                renderShell(plan, partitionSizes, identity, onLog)
+                renderShell(plan, partitionSizes, identity, onLog, rebuiltSuperFiles)
             )
             writeScript(
                 File(outputDir, "$name.bat"),
-                renderBatch(plan, partitionSizes, identity, onLog)
+                renderBatch(plan, partitionSizes, identity, onLog, rebuiltSuperFiles)
             )
         }
     }
@@ -69,12 +70,21 @@ object MotorolaFlashScripts {
         plan: MotorolaFlashPlan,
         partitionSizes: Map<String, Long>,
         identity: RomBuildIdentity,
-        onLog: (String) -> Unit
+        onLog: (String) -> Unit,
+        rebuiltSuperFiles: List<String> = emptyList()
     ): String = buildString {
         appendLine("#!/bin/sh")
         appendInstallerHeader(identity, batch = false)
         appendLine("adb reboot-bootloader")
-        append(renderCommands(plan.steps, partitionSizes, includeReboot = false, onLog = onLog))
+        append(
+            renderCommands(
+                steps = plan.steps,
+                partitionSizes = partitionSizes,
+                includeReboot = false,
+                onLog = onLog,
+                rebuiltSuperFiles = rebuiltSuperFiles
+            )
+        )
         appendLine("printf '\\n%s\\n' 'Installation finished. Review the output above before rebooting.'")
         appendLine("printf '%s' 'Press ENTER to reboot the device...'")
         appendLine("read -r _")
@@ -85,12 +95,19 @@ object MotorolaFlashScripts {
         plan: MotorolaFlashPlan,
         partitionSizes: Map<String, Long>,
         identity: RomBuildIdentity,
-        onLog: (String) -> Unit
+        onLog: (String) -> Unit,
+        rebuiltSuperFiles: List<String> = emptyList()
     ): String = buildString {
         appendLine("@echo off")
         appendInstallerHeader(identity, batch = true)
         appendLine("adb reboot-bootloader")
-        renderCommands(plan.steps, partitionSizes, includeReboot = false, onLog = onLog)
+        renderCommands(
+            steps = plan.steps,
+            partitionSizes = partitionSizes,
+            includeReboot = false,
+            onLog = onLog,
+            rebuiltSuperFiles = rebuiltSuperFiles
+        )
             .lineSequence()
             .filter(String::isNotBlank)
             .forEach(::appendLine)
@@ -131,8 +148,43 @@ object MotorolaFlashScripts {
         steps: List<MotorolaFlashStep>,
         partitionSizes: Map<String, Long>,
         includeReboot: Boolean = true,
-        onLog: (String) -> Unit
+        onLog: (String) -> Unit,
+        rebuiltSuperFiles: List<String> = emptyList()
     ): String = buildString {
+        if (rebuiltSuperFiles.isNotEmpty()) {
+            var superInjected = false
+            for (step in steps) {
+                if (isSuperFlash(step)) {
+                    if (!superInjected) {
+                        rebuiltSuperFiles.forEach { fileName ->
+                            appendCommand(
+                                this,
+                                MotorolaFlashStep("flash", "super", fileName, null),
+                                onLog
+                            )
+                        }
+                        superInjected = true
+                    }
+                    continue
+                }
+                if (isRebuiltPartitionStep(step)) continue
+                appendCommand(this, step, onLog)
+            }
+            if (!superInjected) {
+                rebuiltSuperFiles.forEach { fileName ->
+                    appendCommand(
+                        this,
+                        MotorolaFlashStep("flash", "super", fileName, null),
+                        onLog
+                    )
+                }
+            }
+            if (includeReboot) {
+                appendLine("fastboot reboot")
+            }
+            return@buildString
+        }
+
         steps.filterNot { isSuperFlash(it) || isRebuiltPartitionStep(it) }
             .forEach { appendCommand(this, it, onLog) }
         appendLine("fastboot reboot fastboot")
