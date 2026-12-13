@@ -71,6 +71,16 @@ class SuperPartitionMetadataTest {
             assertTrue(args.contains("vendor_dlkm_a=${untouchedDlkm.absolutePath}"))
             assertTrue(args.contains("system_b=${preservedSlotB.absolutePath}"))
             assertFalse(args.any { it.startsWith("product_b=") })
+
+            // Todas as partições não-_b devem aparecer antes de qualquer partição _b para evitar
+            // erro "Extents must appear in increasing order" (images.cpp:433) no lpmake.
+            val emittedPartitions = args.windowed(2)
+                .filter { it[0] == "--partition" }
+                .map { it[1].substringBefore(':') }
+            assertEquals(
+                listOf("product_a", "system_a", "vendor_dlkm_a", "product_b", "system_b"),
+                emittedPartitions
+            )
         } finally {
             tempDir.deleteRecursively()
         }
@@ -267,11 +277,12 @@ class SuperPartitionMetadataTest {
             bb.putInt(base + 44, numExtents)
             bb.putInt(base + 48, groupIdx)
         }
+        // Intercala _a e _b como na tabela da Stock ROM Motorola para validar ordenação no lpmake
         writePartition(0, "product_a", 1, 1, 1)
-        writePartition(1, "system_a", 1, 1, 1)
-        writePartition(2, "vendor_dlkm_a", 1, 1, 1)
-        writePartition(3, "system_b", 1, 1, 2)
-        writePartition(4, "product_b", 1, 0, 2)
+        writePartition(1, "product_b", 1, 0, 2)
+        writePartition(2, "system_b", 1, 1, 2)
+        writePartition(3, "system_a", 1, 1, 1)
+        writePartition(4, "vendor_dlkm_a", 1, 1, 1)
 
         fun writeGroup(idx: Int, name: String, maxSize: Long) {
             val base = t + grpOff + idx * 48
