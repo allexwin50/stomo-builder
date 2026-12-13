@@ -62,6 +62,7 @@ class StomoEngine(private val context: Context) {
     private val romOutputDir = File(workRoot, "rom_output")
     private val stockRawDir = File(workRoot, "stock_raw")
     private val superWorkDir = File(workRoot, "super_work")
+    private val superSlotBDir = File(workRoot, "super_slot_b")
     private val imageWorkDir = File(workRoot, "image_work")
     private val cancellationRequested = AtomicBoolean(false)
     private val runningProcess = AtomicReference<Process?>(null)
@@ -75,6 +76,7 @@ class StomoEngine(private val context: Context) {
     private val simg2imgBin = File(nativeLibDir, "libsimg2img.so").absolutePath
     private val img2simgBin = File(nativeLibDir, "libimg2simg.so").absolutePath
     private val lpunpackBin = File(nativeLibDir, "liblpunpack.so").absolutePath
+    private val lpmakeBin = File(nativeLibDir, "liblpmake.so").absolutePath
     private val apktoolJar = File(scriptsDir, "apktool.jar")
     private val romToolScript = File(scriptsDir, "romtool.sh")
     private val romToolDir = File(workRoot, "romtools/tools")
@@ -269,6 +271,7 @@ class StomoEngine(private val context: Context) {
 
             forceDeletePath(workRoot, onLog)
             superWorkDir.mkdirs()
+            superSlotBDir.mkdirs()
             stockRawDir.mkdirs()
             extractedDir.mkdirs()
             romOutputDir.mkdirs()
@@ -280,6 +283,7 @@ class StomoEngine(private val context: Context) {
             unzipStockToBuildDirs(stockUri, romOutputDir, stockRawDir, superWorkDir, onLog)
 
             val hasPreExtractedImages = targetPartitions.all { File(superWorkDir, "$it.img").isFile }
+            var superLayout: SuperPartitionLayout? = null
             if (hasPreExtractedImages) {
                 onLog(stomoTr("[INFO] Imagens .img já extraídas detectadas na Stock (product, system, system_ext, vendor).", "[INFO] Pre-extracted .img images detected in Stock (product, system, system_ext, vendor).", "[INFO] Imágenes .img ya extraídas detectadas en la Stock (product, system, system_ext, vendor)."))
                 onLog(stomoTr(">>> [2/11] Mesclagem de sparsechunks ignorada (imagens .img já prontas).", ">>> [2/11] Sparsechunk merge skipped (.img images already ready).", ">>> [2/11] Fusión de sparsechunks omitida (imágenes .img ya listas)."))
@@ -304,16 +308,54 @@ class StomoEngine(private val context: Context) {
                         ?: throw IllegalStateException(
                             stomoTr("Nenhum super.img, sparsechunk ou conjunto completo de imagens .img (product/system/system_ext/vendor) foi encontrado na Stock.", "No super.img, sparsechunks, or complete set of .img images (product/system/system_ext/vendor) found in Stock ROM.", "No se encontró super.img, sparsechunks ni el conjunto completo de imágenes .img (product/system/system_ext/vendor) en la Stock.")
                         )
-                    rawSuper.copyTo(superImg, overwrite = true)
+                    if (isAndroidSparseImage(rawSuper)) {
+                        onLog(stomoTr("[INFO] Convertendo super.img sparse da Stock para raw com simg2img...", "[INFO] Converting sparse Stock super.img to raw with simg2img...", "[INFO] Convirtiendo super.img sparse de la Stock a raw con simg2img..."))
+                        runProcess(
+                            listOf(simg2imgBin, rawSuper.absolutePath, superImg.absolutePath),
+                            emptyMap(),
+                            onLog
+                        )
+                    } else {
+                        rawSuper.copyTo(superImg, overwrite = true)
+                    }
                 }
                 deleteWorkspacePath(stockRawDir, onLog)
 
-                onLog(stomoTr(">>> [3/11] Extraindo as partições _a da imagem super...", ">>> [3/11] Extracting _a partitions from super image...", ">>> [3/11] Extrayendo las particiones _a de la imagen super..."))
+                val parsedLayout = SuperPartitionMetadata.parse(superImg)
+                superLayout = parsedLayout
+                onLog(
+                    stomoTr(
+                        "[SUPER] Layout detectado: ${parsedLayout.superPartitionName} = ${parsedLayout.superPartitionSizeBytes} bytes (${parsedLayout.superPartitionSizeBytes / (1024 * 1024)} MB), slots=${parsedLayout.metadataSlotCount}, virtualAB=${parsedLayout.isVirtualAb}, partições=${parsedLayout.partitions.size}.",
+                        "[SUPER] Detected layout: ${parsedLayout.superPartitionName} = ${parsedLayout.superPartitionSizeBytes} bytes (${parsedLayout.superPartitionSizeBytes / (1024 * 1024)} MB), slots=${parsedLayout.metadataSlotCount}, virtualAB=${parsedLayout.isVirtualAb}, partitions=${parsedLayout.partitions.size}.",
+                        "[SUPER] Diseño detectado: ${parsedLayout.superPartitionName} = ${parsedLayout.superPartitionSizeBytes} bytes (${parsedLayout.superPartitionSizeBytes / (1024 * 1024)} MB), slots=${parsedLayout.metadataSlotCount}, virtualAB=${parsedLayout.isVirtualAb}, particiones=${parsedLayout.partitions.size}."
+                    )
+                )
+
+                onLog(stomoTr(">>> [3/11] Extraindo todas as partições da imagem super (preservando DLKMs e slot _b)...", ">>> [3/11] Extracting all partitions from super image (preserving DLKMs and slot _b)...", ">>> [3/11] Extrayendo todas las particiones de super (preservando DLKMs y slot _b)..."))
                 runProcess(
                     listOf(lpunpackBin, "--slot=0", superImg.absolutePath, superWorkDir.absolutePath),
                     emptyMap(),
                     onLog
                 )
+                val hasSlotBInPrimary = superWorkDir.listFiles().orEmpty()
+                    .any { it.isFile && it.name.endsWith("_b.img") && it.length() > 0L }
+                if (parsedLayout.metadataSlotCount >= 2 && !hasSlotBInPrimary) {
+                    runCatching {
+                        runProcess(
+                            listOf(lpunpackBin, "--slot=1", superImg.absolutePath, superSlotBDir.absolutePath),
+                            emptyMap(),
+                            onLog
+                        )
+                    }.onFailure {
+                        onLog(
+                            stomoTr(
+                                "[SUPER] Slot _b da Stock não possui metadados secundários ativos (layout Virtual A/B padrão mantido intacto).",
+                                "[SUPER] Stock slot _b has no separate active secondary metadata (default Virtual A/B layout kept intact).",
+                                "[SUPER] El slot _b de la Stock no tiene metadatos secundarios activos (se mantiene el diseño Virtual A/B original)."
+                            )
+                        )
+                    }
+                }
                 deleteWorkspacePath(superImg, onLog)
             }
 
@@ -359,9 +401,24 @@ class StomoEngine(private val context: Context) {
                     erofsUuid = erofsUuid,
                     imageSizeBytes = imageFile.length()
                 )
-                deleteWorkspacePath(imageFile, onLog)
+                if (superLayout == null || options.shouldRebuildImage(partition)) {
+                    deleteWorkspacePath(imageFile, onLog)
+                }
             }
-            deleteWorkspacePath(superWorkDir, onLog)
+            if (superLayout == null) {
+                deleteWorkspacePath(superWorkDir, onLog)
+                deleteWorkspacePath(superSlotBDir, onLog)
+            } else {
+                val preservedCount = (superWorkDir.listFiles().orEmpty() + superSlotBDir.listFiles().orEmpty())
+                    .count { it.isFile && it.name.endsWith(".img") && it.length() > 0L }
+                onLog(
+                    stomoTr(
+                        "[SUPER] $preservedCount partição(ões) intocada(s) (DLKMs, ODM e slot _b) preservada(s) para recompilação completa da super.",
+                        "[SUPER] Preserved $preservedCount untouched partition(s) (DLKMs, ODM and slot _b) for full super rebuild.",
+                        "[SUPER] $preservedCount partición(es) intacta(s) (DLKMs, ODM y slot _b) preservada(s) para recompilar super completa."
+                    )
+                )
+            }
             onLog(
                 if (options.outputFilesystem == OutputFilesystem.AUTOMATIC) {
                     stomoTr(
@@ -424,7 +481,22 @@ class StomoEngine(private val context: Context) {
                 throw IllegalStateException(stomoTr("$missing não encontrado na Stock ROM.", "$missing not found in Stock ROM.", "$missing no encontrado en la Stock ROM."))
             }
 
-            onLog(stomoTr(">>> [9/11] Recompilando as quatro imagens de partição...", ">>> [9/11] Rebuilding all four partition images...", ">>> [9/11] Recompilando las cuatro imágenes de partición..."))
+            val buildFullSuper = superLayout != null
+            onLog(
+                if (buildFullSuper) {
+                    stomoTr(
+                        ">>> [9/11] Recompilando partições, remontando super completa e gerando sparsechunks...",
+                        ">>> [9/11] Rebuilding partitions, assembling full super and splitting sparsechunks...",
+                        ">>> [9/11] Recompilando particiones, ensamblando super completa y dividiendo sparsechunks..."
+                    )
+                } else {
+                    stomoTr(
+                        ">>> [9/11] Recompilando as quatro imagens de partição...",
+                        ">>> [9/11] Rebuilding all four partition images...",
+                        ">>> [9/11] Recompilando las cuatro imágenes de partición..."
+                    )
+                }
+            )
             val fileContexts = prepareFileContexts(
                 required = partitionTypes.any { (partition, source) ->
                     options.shouldRebuildImage(partition) &&
@@ -437,8 +509,18 @@ class StomoEngine(private val context: Context) {
                 options = options,
                 firmwareDir = firmwareDir,
                 fileContexts = fileContexts,
+                rawOnlyForSuper = buildFullSuper,
                 onLog = onLog
             )
+            val rebuiltSuperFiles = if (buildFullSuper) {
+                rebuildFullSuperSparseChunks(
+                    layout = superLayout!!,
+                    firmwareDir = firmwareDir,
+                    onLog = onLog
+                )
+            } else {
+                emptyList()
+            }
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val archiveMetadata = RomArchiveNaming.createMetadata(
                 buildPropFile = File(extractedDir, "product/etc/build.prop"),
@@ -457,6 +539,8 @@ class StomoEngine(private val context: Context) {
             onLog(stomoTr("[INFO] Nome da ROM definido com o build.prop e filesystem(s) de saída: $finalFilename", "[INFO] ROM archive name resolved from build.prop and output filesystem(s): $finalFilename", "[INFO] Nombre de la ROM definido con build.prop y sistema(s) de archivos de salida: $finalFilename"))
             deleteWorkspacePath(extractedDir, onLog)
             deleteWorkspacePath(imageWorkDir, onLog)
+            deleteWorkspacePath(superWorkDir, onLog)
+            deleteWorkspacePath(superSlotBDir, onLog)
 
             onLog(stomoTr(">>> [10/11] Aplicando patch nas imagens VBMeta (dm-verity e verification)...", ">>> [10/11] Patching VBMeta images (dm-verity and verification)...", ">>> [10/11] Aplicando parche en las imágenes VBMeta (dm-verity y verification)..."))
             val vbmetaFiles = romOutputDir.walkTopDown()
@@ -474,13 +558,28 @@ class StomoEngine(private val context: Context) {
             }
 
             if (hasStockXmls) {
-                onLog(stomoTr("Gerando scripts Fastboot .sh/.bat a partir dos XML da Stock...", "Generating Fastboot .sh/.bat scripts from Stock XML files...", "Generando scripts Fastboot .sh/.bat a partir de los XML de la Stock..."))
+                onLog(
+                    if (rebuiltSuperFiles.isNotEmpty()) {
+                        stomoTr(
+                            "Gerando scripts Fastboot .sh/.bat (modo bootloader com ${rebuiltSuperFiles.size} sparsechunks de super, sem fastbootd)...",
+                            "Generating Fastboot .sh/.bat scripts (bootloader mode with ${rebuiltSuperFiles.size} super sparsechunks, no fastbootd)...",
+                            "Generando scripts Fastboot .sh/.bat (modo bootloader con ${rebuiltSuperFiles.size} sparsechunks de super, sin fastbootd)..."
+                        )
+                    } else {
+                        stomoTr(
+                            "Gerando scripts Fastboot .sh/.bat a partir dos XML da Stock...",
+                            "Generating Fastboot .sh/.bat scripts from Stock XML files...",
+                            "Generando scripts Fastboot .sh/.bat a partir de los XML de la Stock..."
+                        )
+                    }
+                )
                 MotorolaFlashScripts.generate(
-                    listOf(flashXml!!, serviceXml!!),
-                    firmwareDir,
-                    rebuiltPartitionSizes,
-                    archiveMetadata.identity,
-                    onLog
+                    xmlFiles = listOf(flashXml!!, serviceXml!!),
+                    outputDir = firmwareDir,
+                    partitionSizes = rebuiltPartitionSizes,
+                    identity = archiveMetadata.identity,
+                    onLog = onLog,
+                    rebuiltSuperFiles = rebuiltSuperFiles
                 )
             } else {
                 onLog(stomoTr("[AVISO] Scripts Fastboot .sh/.bat ignorados porque flashfile.xml/servicefile.xml não estavam presentes.", "[WARN] Skipped Fastboot .sh/.bat scripts because flashfile.xml/servicefile.xml were missing.", "[AVISO] Scripts Fastboot .sh/.bat omitidos porque faltaban flashfile.xml/servicefile.xml."))
@@ -1577,6 +1676,7 @@ class StomoEngine(private val context: Context) {
         options: BuildOptions,
         firmwareDir: File,
         fileContexts: File?,
+        rawOnlyForSuper: Boolean = false,
         onLog: (String) -> Unit
     ): Map<String, Long> {
         val imageSizes = linkedMapOf<String, Long>()
@@ -1585,7 +1685,7 @@ class StomoEngine(private val context: Context) {
             val fsType = resolveOutputFilesystem(source.fsType, options.outputFilesystem)
             val partitionName = partition.removeSuffix("_a")
             val partitionDir = File(extractedDir, partitionName)
-            val rawImage = File(imageWorkDir, "$partitionName.img")
+            val rawImage = File(imageWorkDir, if (rawOnlyForSuper) "$partition.img" else "$partitionName.img")
             val imageName = "$partitionName.img"
             val outputImage = File(firmwareDir, imageName)
             rawImage.delete()
@@ -1595,7 +1695,21 @@ class StomoEngine(private val context: Context) {
             }
 
             if (!options.shouldRebuildImage(partition)) {
-                onLog(stomoTr("[INFO] ${outputImage.name} omitida do ZIP conforme a seleção.", "[INFO] ${outputImage.name} omitted from ZIP per selection.", "[INFO] ${outputImage.name} omitida del ZIP según la selección."))
+                onLog(
+                    if (rawOnlyForSuper) {
+                        stomoTr(
+                            "[INFO] $partition mantida intacta da Stock ROM dentro da partição super.",
+                            "[INFO] $partition kept untouched from Stock ROM inside super partition.",
+                            "[INFO] $partition mantenida intacta de la Stock ROM dentro de super."
+                        )
+                    } else {
+                        stomoTr(
+                            "[INFO] ${outputImage.name} omitida do ZIP conforme a seleção.",
+                            "[INFO] ${outputImage.name} omitted from ZIP per selection.",
+                            "[INFO] ${outputImage.name} omitida del ZIP según la selección."
+                        )
+                    }
+                )
                 if (partition != "product_a") {
                     deleteWorkspacePath(partitionDir, onLog)
                 }
@@ -1663,38 +1777,49 @@ class StomoEngine(private val context: Context) {
                 throw IllegalStateException(stomoTr("A validação do filesystem recompilado de $partition falhou.", "Filesystem validation failed for rebuilt $partition.", "Falló la validación del sistema de archivos recompilado de $partition."))
             }
             val rawLength = rawImage.length()
-            if (options.imageContainerFormat == ImageContainerFormat.SPARSE) {
-                runToolProcess(
-                    listOf(img2simgBin, rawImage.absolutePath, outputImage.absolutePath),
-                    emptyMap(),
-                    onLog
+            if (rawOnlyForSuper) {
+                imageSizes[partitionName] = rawLength
+                onLog(
+                    stomoTr(
+                        "[OK] ${rawImage.name} preparada como raw ($rawLength bytes) para empacotamento na super.",
+                        "[OK] ${rawImage.name} prepared as raw ($rawLength bytes) for full super assembly.",
+                        "[OK] ${rawImage.name} preparada como raw ($rawLength bytes) para empaquetado en super."
+                    )
                 )
-                if (!outputImage.isFile || outputImage.length() == 0L) {
-                    throw IllegalStateException(stomoTr("A imagem sparse recompilada de $partition não foi gerada.", "Rebuilt sparse image for $partition was not generated.", "No se generó la imagen sparse recompilada de $partition."))
-                }
-                if (!isAndroidSparseImage(outputImage)) {
-                    throw IllegalStateException(stomoTr("${outputImage.name} não contém um cabeçalho Android sparse válido.", "${outputImage.name} does not contain a valid Android sparse header.", "${outputImage.name} no contiene una cabecera Android sparse válida."))
-                }
             } else {
-                runToolProcess(
-                    listOf(
-                        File(romToolDir, "mv").absolutePath,
-                        "-f",
-                        rawImage.absolutePath,
-                        outputImage.absolutePath
-                    ),
-                    emptyMap(),
-                    onLog
-                )
-                if (!outputImage.isFile || outputImage.length() != rawLength) {
-                    throw IllegalStateException(stomoTr("A imagem raw recompilada de $partition não foi movida corretamente.", "Rebuilt raw image for $partition was not moved properly.", "La imagen raw recompilada de $partition no se movió correctamente."))
+                if (options.imageContainerFormat == ImageContainerFormat.SPARSE) {
+                    runToolProcess(
+                        listOf(img2simgBin, rawImage.absolutePath, outputImage.absolutePath),
+                        emptyMap(),
+                        onLog
+                    )
+                    if (!outputImage.isFile || outputImage.length() == 0L) {
+                        throw IllegalStateException(stomoTr("A imagem sparse recompilada de $partition não foi gerada.", "Rebuilt sparse image for $partition was not generated.", "No se generó la imagen sparse recompilada de $partition."))
+                    }
+                    if (!isAndroidSparseImage(outputImage)) {
+                        throw IllegalStateException(stomoTr("${outputImage.name} não contém um cabeçalho Android sparse válido.", "${outputImage.name} does not contain a valid Android sparse header.", "${outputImage.name} no contiene una cabecera Android sparse válida."))
+                    }
+                } else {
+                    runToolProcess(
+                        listOf(
+                            File(romToolDir, "mv").absolutePath,
+                            "-f",
+                            rawImage.absolutePath,
+                            outputImage.absolutePath
+                        ),
+                        emptyMap(),
+                        onLog
+                    )
+                    if (!outputImage.isFile || outputImage.length() != rawLength) {
+                        throw IllegalStateException(stomoTr("A imagem raw recompilada de $partition não foi movida corretamente.", "Rebuilt raw image for $partition was not moved properly.", "La imagen raw recompilada de $partition no se movió correctamente."))
+                    }
                 }
-            }
-            imageSizes[partitionName] = rawLength
-            val formatLabel = if (options.imageContainerFormat == ImageContainerFormat.SPARSE) "sparse" else "raw"
-            onLog(stomoTr("[OK] ${outputImage.name} gerada como $formatLabel (${outputImage.length()} bytes).", "[OK] ${outputImage.name} built as $formatLabel (${outputImage.length()} bytes).", "[OK] ${outputImage.name} generada como $formatLabel (${outputImage.length()} bytes)."))
-            if (rawImage.exists()) {
-                deleteWorkspacePath(rawImage, onLog)
+                imageSizes[partitionName] = rawLength
+                val formatLabel = if (options.imageContainerFormat == ImageContainerFormat.SPARSE) "sparse" else "raw"
+                onLog(stomoTr("[OK] ${outputImage.name} gerada como $formatLabel (${outputImage.length()} bytes).", "[OK] ${outputImage.name} built as $formatLabel (${outputImage.length()} bytes).", "[OK] ${outputImage.name} generada como $formatLabel (${outputImage.length()} bytes)."))
+                if (rawImage.exists()) {
+                    deleteWorkspacePath(rawImage, onLog)
+                }
             }
             // product/etc/build.prop is read after all images are rebuilt to name the final ZIP.
             if (partition != "product_a") {
@@ -1702,6 +1827,117 @@ class StomoEngine(private val context: Context) {
             }
         }
         return imageSizes
+    }
+
+    private fun rebuildFullSuperSparseChunks(
+        layout: SuperPartitionLayout,
+        firmwareDir: File,
+        onLog: (String) -> Unit
+    ): List<String> {
+        checkBuildCancellation()
+        firmwareDir.listFiles().orEmpty()
+            .filter { it.isFile && (it.name == "super.img" || it.name.startsWith("super.img_sparsechunk")) }
+            .forEach { it.delete() }
+
+        val partitionImages = linkedMapOf<String, File>()
+        val rebuiltNames = mutableListOf<String>()
+        val preservedNames = mutableListOf<String>()
+        for (part in layout.partitions) {
+            val rebuiltCandidate = File(imageWorkDir, "${part.name}.img")
+            val primaryCandidate = File(superWorkDir, "${part.name}.img")
+            val slotBCandidate = File(superSlotBDir, "${part.name}.img")
+            when {
+                rebuiltCandidate.isFile && rebuiltCandidate.length() > 0L -> {
+                    partitionImages[part.name] = rebuiltCandidate
+                    rebuiltNames += part.name
+                }
+                primaryCandidate.isFile && primaryCandidate.length() > 0L -> {
+                    partitionImages[part.name] = primaryCandidate
+                    preservedNames += part.name
+                }
+                slotBCandidate.isFile && slotBCandidate.length() > 0L -> {
+                    partitionImages[part.name] = slotBCandidate
+                    preservedNames += part.name
+                }
+            }
+        }
+
+        onLog(
+            stomoTr(
+                "[SUPER] Montando ${layout.superPartitionName} com tamanho original exato (${layout.superPartitionSizeBytes} bytes): ${rebuiltNames.size} modificada(s) [${rebuiltNames.joinToString(", ")}] + ${preservedNames.size} preservada(s) [${preservedNames.joinToString(", ")}].",
+                "[SUPER] Assembling ${layout.superPartitionName} with exact original size (${layout.superPartitionSizeBytes} bytes): ${rebuiltNames.size} rebuilt [${rebuiltNames.joinToString(", ")}] + ${preservedNames.size} preserved [${preservedNames.joinToString(", ")}].",
+                "[SUPER] Ensamblando ${layout.superPartitionName} con tamaño original exacto (${layout.superPartitionSizeBytes} bytes): ${rebuiltNames.size} modificada(s) [${rebuiltNames.joinToString(", ")}] + ${preservedNames.size} preservada(s) [${preservedNames.joinToString(", ")}]."
+            )
+        )
+
+        val rebuiltSuperSparse = File(imageWorkDir, "super_rebuilt.img")
+        if (rebuiltSuperSparse.exists()) rebuiltSuperSparse.delete()
+
+        val lpmakeArgs = SuperPartitionMetadata.buildLpmakeArguments(
+            layout = layout,
+            partitionImages = partitionImages,
+            sparseOutput = true,
+            outputFile = rebuiltSuperSparse
+        )
+        runToolProcess(listOf(lpmakeBin) + lpmakeArgs, emptyMap(), onLog)
+
+        if (!rebuiltSuperSparse.isFile || rebuiltSuperSparse.length() == 0L || !isAndroidSparseImage(rebuiltSuperSparse)) {
+            throw IllegalStateException(
+                stomoTr(
+                    "Falha ao recompilar super.img sparse com lpmake.",
+                    "Failed to rebuild sparse super.img with lpmake.",
+                    "Error al recompilar super.img sparse con lpmake."
+                )
+            )
+        }
+        onLog(
+            stomoTr(
+                "[OK] super_rebuilt.img sparse montada (${rebuiltSuperSparse.length() / (1024 * 1024)} MB). Liberando imagens temporárias antes do fatiamento...",
+                "[OK] Sparse super_rebuilt.img built (${rebuiltSuperSparse.length() / (1024 * 1024)} MB). Freeing temporary images before splitting...",
+                "[OK] super_rebuilt.img sparse ensamblada (${rebuiltSuperSparse.length() / (1024 * 1024)} MB). Liberando imágenes temporales antes de dividir..."
+            )
+        )
+
+        // Libera espaço antes de gravar os sparsechunks finais
+        deleteWorkspacePath(superWorkDir, onLog)
+        deleteWorkspacePath(superSlotBDir, onLog)
+        imageWorkDir.listFiles().orEmpty()
+            .filter { it.isFile && it.canonicalPath != rebuiltSuperSparse.canonicalPath }
+            .forEach { deleteWorkspacePath(it, onLog) }
+
+        onLog(
+            stomoTr(
+                "[SUPER] Dividindo super em super.img_sparsechunk.0..N (<= 256 MB) para gravação direta em fastboot...",
+                "[SUPER] Splitting super into super.img_sparsechunk.0..N (<= 256 MB) for direct bootloader fastboot flashing...",
+                "[SUPER] Dividiendo super en super.img_sparsechunk.0..N (<= 256 MB) para flasheo directo en fastboot..."
+            )
+        )
+        val sparseChunkFiles = SparseImageSplitter.splitToSparseChunks(
+            sparseInput = rebuiltSuperSparse,
+            outputDir = firmwareDir,
+            filePrefix = "super.img_sparsechunk",
+            maxChunkBytes = SparseImageSplitter.DEFAULT_MOTOROLA_SPARSE_CHUNK_BYTES,
+            onCheckCancelled = ::checkBuildCancellation
+        )
+        deleteWorkspacePath(rebuiltSuperSparse, onLog)
+
+        if (sparseChunkFiles.isEmpty()) {
+            throw IllegalStateException(
+                stomoTr(
+                    "Nenhum arquivo super.img_sparsechunk foi gerado a partir da super recompilada.",
+                    "No super.img_sparsechunk files were generated from rebuilt super.",
+                    "No se generó ningún archivo super.img_sparsechunk desde super recompilada."
+                )
+            )
+        }
+        onLog(
+            stomoTr(
+                "[OK] ${sparseChunkFiles.size} arquivo(s) super.img_sparsechunk gerado(s) com sucesso (${sparseChunkFiles.first().name} .. ${sparseChunkFiles.last().name}).",
+                "[OK] Generated ${sparseChunkFiles.size} super.img_sparsechunk file(s) (${sparseChunkFiles.first().name} .. ${sparseChunkFiles.last().name}).",
+                "[OK] Se generaron ${sparseChunkFiles.size} archivo(s) super.img_sparsechunk (${sparseChunkFiles.first().name} .. ${sparseChunkFiles.last().name})."
+            )
+        )
+        return sparseChunkFiles.map { it.name }
     }
 
     private fun deleteWorkspacePath(path: File, onLog: (String) -> Unit) {
