@@ -85,6 +85,32 @@ object SuperPartitionMetadata {
         }
     }
 
+    /**
+     * Verifica rapidamente (< 1 ms, sem extrair nada para o disco) se o slot secundário de
+     * metadados (--slot=1) possui partições `_b` efetivamente preenchidas (`numExtents > 0`).
+     * Evita executar `lpunpack --slot=1` quando o slot 1 é apenas cópia do slot 0 ou vazio,
+     * poupando gigabytes de cópias duplicadas das partições `_a`.
+     */
+    fun hasPopulatedSlotBInSecondarySlot(rawSuperImage: File, layout: SuperPartitionLayout): Boolean {
+        if (layout.metadataSlotCount < 2) return false
+        val secondaryHeaderOffset =
+            LP_PARTITION_RESERVED_BYTES + LP_METADATA_GEOMETRY_SIZE * 2L + layout.metadataMaxSize.toLong()
+        if (!rawSuperImage.isFile || rawSuperImage.length() < secondaryHeaderOffset + MIN_HEADER_SIZE) {
+            return false
+        }
+        return runCatching {
+            RandomAccessFile(rawSuperImage, "r").use { raf ->
+                val geometry = GeometryFields(
+                    metadataMaxSize = layout.metadataMaxSize,
+                    metadataSlotCount = layout.metadataSlotCount,
+                    logicalBlockSize = layout.logicalBlockSize
+                )
+                val secondaryLayout = readHeaderAndTables(raf, secondaryHeaderOffset, geometry)
+                secondaryLayout.hasPopulatedSlotBPartitions()
+            }
+        }.getOrDefault(false)
+    }
+
     private data class GeometryFields(
         val metadataMaxSize: Int,
         val metadataSlotCount: Int,
