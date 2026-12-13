@@ -8,6 +8,7 @@ import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.net.Uri
+import com.stomo.builder.engine.SparseImageSplitter
 import com.stomo.builder.i18n.stomoTr
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -22,6 +23,7 @@ import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -201,7 +203,92 @@ internal object OtgFlashPlanParser {
         }
         return value
     }
+
+    val recognizedZipPlanBaseNames: Set<String> = setOf(
+        "flashfile.sh",
+        "flashfile.bat",
+        "servicefile.sh",
+        "servicefile.bat",
+        "flash-stomo.sh",
+        "flash-stomo.bat",
+        "flashfile.xml",
+        "servicefile.xml"
+    )
+
+    fun selectZipPlanSource(
+        candidates: List<OtgZipPlanCandidate>,
+        keepUserData: Boolean
+    ): OtgSelectedZipPlanSource? {
+        val byLowerBase = linkedMapOf<String, OtgZipPlanCandidate>()
+        candidates
+            .sortedBy { it.entryPath.replace('\\', '/').count { ch -> ch == '/' } }
+            .forEach { candidate ->
+                val base = candidate.entryPath.replace('\\', '/').substringAfterLast('/').lowercase()
+                byLowerBase.putIfAbsent(base, candidate)
+            }
+
+        val scriptPriority = if (keepUserData) {
+            listOf(
+                "servicefile.sh",
+                "servicefile.bat",
+                "flashfile.sh",
+                "flashfile.bat",
+                "flash-stomo.sh",
+                "flash-stomo.bat"
+            )
+        } else {
+            listOf(
+                "flashfile.sh",
+                "flashfile.bat",
+                "servicefile.sh",
+                "servicefile.bat",
+                "flash-stomo.sh",
+                "flash-stomo.bat"
+            )
+        }
+        for (scriptName in scriptPriority) {
+            val found = byLowerBase[scriptName]
+            if (found != null) {
+                return OtgSelectedZipPlanSource(
+                    entryPath = found.entryPath,
+                    content = found.content,
+                    packageType = OtgRomPackageType.STOMO_OS,
+                    isScript = true
+                )
+            }
+        }
+
+        val xmlPriority = if (keepUserData) {
+            listOf("servicefile.xml", "flashfile.xml")
+        } else {
+            listOf("flashfile.xml", "servicefile.xml")
+        }
+        for (xmlName in xmlPriority) {
+            val found = byLowerBase[xmlName]
+            if (found != null) {
+                return OtgSelectedZipPlanSource(
+                    entryPath = found.entryPath,
+                    content = found.content,
+                    packageType = OtgRomPackageType.MOTOROLA_STOCK,
+                    isScript = false
+                )
+            }
+        }
+        return null
+    }
 }
+
+data class OtgZipPlanCandidate(
+    val entryPath: String,
+    val content: String
+)
+
+data class OtgSelectedZipPlanSource(
+    val entryPath: String,
+    val content: String,
+    val packageType: OtgRomPackageType,
+    val isScript: Boolean
+)
 
 class UsbOtgFastbootFlasher(private val context: Context) {
     private val usbManager: UsbManager? = context.getSystemService(UsbManager::class.java)
@@ -238,9 +325,7 @@ class UsbOtgFastbootFlasher(private val context: Context) {
         zipUri: Uri,
         keepUserData: Boolean
     ): OtgFlashPlan = withContext(Dispatchers.IO) {
-        var stomoScriptEntry: Pair<String, String>? = null
-        var flashXmlEntry: Pair<String, String>? = null
-        var serviceXmlEntry: Pair<String, String>? = null
+        val candidates = mutableListOf<OtgZipPlanCandidate>()
 
         val input = context.contentResolver.openInputStream(zipUri)
             ?: throw IllegalStateException(
@@ -258,70 +343,45 @@ class UsbOtgFastbootFlasher(private val context: Context) {
                     val entry = zis.nextEntry ?: break
                     if (entry.isDirectory) continue
                     val name = entry.name.replace('\\', '/')
-                    val base = name.substringAfterLast('/')
-                    when {
-                        base.equals("flash-stomo.sh", ignoreCase = true) ||
-                            base.equals("flash-stomo.bat", ignoreCase = true) -> {
-                            if (stomoScriptEntry == null || base.endsWith(".sh", ignoreCase = true)) {
-                                stomoScriptEntry = name to zis.readBytes().toString(StandardCharsets.UTF_8)
-                            }
-                        }
-                        base.equals("flashfile.xml", ignoreCase = true) -> {
-                            flashXmlEntry = name to zis.readBytes().toString(StandardCharsets.UTF_8)
-                        }
-                        base.equals("servicefile.xml", ignoreCase = true) -> {
-                            serviceXmlEntry = name to zis.readBytes().toString(StandardCharsets.UTF_8)
-                        }
+                    val baseLower = name.substringAfterLast('/').lowercase()
+                    if (baseLower in OtgFlashPlanParser.recognizedZipPlanBaseNames) {
+                        candidates += OtgZipPlanCandidate(
+                            entryPath = name,
+                            content = zis.readBytes().toString(StandardCharsets.UTF_8)
+                        )
                     }
                 }
             }
         }
 
-        if (stomoScriptEntry != null) {
-            val (entryPath, text) = stomoScriptEntry!!
-            val prefix = entryPath.substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" }
-            val steps = OtgFlashPlanParser.parseFastbootScript(text, keepUserData)
-            require(steps.isNotEmpty()) {
+        val selected = OtgFlashPlanParser.selectZipPlanSource(candidates, keepUserData)
+            ?: throw IllegalArgumentException(
                 stomoTr(
-                    "Nenhum comando fastboot válido encontrado no pacote Stomo.",
-                    "No valid fastboot commands found in Stomo package.",
-                    "No se encontraron comandos fastboot válidos en el paquete Stomo."
+                    "ZIP incompatível: não contém flashfile.sh/bat, servicefile.sh/bat nem flashfile.xml da Stock ROM.",
+                    "Incompatible ZIP: missing flashfile.sh/bat, servicefile.sh/bat and Stock ROM flashfile.xml.",
+                    "ZIP incompatible: no contiene flashfile.sh/bat, servicefile.sh/bat ni flashfile.xml de la Stock ROM."
                 )
-            }
-            return@withContext OtgFlashPlan(
-                packageType = OtgRomPackageType.STOMO_OS,
-                sourceDescriptor = entryPath.substringAfterLast('/'),
-                rootPrefix = prefix,
-                steps = steps
             )
-        }
 
-        val chosenXml = if (keepUserData && serviceXmlEntry != null) serviceXmlEntry else (flashXmlEntry ?: serviceXmlEntry)
-        if (chosenXml != null) {
-            val (entryPath, text) = chosenXml
-            val prefix = entryPath.substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" }
-            val steps = OtgFlashPlanParser.parseMotorolaXml(text, keepUserData)
-            require(steps.isNotEmpty()) {
-                stomoTr(
-                    "Nenhuma etapa válida encontrada em ${entryPath.substringAfterLast('/')}.",
-                    "No valid flash steps found in ${entryPath.substringAfterLast('/')}.",
-                    "No se encontraron pasos válidos en ${entryPath.substringAfterLast('/')}."
-                )
-            }
-            return@withContext OtgFlashPlan(
-                packageType = OtgRomPackageType.MOTOROLA_STOCK,
-                sourceDescriptor = entryPath.substringAfterLast('/'),
-                rootPrefix = prefix,
-                steps = steps
-            )
+        val prefix = selected.entryPath.substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" }
+        val descriptor = selected.entryPath.substringAfterLast('/')
+        val steps = if (selected.isScript) {
+            OtgFlashPlanParser.parseFastbootScript(selected.content, keepUserData)
+        } else {
+            OtgFlashPlanParser.parseMotorolaXml(selected.content, keepUserData)
         }
-
-        throw IllegalArgumentException(
+        require(steps.isNotEmpty()) {
             stomoTr(
-                "ZIP incompatível: não contém flash-stomo.sh/bat nem flashfile.xml da Stock ROM.",
-                "Incompatible ZIP: missing flash-stomo.sh/bat and Stock ROM flashfile.xml.",
-                "ZIP incompatible: no contiene flash-stomo.sh/bat ni flashfile.xml de la Stock ROM."
+                "Nenhuma etapa válida encontrada em $descriptor.",
+                "No valid flash steps found in $descriptor.",
+                "No se encontraron pasos válidos en $descriptor."
             )
+        }
+        OtgFlashPlan(
+            packageType = selected.packageType,
+            sourceDescriptor = descriptor,
+            rootPrefix = prefix,
+            steps = steps
         )
     }
 
@@ -498,13 +558,43 @@ class UsbOtgFastbootFlasher(private val context: Context) {
         }
 
         if (isAndroidSparseImage(imageFile)) {
-            throw IllegalStateException(
-                stomoTr(
-                    "Imagem sparse ${imageFile.name} (${totalSize / (1024 * 1024)} MB) excede o max-download-size do aparelho (${maxDownloadBytes / (1024 * 1024)} MB).",
-                    "Sparse image ${imageFile.name} (${totalSize / (1024 * 1024)} MB) exceeds device max-download-size (${maxDownloadBytes / (1024 * 1024)} MB).",
-                    "La imagen sparse ${imageFile.name} excede max-download-size del dispositivo."
+            val sliceDir = File(imageFile.parentFile ?: context.cacheDir, "otg_sparse_slices")
+            if (sliceDir.exists()) sliceDir.deleteRecursively()
+            sliceDir.mkdirs()
+            val ctx = currentCoroutineContext()
+            try {
+                onLog(
+                    stomoTr(
+                        "  -> Fatiando imagem sparse $partition (${totalSize / (1024 * 1024)} MB) para o limite de ${maxDownloadBytes / (1024 * 1024)} MB...",
+                        "  -> Reslicing sparse image $partition (${totalSize / (1024 * 1024)} MB) to fit ${maxDownloadBytes / (1024 * 1024)} MB...",
+                        "  -> Dividiendo imagen sparse $partition (${totalSize / (1024 * 1024)} MB) para el límite de ${maxDownloadBytes / (1024 * 1024)} MB..."
+                    )
                 )
-            )
+                val slices = SparseImageSplitter.splitToSparseChunks(
+                    sparseInput = imageFile,
+                    outputDir = sliceDir,
+                    filePrefix = "otg_slice",
+                    maxChunkBytes = maxDownloadBytes,
+                    onCheckCancelled = { ctx.ensureActive() }
+                )
+                slices.forEachIndexed { idx, sliceFile ->
+                    ctx.ensureActive()
+                    onLog(
+                        stomoTr(
+                            "  -> Gravando fatia ${idx + 1}/${slices.size} de $partition (${sliceFile.length() / (1024 * 1024)} MB)...",
+                            "  -> Flashing slice ${idx + 1}/${slices.size} of $partition (${sliceFile.length() / (1024 * 1024)} MB)...",
+                            "  -> Flasheando parte ${idx + 1}/${slices.size} de $partition (${sliceFile.length() / (1024 * 1024)} MB)..."
+                        )
+                    )
+                    sliceFile.inputStream().use { sliceIn ->
+                        session.downloadAndFlash(partition, sliceIn, sliceFile.length())
+                    }
+                    runCatching { sliceFile.delete() }
+                }
+            } finally {
+                runCatching { sliceDir.deleteRecursively() }
+            }
+            return
         }
 
         // Split oversized RAW images into valid Android Sparse uploads respecting max-download-size
