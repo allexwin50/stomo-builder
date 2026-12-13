@@ -37,6 +37,7 @@ class SuperPartitionMetadataTest {
             assertEquals("super", layout.superPartitionName)
             assertEquals(superSize, layout.superPartitionSizeBytes)
             assertTrue(layout.hasPopulatedSlotBPartitions())
+            assertFalse(SuperPartitionMetadata.hasPopulatedSlotBInSecondarySlot(fakeSuper, layout))
 
             val rebuiltProduct = createSizedFile(tempDir, "product_a.img", 16384L)
             val rebuiltSystem = createSizedFile(tempDir, "system_a.img", 12288L)
