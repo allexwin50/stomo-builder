@@ -146,4 +146,37 @@ class MotorolaFlashScriptsTest {
         assertFalse(commands.contains("fastboot flash system"))
         assertTrue(commands.contains("fastboot reboot"))
     }
+
+    @Test
+    fun flashesRebuiltSuperSparseChunksInBootloaderWithoutFastbootd() {
+        val steps = listOf(
+            MotorolaFlashStep("oem", null, null, "fb_mode_set"),
+            MotorolaFlashStep("flash", "boot", "boot.img", null),
+            MotorolaFlashStep("flash", "super", "super.img_sparsechunk.0", null),
+            MotorolaFlashStep("flash", "super", "super.img_sparsechunk.1", null),
+            MotorolaFlashStep("flash", "super", "super.img_sparsechunk.2", null),
+            MotorolaFlashStep("oem", null, null, "fb_mode_clear")
+        )
+
+        val commands = MotorolaFlashScripts.renderCommands(
+            steps = steps,
+            partitionSizes = emptyMap(),
+            onLog = {},
+            rebuiltSuperFiles = listOf("super.img_sparsechunk.0", "super.img_sparsechunk.1")
+        ).lineSequence().filter(String::isNotBlank).toList()
+
+        assertEquals(
+            listOf(
+                "fastboot oem fb_mode_set",
+                "fastboot flash boot boot.img",
+                "fastboot flash super super.img_sparsechunk.0",
+                "fastboot flash super super.img_sparsechunk.1",
+                "fastboot oem fb_mode_clear",
+                "fastboot reboot"
+            ),
+            commands
+        )
+        assertFalse(commands.any { it.contains("reboot fastboot") })
+        assertFalse(commands.any { it.contains("logical-partition") })
+    }
 }
