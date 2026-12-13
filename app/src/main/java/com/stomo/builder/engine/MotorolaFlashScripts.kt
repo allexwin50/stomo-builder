@@ -23,8 +23,8 @@ object MotorolaFlashScripts {
         outputDir: File,
         partitionSizes: Map<String, Long>,
         identity: RomBuildIdentity,
-        onLog: (String) -> Unit,
-        rebuiltSuperFiles: List<String> = emptyList()
+        rebuiltSuperFiles: List<String> = emptyList(),
+        onLog: (String) -> Unit
     ) {
         require(xmlFiles.isNotEmpty()) { "Nenhum XML Motorola foi informado." }
         val plans = xmlFiles.map { it to parse(it) }
@@ -32,11 +32,11 @@ object MotorolaFlashScripts {
             val name = xmlFile.nameWithoutExtension
             writeScript(
                 File(outputDir, "$name.sh"),
-                renderShell(plan, partitionSizes, identity, onLog, rebuiltSuperFiles)
+                renderShell(plan, partitionSizes, identity, rebuiltSuperFiles, onLog)
             )
             writeScript(
                 File(outputDir, "$name.bat"),
-                renderBatch(plan, partitionSizes, identity, onLog, rebuiltSuperFiles)
+                renderBatch(plan, partitionSizes, identity, rebuiltSuperFiles, onLog)
             )
         }
     }
@@ -70,8 +70,8 @@ object MotorolaFlashScripts {
         plan: MotorolaFlashPlan,
         partitionSizes: Map<String, Long>,
         identity: RomBuildIdentity,
-        onLog: (String) -> Unit,
-        rebuiltSuperFiles: List<String> = emptyList()
+        rebuiltSuperFiles: List<String> = emptyList(),
+        onLog: (String) -> Unit
     ): String = buildString {
         appendLine("#!/bin/sh")
         appendInstallerHeader(identity, batch = false)
@@ -81,8 +81,8 @@ object MotorolaFlashScripts {
                 steps = plan.steps,
                 partitionSizes = partitionSizes,
                 includeReboot = false,
-                onLog = onLog,
-                rebuiltSuperFiles = rebuiltSuperFiles
+                rebuiltSuperFiles = rebuiltSuperFiles,
+                onLog = onLog
             )
         )
         appendLine("printf '\\n%s\\n' 'Installation finished. Review the output above before rebooting.'")
@@ -95,8 +95,8 @@ object MotorolaFlashScripts {
         plan: MotorolaFlashPlan,
         partitionSizes: Map<String, Long>,
         identity: RomBuildIdentity,
-        onLog: (String) -> Unit,
-        rebuiltSuperFiles: List<String> = emptyList()
+        rebuiltSuperFiles: List<String> = emptyList(),
+        onLog: (String) -> Unit
     ): String = buildString {
         appendLine("@echo off")
         appendInstallerHeader(identity, batch = true)
@@ -105,8 +105,8 @@ object MotorolaFlashScripts {
             steps = plan.steps,
             partitionSizes = partitionSizes,
             includeReboot = false,
-            onLog = onLog,
-            rebuiltSuperFiles = rebuiltSuperFiles
+            rebuiltSuperFiles = rebuiltSuperFiles,
+            onLog = onLog
         )
             .lineSequence()
             .filter(String::isNotBlank)
@@ -148,8 +148,8 @@ object MotorolaFlashScripts {
         steps: List<MotorolaFlashStep>,
         partitionSizes: Map<String, Long>,
         includeReboot: Boolean = true,
-        onLog: (String) -> Unit,
-        rebuiltSuperFiles: List<String> = emptyList()
+        rebuiltSuperFiles: List<String> = emptyList(),
+        onLog: (String) -> Unit
     ): String = buildString {
         if (rebuiltSuperFiles.isNotEmpty()) {
             var superInjected = false
