@@ -339,13 +339,20 @@ class StomoEngine(private val context: Context) {
                 )
                 val hasSlotBInPrimary = superWorkDir.listFiles().orEmpty()
                     .any { it.isFile && it.name.endsWith("_b.img") && it.length() > 0L }
-                if (parsedLayout.metadataSlotCount >= 2 && !hasSlotBInPrimary) {
+                if (parsedLayout.metadataSlotCount >= 2 &&
+                    !hasSlotBInPrimary &&
+                    SuperPartitionMetadata.hasPopulatedSlotBInSecondarySlot(superImg, parsedLayout)
+                ) {
                     runCatching {
                         runProcess(
                             listOf(lpunpackBin, "--slot=1", superImg.absolutePath, superSlotBDir.absolutePath),
                             emptyMap(),
                             onLog
                         )
+                        // Mantém apenas partições _b preenchidas para não duplicar imagens _a em disco
+                        superSlotBDir.listFiles().orEmpty()
+                            .filter { it.isFile && (!it.name.endsWith("_b.img") || it.length() == 0L) }
+                            .forEach { it.delete() }
                     }.onFailure {
                         onLog(
                             stomoTr(
