@@ -227,17 +227,19 @@ object SuperPartitionMetadata {
         outputFile: File
     ): List<String> {
         val device = layout.primaryBlockDevice
+        val deviceSpec = if (device.alignment > 0 || device.alignmentOffset > 0) {
+            "${layout.superPartitionName}:${device.size}:${device.alignment}:${device.alignmentOffset}"
+        } else {
+            "${layout.superPartitionName}:${device.size}"
+        }
         val args = mutableListOf(
             "--metadata-size", layout.metadataMaxSize.toString(),
             "--super-name", layout.superPartitionName,
             "--metadata-slots", layout.metadataSlotCount.toString(),
-            "--device", "${layout.superPartitionName}:${device.size}"
+            "--device", deviceSpec
         )
-        if (device.alignment > 0) {
-            args += listOf("--alignment", device.alignment.toString())
-        }
-        if (device.alignmentOffset > 0) {
-            args += listOf("--alignment-offset", device.alignmentOffset.toString())
+        if (layout.logicalBlockSize != 4096) {
+            args += listOf("--block-size", layout.logicalBlockSize.toString())
         }
         if (layout.isVirtualAb) {
             args += "--virtual-ab"
