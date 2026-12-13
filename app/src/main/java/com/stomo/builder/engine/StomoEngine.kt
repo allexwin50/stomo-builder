@@ -594,7 +594,21 @@ class StomoEngine(private val context: Context) {
                 throw IllegalStateException(stomoTr("Não foi possível criar o diretório de saída Download/STOMO_BUILD.", "Could not create output directory Download/STOMO_BUILD.", "No se pudo crear el directorio de salida Download/STOMO_BUILD."))
             }
             val finalZip = File(buildOutputDir, finalFilename)
-            onLog(stomoTr("Empacotando sem compressão a Stock sem super, as quatro imagens novas e os scripts em ${finalZip.absolutePath}...", "Packaging uncompressed Stock (without super), the four rebuilt images, and scripts into ${finalZip.absolutePath}...", "Empaquetando sin compresión la Stock sin super, las cuatro imágenes nuevas y los scripts en ${finalZip.absolutePath}..."))
+            onLog(
+                if (rebuiltSuperFiles.isNotEmpty()) {
+                    stomoTr(
+                        "Empacotando sem compressão a Stock, os ${rebuiltSuperFiles.size} sparsechunks da super recompilada e os scripts em ${finalZip.absolutePath}...",
+                        "Packaging uncompressed Stock, ${rebuiltSuperFiles.size} rebuilt super sparsechunks, and scripts into ${finalZip.absolutePath}...",
+                        "Empaquetando sin compresión la Stock, los ${rebuiltSuperFiles.size} sparsechunks de super recompilada y los scripts en ${finalZip.absolutePath}..."
+                    )
+                } else {
+                    stomoTr(
+                        "Empacotando sem compressão a Stock sem super, as quatro imagens novas e os scripts em ${finalZip.absolutePath}...",
+                        "Packaging uncompressed Stock (without super), the four rebuilt images, and scripts into ${finalZip.absolutePath}...",
+                        "Empaquetando sin compresión la Stock sin super, las cuatro imágenes nuevas y los scripts en ${finalZip.absolutePath}..."
+                    )
+                }
+            )
             try {
                 zipDirectory(romOutputDir, finalZip)
             } catch (e: Exception) {
