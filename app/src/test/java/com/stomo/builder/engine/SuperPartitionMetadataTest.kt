@@ -58,7 +58,9 @@ class SuperPartitionMetadataTest {
 
             assertTrue(args.contains("--virtual-ab"))
             assertTrue(args.contains("--sparse"))
-            assertEquals("super:$superSize", args[args.indexOf("--device") + 1])
+            assertEquals("super:$superSize:1048576:0", args[args.indexOf("--device") + 1])
+            assertFalse(args.contains("--alignment"))
+            assertFalse(args.contains("--alignment-offset"))
             assertTrue(args.contains("mot_dp_group_a:${superSize - 4_194_304L}"))
             assertTrue(args.contains("mot_dp_group_b:${superSize - 4_194_304L}"))
             assertTrue(args.contains("product_a:readonly:16384:mot_dp_group_a"))
