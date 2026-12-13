@@ -10,7 +10,7 @@
 ![i18n](https://img.shields.io/badge/Idiomas-PT--BR%20%7C%20EN%20%7C%20ES-0F172A?style=flat-square)
 ![CI](https://img.shields.io/badge/Releases-GitHub%20Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white)
 
-[Vídeo Tutorial](https://youtu.be/0AqU8c44eDs) · [Pacotes Stomo (Drive)](https://drive.google.com/drive/folders/1T54Qh6_FJrtXd5uB8K8-HIU57K32ZdrW) · [Sobre o Projeto](https://educated-knife-638.notion.site/Project-Stomo-355c3544aef580579119d11fe2513ca1?source=copy_link) · [Mudanças](https://educated-knife-638.notion.site/Hist-rico-completo-de-mudan-as-3b0c3544aef580aeb4d7ea84cab5d18f?source=copy_link) · [Comunidade Telegram](https://t.me/getstomo)
+[Vídeo Tutorial](https://youtu.be/U12p-oUHZ6w?is=Hi-XWM_Vf248YLWy) · [Pacotes Stomo (Drive)](https://drive.google.com/drive/folders/1T54Qh6_FJrtXd5uB8K8-HIU57K32ZdrW) · [Sobre o Projeto](https://educated-knife-638.notion.site/Project-Stomo-355c3544aef580579119d11fe2513ca1?source=copy_link) · [Mudanças](https://educated-knife-638.notion.site/Hist-rico-completo-de-mudan-as-3b0c3544aef580aeb4d7ea84cab5d18f?source=copy_link) · [Comunidade Telegram](https://t.me/getstomo)
 
 </div>
 
@@ -30,7 +30,7 @@ Todos os recursos oficiais estão integrados diretamente no cabeçalho do aplica
 
 | Recurso | Descrição | Link |
 | :--- | :--- | :--- |
-| **YouTube** | Tutorial e demonstração oficial | [youtu.be/0AqU8c44eDs](https://youtu.be/0AqU8c44eDs) |
+| **YouTube** | Tutorial e demonstração oficial | [youtu.be/U12p-oUHZ6w](https://youtu.be/U12p-oUHZ6w?is=Hi-XWM_Vf248YLWy) |
 | **Google Drive** | Repositório dos pacotes *Stomo Base* e *Stomo Devices* | [Acessar Drive](https://drive.google.com/drive/folders/1T54Qh6_FJrtXd5uB8K8-HIU57K32ZdrW) |
 | **Platform-Tools `r35.0.0`** | Versão recomendada de `adb` e `fastboot` (Windows ZIP) | [Download direto (`r35.0.0`)](https://dl.google.com/android/repository/platform-tools_r35.0.0-windows.zip) |
 | **Telegram** | Canal oficial de avisos, downloads e suporte | [t.me/getstomo](https://t.me/getstomo) |
