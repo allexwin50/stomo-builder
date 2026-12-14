@@ -121,7 +121,9 @@
     <string name="link_youtube_cd">Abrir YouTube</string>
     <string name="link_telegram_cd">Abrir Telegram</string>
     <string name="link_github_cd">Abrir GitHub</string>
-    <string name="link_drive_cd">Abrir Google Drive</string>
+    <string name="link_stomo_base_cd">Descargar Stomo Base</string>
+    <string name="link_stomo_devices_cd">Descargar Stomo Devices</string>
+    <string name="link_releases_cd">Abrir lanzamientos en GitHub</string>
     <string name="link_platform_tools_cd">Abrir Platform-Tools (Android)</string>
     <string name="link_open_error">No se pudo abrir el enlace.</string>
     <string name="section_questions">Dudas:</string>
