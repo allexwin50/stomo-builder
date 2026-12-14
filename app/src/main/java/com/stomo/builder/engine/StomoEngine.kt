@@ -588,6 +588,24 @@ class StomoEngine(private val context: Context) {
                     onLog = onLog,
                     rebuiltSuperFiles = rebuiltSuperFiles
                 )
+                listOf(flashXml, serviceXml).forEach { xmlFile ->
+                    if (xmlFile.exists() && !xmlFile.delete()) {
+                        throw IllegalStateException(
+                            stomoTr(
+                                "Não foi possível remover ${xmlFile.name} antes de empacotar a Stomo.",
+                                "Could not remove ${xmlFile.name} before packaging Stomo.",
+                                "No se pudo eliminar ${xmlFile.name} antes de empaquetar Stomo."
+                            )
+                        )
+                    }
+                }
+                onLog(
+                    stomoTr(
+                        "[LIMPEZA] flashfile.xml e servicefile.xml removidos do pacote final da Stomo.",
+                        "[CLEANUP] Removed flashfile.xml and servicefile.xml from final Stomo package.",
+                        "[LIMPIEZA] flashfile.xml y servicefile.xml eliminados del paquete final de Stomo."
+                    )
+                )
             } else {
                 onLog(stomoTr("[AVISO] Scripts Fastboot .sh/.bat ignorados porque flashfile.xml/servicefile.xml não estavam presentes.", "[WARN] Skipped Fastboot .sh/.bat scripts because flashfile.xml/servicefile.xml were missing.", "[AVISO] Scripts Fastboot .sh/.bat omitidos porque faltaban flashfile.xml/servicefile.xml."))
             }
