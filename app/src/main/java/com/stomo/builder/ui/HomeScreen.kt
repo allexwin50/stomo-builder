@@ -523,10 +523,13 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                     }
                 },
                 actions = {
+                    val appVersion = remember(context) {
+                        AppUpdateManager.getInstalledVersionName(context)
+                    }
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(end = 6.dp)
+                        modifier = Modifier.padding(end = 8.dp)
                     ) {
                         if (vm.availableUpdate != null) {
                             UpdateAvailableIconButton(
@@ -547,24 +550,42 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                 }
                             )
                         }
-                        HeaderLinkIconButton(
-                            icon = remember { youtubeIconVector() },
-                            contentDescription = stringResource(R.string.link_youtube_cd),
-                            tint = Color.Unspecified,
-                            onClick = { openExternalUrl(URL_YOUTUBE) }
-                        )
-                        HeaderLinkIconButton(
-                            icon = remember { githubIconVector() },
-                            contentDescription = stringResource(R.string.link_github_cd),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            onClick = { openExternalUrl(URL_GITHUB) }
-                        )
-                        HeaderLinkIconButton(
-                            icon = remember { telegramIconVector() },
-                            contentDescription = stringResource(R.string.link_telegram_cd),
-                            tint = Color(0xFF229ED9),
-                            onClick = { openExternalUrl(URL_TELEGRAM) }
-                        )
+                        Surface(
+                            onClick = { openExternalUrl(URL_GITHUB_RELEASES) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Verified,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.footer_app_version, appVersion),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Link,
+                                    contentDescription = stringResource(R.string.link_releases_cd),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.largeTopAppBarColors(
@@ -695,51 +716,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item {
-                val appVersion = remember(context) {
-                    AppUpdateManager.getInstalledVersionName(context)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Surface(
-                        onClick = { openExternalUrl(URL_GITHUB_RELEASES) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Verified,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.footer_app_version, appVersion),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.Link,
-                                contentDescription = stringResource(R.string.link_releases_cd),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -1408,6 +1384,30 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             textDecoration = TextDecoration.Underline
                         )
                     }
+                    Row(
+                        modifier = Modifier.padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SocialLinkIconButton(
+                            icon = remember { youtubeIconVector() },
+                            contentDescription = stringResource(R.string.link_youtube_cd),
+                            tint = Color.Unspecified,
+                            onClick = { openExternalUrl(URL_YOUTUBE) }
+                        )
+                        SocialLinkIconButton(
+                            icon = remember { githubIconVector() },
+                            contentDescription = stringResource(R.string.link_github_cd),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            onClick = { openExternalUrl(URL_GITHUB) }
+                        )
+                        SocialLinkIconButton(
+                            icon = remember { telegramIconVector() },
+                            contentDescription = stringResource(R.string.link_telegram_cd),
+                            tint = Color(0xFF229ED9),
+                            onClick = { openExternalUrl(URL_TELEGRAM) }
+                        )
+                    }
                 }
             }
 
@@ -1691,7 +1691,7 @@ private fun UpdateAvailableIconButton(
 }
 
 @Composable
-private fun HeaderLinkIconButton(
+private fun SocialLinkIconButton(
     icon: ImageVector,
     contentDescription: String,
     tint: Color,
@@ -1701,8 +1701,9 @@ private fun HeaderLinkIconButton(
         onClick = onClick,
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        modifier = Modifier.size(32.dp)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        shadowElevation = 1.dp,
+        modifier = Modifier.size(44.dp)
     ) {
         Box(
             modifier = Modifier.fillMaxSize(),
@@ -1712,7 +1713,7 @@ private fun HeaderLinkIconButton(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = tint,
-                modifier = Modifier.size(17.dp)
+                modifier = Modifier.size(24.dp)
             )
         }
     }
@@ -1786,14 +1787,14 @@ private fun youtubeIconVector(): ImageVector =
     ).apply {
         addPath(
             pathData = PathParser().parsePathString(
-                "M23.5 6.19 a3.02 3.02 0 0 0 -2.12 -2.14 C19.5 3.55 12 3.55 12 3.55 s-7.5 0 -9.38 0.5 A3.02 3.02 0 0 0 0.5 6.19 C0 8.07 0 12 0 12 s0 3.93 0.5 5.81 a3.02 3.02 0 0 0 2.12 2.14 c1.88 0.5 9.38 0.5 9.38 0.5 s7.5 0 9.38 -0.5 a3.02 3.02 0 0 0 2.12 -2.14 C24 15.93 24 12 24 12 s0 -3.93 -0.5 -5.81 z"
+                "M22.54 6.67a2.78 2.78 0 0 0-1.95-1.96C18.88 4.25 12 4.25 12 4.25s-6.88 0-8.59.46A2.78 2.78 0 0 0 1.46 6.67 29.0 29.0 0 0 0 1 12a29.0 29.0 0 0 0 .46 5.33 2.78 2.78 0 0 0 1.95 1.96c1.71.46 8.59.46 8.59.46s6.88 0 8.59-.46a2.78 2.78 0 0 0 1.95-1.96A29.0 29.0 0 0 0 23 12a29.0 29.0 0 0 0-.46-5.33z"
             ).toNodes(),
             pathFillType = PathFillType.NonZero,
             fill = SolidColor(Color(0xFFFF0000))
         )
         addPath(
             pathData = PathParser().parsePathString(
-                "M9.55 15.57 V8.43 L15.82 12 L9.55 15.57 z"
+                "M9.75 15.27V8.73L15.5 12l-5.75 3.27z"
             ).toNodes(),
             pathFillType = PathFillType.NonZero,
             fill = SolidColor(Color.White)
