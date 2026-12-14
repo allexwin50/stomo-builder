@@ -87,9 +87,11 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private const val URL_YOUTUBE = "https://youtu.be/U12p-oUHZ6w?is=Hi-XWM_Vf248YLWy"
-private const val URL_GOOGLE_DRIVE = "https://drive.google.com/drive/folders/1T54Qh6_FJrtXd5uB8K8-HIU57K32ZdrW"
+private const val URL_STOMO_BASE = "https://drive.google.com/drive/folders/1fo9Yw5uBQ1Ez3GsUc3bC0iCYlgpk0wop"
+private const val URL_STOMO_DEVICES = "https://drive.google.com/drive/folders/1GOwuYcSj8abj0SoZP-VXdd2mIck9o0KU"
 private const val URL_PLATFORM_TOOLS = "https://dl.google.com/android/repository/platform-tools_r35.0.0-windows.zip"
 private const val URL_GITHUB = "https://github.com/allexwin50/stomo-builder"
+private const val URL_GITHUB_RELEASES = "https://github.com/allexwin50/stomo-builder/releases"
 private const val URL_TELEGRAM = "https://t.me/getstomo"
 private const val URL_ABOUT_PROJECT = "https://educated-knife-638.notion.site/Project-Stomo-355c3544aef580579119d11fe2513ca1?source=copy_link"
 private const val URL_CHANGELOG = "https://educated-knife-638.notion.site/Hist-rico-completo-de-mudan-as-3b0c3544aef580aeb4d7ea84cab5d18f?source=copy_link"
@@ -552,18 +554,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             onClick = { openExternalUrl(URL_YOUTUBE) }
                         )
                         HeaderLinkIconButton(
-                            icon = remember { googleDriveIconVector() },
-                            contentDescription = stringResource(R.string.link_drive_cd),
-                            tint = Color.Unspecified,
-                            onClick = { openExternalUrl(URL_GOOGLE_DRIVE) }
-                        )
-                        HeaderLinkIconButton(
-                            icon = remember { androidPlatformToolsIconVector() },
-                            contentDescription = stringResource(R.string.link_platform_tools_cd),
-                            tint = Color(0xFF3DDC84),
-                            onClick = { openExternalUrl(URL_PLATFORM_TOOLS) }
-                        )
-                        HeaderLinkIconButton(
                             icon = remember { githubIconVector() },
                             contentDescription = stringResource(R.string.link_github_cd),
                             tint = MaterialTheme.colorScheme.onSurface,
@@ -705,6 +695,51 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            item {
+                val appVersion = remember(context) {
+                    AppUpdateManager.getInstalledVersionName(context)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Surface(
+                        onClick = { openExternalUrl(URL_GITHUB_RELEASES) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Verified,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.footer_app_version, appVersion),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Link,
+                                contentDescription = stringResource(R.string.link_releases_cd),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -855,7 +890,7 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                 }
             }
 
-            // Secao 1: Botoes Stock ROM, Stomo Devices e Stomo Base
+            // Secao 1: Botoes Stock ROM, Stomo Base, Stomo Devices e Platform-Tools
             item {
                 Text(
                     text = stringResource(R.string.section_inputs),
@@ -878,23 +913,27 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
 
             item {
                 ZipSelectorCard(
-                    title = stringResource(R.string.btn_stomo_devices),
-                    subtitle = vm.stomoDevicesName ?: stringResource(R.string.optional_not_selected),
-                    icon = Icons.Rounded.Smartphone,
-                    isSelected = vm.stomoDevicesUri != null,
-                    enabled = !vm.isBuilding && !vm.isPreparingAddons,
-                    onClick = { devicesZipPicker.launch(zipMimeTypes) }
-                )
-            }
-
-            item {
-                ZipSelectorCard(
                     title = stringResource(R.string.btn_stomo_base),
                     subtitle = vm.stomoBaseName ?: stringResource(R.string.optional_not_selected),
                     icon = Icons.Rounded.Layers,
                     isSelected = vm.stomoBaseUri != null,
                     enabled = !vm.isBuilding && !vm.isPreparingAddons,
+                    linkContentDescription = stringResource(R.string.link_stomo_base_cd),
+                    onLinkClick = { openExternalUrl(URL_STOMO_BASE) },
                     onClick = { baseZipPicker.launch(zipMimeTypes) }
+                )
+            }
+
+            item {
+                ZipSelectorCard(
+                    title = stringResource(R.string.btn_stomo_devices),
+                    subtitle = vm.stomoDevicesName ?: stringResource(R.string.optional_not_selected),
+                    icon = Icons.Rounded.Smartphone,
+                    isSelected = vm.stomoDevicesUri != null,
+                    enabled = !vm.isBuilding && !vm.isPreparingAddons,
+                    linkContentDescription = stringResource(R.string.link_stomo_devices_cd),
+                    onLinkClick = { openExternalUrl(URL_STOMO_DEVICES) },
+                    onClick = { devicesZipPicker.launch(zipMimeTypes) }
                 )
             }
 
@@ -905,6 +944,8 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                     icon = Icons.Rounded.Terminal,
                     isSelected = vm.platformToolsUri != null,
                     enabled = !vm.isBuilding && !vm.isPreparingAddons,
+                    linkContentDescription = stringResource(R.string.link_platform_tools_cd),
+                    onLinkClick = { openExternalUrl(URL_PLATFORM_TOOLS) },
                     onClick = { platformToolsZipPicker.launch(zipMimeTypes) }
                 )
             }
@@ -1367,15 +1408,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             textDecoration = TextDecoration.Underline
                         )
                     }
-                    val appVersion = remember(context) {
-                        AppUpdateManager.getInstalledVersionName(context)
-                    }
-                    Text(
-                        text = stringResource(R.string.footer_app_version, appVersion),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
                 }
             }
 
@@ -1454,6 +1486,8 @@ private fun ZipSelectorCard(
     icon: ImageVector,
     isSelected: Boolean,
     enabled: Boolean,
+    linkContentDescription: String? = null,
+    onLinkClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     ElevatedCard(
@@ -1494,6 +1528,20 @@ private fun ZipSelectorCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
+            }
+            if (onLinkClick != null) {
+                IconButton(
+                    onClick = onLinkClick,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Link,
+                        contentDescription = linkContentDescription,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
             }
             val zipFileIcon = remember { zipFileIconVector() }
             Icon(
@@ -1722,83 +1770,6 @@ private fun githubIconVector(): ImageVector =
         addPath(
             pathData = PathParser().parsePathString(
                 "M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"
-            ).toNodes(),
-            pathFillType = PathFillType.EvenOdd,
-            fill = SolidColor(Color.Black)
-        )
-    }.build()
-
-private fun googleDriveIconVector(): ImageVector =
-    ImageVector.Builder(
-        name = "GoogleDriveIcon",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 96f,
-        viewportHeight = 96f
-    ).apply {
-        addGroup(translationX = 4.35f, translationY = 9f)
-        // Canto inferior esquerdo (azul escuro)
-        addPath(
-            pathData = PathParser().parsePathString(
-                "M6.6 66.85 l3.85 6.65 c0.8 1.4 1.95 2.5 3.3 3.3 l13.75 -23.8 h-27.5 c0 1.55 0.4 3.1 1.2 4.5 z"
-            ).toNodes(),
-            pathFillType = PathFillType.NonZero,
-            fill = SolidColor(Color(0xFF0066DA))
-        )
-        // Faixa esquerda (verde)
-        addPath(
-            pathData = PathParser().parsePathString(
-                "M43.65 25 l-13.75 -23.8 c-1.35 0.8 -2.5 1.9 -3.3 3.3 l-25.4 44 a9.06 9.06 0 0 0 -1.2 4.5 h27.5 z"
-            ).toNodes(),
-            pathFillType = PathFillType.NonZero,
-            fill = SolidColor(Color(0xFF00AC47))
-        )
-        // Canto inferior direito (vermelho)
-        addPath(
-            pathData = PathParser().parsePathString(
-                "M73.55 76.8 c1.35 -0.8 2.5 -1.9 3.3 -3.3 l1.6 -2.75 l7.65 -13.25 c0.8 -1.4 1.2 -2.95 1.2 -4.5 h-27.502 l5.852 11.5 z"
-            ).toNodes(),
-            pathFillType = PathFillType.NonZero,
-            fill = SolidColor(Color(0xFFEA4335))
-        )
-        // Topo (verde escuro)
-        addPath(
-            pathData = PathParser().parsePathString(
-                "M43.65 25 l13.75 -23.8 c-1.35 -0.8 -2.9 -1.2 -4.5 -1.2 h-18.5 c-1.6 0 -3.15 0.45 -4.5 1.2 z"
-            ).toNodes(),
-            pathFillType = PathFillType.NonZero,
-            fill = SolidColor(Color(0xFF00832D))
-        )
-        // Barra inferior (azul)
-        addPath(
-            pathData = PathParser().parsePathString(
-                "M59.8 53 h-32.3 l-13.75 23.8 c1.35 0.8 2.9 1.2 4.5 1.2 h50.8 c1.6 0 3.15 -0.45 4.5 -1.2 z"
-            ).toNodes(),
-            pathFillType = PathFillType.NonZero,
-            fill = SolidColor(Color(0xFF2684FC))
-        )
-        // Faixa direita (amarelo)
-        addPath(
-            pathData = PathParser().parsePathString(
-                "M73.4 26.5 l-12.7 -22 c-0.8 -1.4 -1.95 -2.5 -3.3 -3.3 l-13.75 23.8 l16.15 28 h27.45 c0 -1.55 -0.4 -3.1 -1.2 -4.5 z"
-            ).toNodes(),
-            pathFillType = PathFillType.NonZero,
-            fill = SolidColor(Color(0xFFFFBA00))
-        )
-        clearGroup()
-    }.build()
-
-private fun androidPlatformToolsIconVector(): ImageVector =
-    ImageVector.Builder(
-        name = "AndroidPlatformToolsIcon",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f
-    ).apply {
-        addPath(
-            pathData = PathParser().parsePathString(
-                "M17.6 9.48 l1.84 -3.18 c0.16 -0.31 0.04 -0.69 -0.26 -0.85 c-0.29 -0.15 -0.65 -0.06 -0.83 0.22 l-1.88 3.24 a11.46 11.46 0 0 0 -8.94 0 L5.65 5.67 c-0.19 -0.29 -0.54 -0.38 -0.84 -0.22 c-0.3 0.16 -0.42 0.54 -0.26 0.85 l1.84 3.18 C3.22 11.2 1.2 14.37 1 18 h22 c-0.2 -3.63 -2.22 -6.8 -5.4 -8.52 z M7 15.25 a1.25 1.25 0 1 1 0 -2.5 a1.25 1.25 0 1 1 0 2.5 z M17 15.25 a1.25 1.25 0 1 1 0 -2.5 a1.25 1.25 0 1 1 0 2.5 z"
             ).toNodes(),
             pathFillType = PathFillType.EvenOdd,
             fill = SolidColor(Color.Black)
