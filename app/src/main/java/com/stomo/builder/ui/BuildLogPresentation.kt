@@ -8,8 +8,14 @@ private val successfulBuildActionSummaryPattern = Regex(
     """(?i)^\s*(?:Conclu[ií]do|Done|Completado):\s*\d+\s+ok,\s*\d+\s+(?:pulados?\(s\)/com erro|skipped/failed|omitido\(s\)/con error)\.?\s*$"""
 )
 
+private val nonFatalArchiveHeaderWarningPattern = Regex(
+    """(?i)^\s*(?:WARNINGS:\s*)?Headers Error\s*$"""
+)
+
 internal fun isErrorBuildLogLine(line: String): Boolean =
-    !successfulBuildActionSummaryPattern.matches(line) && errorLogPattern.containsMatchIn(line)
+    !successfulBuildActionSummaryPattern.matches(line) &&
+        !nonFatalArchiveHeaderWarningPattern.matches(line) &&
+        errorLogPattern.containsMatchIn(line)
 
 internal fun shouldShowBuildLogInConsole(line: String): Boolean =
     line.startsWith(">>>") ||

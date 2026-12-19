@@ -22,13 +22,23 @@ case "${OPT_SETUP_WIZARD_MODE:-OPTIONAL}" in
     DISABLED|disabled|0) SETUP_WIZARD_MODE="DISABLED" ;;
     *) SETUP_WIZARD_MODE="OPTIONAL" ;;
 esac
+case "${OPT_USB_CONFIG:-mtp,adb}" in
+    mtp|MTP) USB_CONFIG_VALUE="mtp"; USB_CONFIG_LOG_PT="mtp"; USB_CONFIG_LOG_EN="mtp"; USB_CONFIG_LOG_ES="mtp" ;;
+    adb|ADB) USB_CONFIG_VALUE="adb"; USB_CONFIG_LOG_PT="adb"; USB_CONFIG_LOG_EN="adb"; USB_CONFIG_LOG_ES="adb" ;;
+    mtp,adb|MTP,ADB|both|BOTH) USB_CONFIG_VALUE="mtp,adb"; USB_CONFIG_LOG_PT="mtp,adb"; USB_CONFIG_LOG_EN="mtp,adb"; USB_CONFIG_LOG_ES="mtp,adb" ;;
+    system|SYSTEM|default|DEFAULT|none|NONE) USB_CONFIG_VALUE=""; USB_CONFIG_LOG_PT="padrao do sistema"; USB_CONFIG_LOG_EN="system default"; USB_CONFIG_LOG_ES="predeterminado del sistema" ;;
+    *) USB_CONFIG_VALUE="mtp,adb"; USB_CONFIG_LOG_PT="mtp,adb"; USB_CONFIG_LOG_EN="mtp,adb"; USB_CONFIG_LOG_ES="mtp,adb" ;;
+esac
 
 if [ "$OPT_BUILD_PROP" = "1" ]; then
-    stomo_msg "ETAPA 1: Injecao no build.prop (ro.setupwizard.mode=$SETUP_WIZARD_MODE)" "STEP 1: Injecting build.prop tweaks (ro.setupwizard.mode=$SETUP_WIZARD_MODE)" "PASO 1: Inyeccion en build.prop (ro.setupwizard.mode=$SETUP_WIZARD_MODE)"
+    stomo_msg "ETAPA 1: Injecao no build.prop (ro.setupwizard.mode=$SETUP_WIZARD_MODE, persist.sys.usb.config=$USB_CONFIG_LOG_PT)" "STEP 1: Injecting build.prop tweaks (ro.setupwizard.mode=$SETUP_WIZARD_MODE, persist.sys.usb.config=$USB_CONFIG_LOG_EN)" "PASO 1: Inyeccion en build.prop (ro.setupwizard.mode=$SETUP_WIZARD_MODE, persist.sys.usb.config=$USB_CONFIG_LOG_ES)"
     find "$TARGET_DIR" -type f -name "build.prop" | while read -r target_file; do
         chmod 644 "$target_file" 2>/dev/null
         sed -i '/# === Tweaks de UI e transições ===/,/# === Tweaks de UI e transições ===/d' "$target_file"
         sed -i '/^[[:space:]]*ro\.setupwizard\.mode=/d' "$target_file"
+        if [ -n "$USB_CONFIG_VALUE" ]; then
+            sed -i '/^[[:space:]]*persist\.sys\.usb\.config=/d' "$target_file"
+        fi
         [ -n "$(tail -c 1 "$target_file")" ] && echo "" >> "$target_file"
 
         cat << EOF >> "$target_file"
@@ -67,9 +77,11 @@ setupwizard.feature.provisioning_profile_mode=true
 ro.surface_flinger.supports_background_blur=1
 ro.sf.blurs_are_expensive=1
 ro.oem_unlock_supported=0
-persist.sys.usb.config=mtp,adb
-# === Tweaks de UI e transições ===
 EOF
+        if [ -n "$USB_CONFIG_VALUE" ]; then
+            printf 'persist.sys.usb.config=%s\n' "$USB_CONFIG_VALUE" >> "$target_file"
+        fi
+        printf '# === Tweaks de UI e transições ===\n' >> "$target_file"
         stomo_msg " -> [INJETADO] ${target_file#$TARGET_DIR/}" " -> [INJECTED] ${target_file#$TARGET_DIR/}" " -> [INYECTADO] ${target_file#$TARGET_DIR/}"
     done
 fi

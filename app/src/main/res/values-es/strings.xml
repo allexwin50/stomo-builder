@@ -48,6 +48,12 @@
     <string name="opt_xml_games_desc">Limpia limitadores y activa Wi-Fi LLM</string>
     <string name="opt_setup_wizard">Incluir Configuración Inicial (SetupWizard)</string>
     <string name="opt_setup_wizard_desc">Activado: ro.setupwizard.mode=OPTIONAL (con setup) · Desactivado: DISABLED (sin setup)</string>
+    <string name="opt_usb_config">Modo USB predeterminado (persist.sys.usb.config)</string>
+    <string name="opt_usb_config_desc">Define el valor en build.prop o mantiene el predeterminado de la Stock ROM</string>
+    <string name="opt_usb_config_mtp">MTP</string>
+    <string name="opt_usb_config_adb">ADB</string>
+    <string name="opt_usb_config_both">Ambos (mtp,adb)</string>
+    <string name="opt_usb_config_system">Predeterminado</string>
     <string name="opt_drm_fix">Fix DRM L1 (Eliminar liboemcrypto.so)</string>
     <string name="opt_drm_fix_desc">Evita fallos multimedia con bootloader desbloqueado</string>
     <string name="opt_wallpapers">Estandarizar Wallpapers</string>

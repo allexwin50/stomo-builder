@@ -79,6 +79,7 @@ import com.stomo.builder.model.ErofsCompression
 import com.stomo.builder.model.ImageContainerFormat
 import com.stomo.builder.model.ImageSizeMode
 import com.stomo.builder.model.OutputFilesystem
+import com.stomo.builder.model.UsbConfigMode
 import com.stomo.builder.otg.UsbOtgFastbootFlasher
 import com.stomo.builder.stock.MotoAuthCallbackBus
 import com.stomo.builder.update.AppUpdateManager
@@ -1212,6 +1213,71 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                             onCheckedChange = { vm.updateOptions(opts.copy(enableSetupWizard = it)) },
                             enabled = !vm.isBuilding && !vm.isPreparingAddons
                         )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = stringResource(R.string.opt_usb_config),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = stringResource(R.string.opt_usb_config_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                BuildOptionChip(
+                                    label = stringResource(R.string.opt_usb_config_mtp),
+                                    selected = opts.usbConfigMode == UsbConfigMode.MTP,
+                                    enabled = !vm.isBuilding && !vm.isPreparingAddons,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    vm.updateOptions(opts.copy(usbConfigMode = UsbConfigMode.MTP))
+                                }
+                                BuildOptionChip(
+                                    label = stringResource(R.string.opt_usb_config_adb),
+                                    selected = opts.usbConfigMode == UsbConfigMode.ADB,
+                                    enabled = !vm.isBuilding && !vm.isPreparingAddons,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    vm.updateOptions(opts.copy(usbConfigMode = UsbConfigMode.ADB))
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                BuildOptionChip(
+                                    label = stringResource(R.string.opt_usb_config_both),
+                                    selected = opts.usbConfigMode == UsbConfigMode.MTP_ADB,
+                                    enabled = !vm.isBuilding && !vm.isPreparingAddons,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    vm.updateOptions(opts.copy(usbConfigMode = UsbConfigMode.MTP_ADB))
+                                }
+                                BuildOptionChip(
+                                    label = stringResource(R.string.opt_usb_config_system),
+                                    selected = opts.usbConfigMode == UsbConfigMode.SYSTEM_DEFAULT,
+                                    enabled = !vm.isBuilding && !vm.isPreparingAddons,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    vm.updateOptions(opts.copy(usbConfigMode = UsbConfigMode.SYSTEM_DEFAULT))
+                                }
+                            }
+                        }
                     }
                 }
             }

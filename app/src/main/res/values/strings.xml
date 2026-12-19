@@ -48,6 +48,12 @@
     <string name="opt_xml_games_desc">Strips throttling configs and enables Wi-Fi LLM</string>
     <string name="opt_setup_wizard">Include Initial Setup (SetupWizard)</string>
     <string name="opt_setup_wizard_desc">On: ro.setupwizard.mode=OPTIONAL (with setup) · Off: DISABLED (skip setup)</string>
+    <string name="opt_usb_config">Default USB mode (persist.sys.usb.config)</string>
+    <string name="opt_usb_config_desc">Sets the value written to build.prop or keeps the Stock ROM default</string>
+    <string name="opt_usb_config_mtp">MTP</string>
+    <string name="opt_usb_config_adb">ADB</string>
+    <string name="opt_usb_config_both">Both (mtp,adb)</string>
+    <string name="opt_usb_config_system">System default</string>
     <string name="opt_drm_fix">DRM L1 Fix (Remove liboemcrypto.so)</string>
     <string name="opt_drm_fix_desc">Prevents media crashes on unlocked bootloaders</string>
     <string name="opt_wallpapers">Standardize Wallpapers</string>

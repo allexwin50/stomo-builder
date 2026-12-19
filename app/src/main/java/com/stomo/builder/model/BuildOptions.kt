@@ -31,6 +31,13 @@ enum class VbmetaPatchMode(val romtoolValue: String) {
     BOTH("both")
 }
 
+enum class UsbConfigMode(val scriptValue: String) {
+    MTP("mtp"),
+    ADB("adb"),
+    MTP_ADB("mtp,adb"),
+    SYSTEM_DEFAULT("system")
+}
+
 internal fun sanitizeMaintainerName(value: String): String =
     value.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }
 
@@ -52,6 +59,7 @@ data class BuildOptions(
     val enableDebloater: Boolean = true,
     val debloatCarrier: Boolean = true,
     val enableSetupWizard: Boolean = true,
+    val usbConfigMode: UsbConfigMode = UsbConfigMode.MTP_ADB,
     val optBuildProp: Boolean = true,
     val optSysconfig: Boolean = true,
     val optXmlGames: Boolean = true,
@@ -74,6 +82,7 @@ data class BuildOptions(
         "OPT_DEBLOAT_CARRIER" to "1",
         "OPT_BUILD_PROP" to "1",
         "OPT_SETUP_WIZARD_MODE" to if (enableSetupWizard) "OPTIONAL" else "DISABLED",
+        "OPT_USB_CONFIG" to usbConfigMode.scriptValue,
         "OPT_SYSCONFIG" to if (optSysconfig) "1" else "0",
         "OPT_XML_GAMES" to if (optXmlGames) "1" else "0",
         "OPT_REMOVE_OEMCRYPTO" to "1"
