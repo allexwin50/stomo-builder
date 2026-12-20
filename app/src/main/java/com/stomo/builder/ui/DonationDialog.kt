@@ -2,7 +2,12 @@ package com.stomo.builder.ui
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
+import android.graphics.Paint
+import android.graphics.RectF
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -48,8 +53,10 @@ import com.stomo.builder.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.roundToInt
 
 private enum class DonationMethod(
     val label: String,
@@ -79,7 +86,8 @@ internal fun DonationDialog(
     var isStatusError by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
 
-    val picpayBitmap = remember { decodeQrImageBitmap(DonationQrAssets.picpayPngBytes()) }
+    val picpayRawBitmap = remember { buildPicpayStyledBitmap(DonationQrAssets.picpayPngBytes()) }
+    val picpayBitmap = remember(picpayRawBitmap) { picpayRawBitmap?.asImageBitmap() }
     val paypalBitmap = remember { decodeQrImageBitmap(DonationQrAssets.paypalPngBytes()) }
 
     Dialog(
@@ -319,7 +327,8 @@ internal fun DonationDialog(
                             isSaving = true
                             scope.launch {
                                 val bytes = when (method) {
-                                    DonationMethod.PICPAY -> DonationQrAssets.picpayPngBytes()
+                                    DonationMethod.PICPAY -> picpayRawBitmap?.let(::bitmapToPngBytes)
+                                        ?: DonationQrAssets.picpayPngBytes()
                                     DonationMethod.PAYPAL -> DonationQrAssets.paypalPngBytes()
                                 }
                                 val savedPath = withContext(Dispatchers.IO) {
@@ -360,6 +369,130 @@ internal fun DonationDialog(
 private fun decodeQrImageBitmap(pngBytes: ByteArray): ImageBitmap? {
     return runCatching {
         BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size)?.asImageBitmap()
+    }.getOrNull()
+}
+
+private fun bitmapToPngBytes(bitmap: Bitmap): ByteArray? {
+    return runCatching {
+        ByteArrayOutputStream().use { out ->
+            if (bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) out.toByteArray() else null
+        }
+    }.getOrNull()
+}
+
+private fun buildPicpayStyledBitmap(pngBytes: ByteArray): Bitmap? {
+    return runCatching {
+        val raw = BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size) ?: return null
+        val w = raw.width
+        val h = raw.height
+
+        fun isDark(px: Int): Boolean {
+            if (AndroidColor.alpha(px) < 128) return false
+            return AndroidColor.red(px) < 245 ||
+                AndroidColor.green(px) < 245 ||
+                AndroidColor.blue(px) < 245
+        }
+
+        var minX = w
+        var maxX = 0
+        var minY = h
+        var maxY = 0
+        val row = IntArray(w)
+        for (y in 0 until h) {
+            raw.getPixels(row, 0, w, 0, y, w, 1)
+            for (x in 0 until w) {
+                if (isDark(row[x])) {
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+            }
+        }
+
+        val contentW = maxX - minX + 1
+        val contentH = maxY - minY + 1
+        val hasValidBounds = contentW > w / 2 && contentH > h / 2
+        val contentSize = if (hasValidBounds) maxOf(contentW, contentH) else minOf(w, h)
+        // Match PayPal's quiet-zone ratio (16px margin around 594px QR = ~2.69% of QR body).
+        val targetMargin = (contentSize * (16f / 594f)).roundToInt().coerceAtLeast(0)
+        val outSize = (contentSize + targetMargin * 2).coerceAtLeast(1)
+
+        val out = Bitmap.createBitmap(outSize, outSize, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(AndroidColor.WHITE)
+
+        if (hasValidBounds) {
+            val srcLeft = (minX - targetMargin).coerceAtLeast(0)
+            val srcTop = (minY - targetMargin).coerceAtLeast(0)
+            val srcRight = (maxX + 1 + targetMargin).coerceAtMost(w)
+            val srcBottom = (maxY + 1 + targetMargin).coerceAtMost(h)
+            val dstLeft = (srcLeft - (minX - targetMargin)).toFloat()
+            val dstTop = (srcTop - (minY - targetMargin)).toFloat()
+            val dstRight = dstLeft + (srcRight - srcLeft)
+            val dstBottom = dstTop + (srcBottom - srcTop)
+            canvas.drawBitmap(
+                raw,
+                android.graphics.Rect(srcLeft, srcTop, srcRight, srcBottom),
+                RectF(dstLeft, dstTop, dstRight, dstBottom),
+                Paint(Paint.FILTER_BITMAP_FLAG)
+            )
+        } else {
+            canvas.drawBitmap(raw, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+
+        // Draw centered PicPay emblem sized to ~17% of QR body (~9x9 of 53 modules),
+        // well within QR Version 9-M error correction capacity on every RS block.
+        val cx = outSize / 2f
+        val cy = outSize / 2f
+        val badgeSize = contentSize * 0.17f
+        val badgeHalf = badgeSize / 2f
+        val innerSize = badgeSize * 0.82f
+        val innerHalf = innerSize / 2f
+        val picpayGreen = AndroidColor.parseColor("#11C76F")
+
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        fillPaint.color = AndroidColor.WHITE
+        val outerRect = RectF(cx - badgeHalf, cy - badgeHalf, cx + badgeHalf, cy + badgeHalf)
+        canvas.drawRoundRect(outerRect, badgeSize * 0.24f, badgeSize * 0.24f, fillPaint)
+
+        fillPaint.color = picpayGreen
+        val innerRect = RectF(cx - innerHalf, cy - innerHalf, cx + innerHalf, cy + innerHalf)
+        canvas.drawRoundRect(innerRect, innerSize * 0.24f, innerSize * 0.24f, fillPaint)
+
+        // Geometric bold white "P" glyph (font-independent across Android ROMs).
+        val glyphLeft = cx - innerSize * 0.24f
+        val glyphTop = cy - innerSize * 0.30f
+        val glyphBottom = cy + innerSize * 0.30f
+        val glyphRight = cx + innerSize * 0.27f
+        val stemWidth = innerSize * 0.165f
+        val bowlHeight = innerSize * 0.39f
+        val holeInset = innerSize * 0.115f
+
+        fillPaint.color = AndroidColor.WHITE
+        canvas.drawRoundRect(
+            RectF(glyphLeft, glyphTop, glyphLeft + stemWidth, glyphBottom),
+            stemWidth * 0.38f,
+            stemWidth * 0.38f,
+            fillPaint
+        )
+        canvas.drawRoundRect(
+            RectF(glyphLeft, glyphTop, glyphRight, glyphTop + bowlHeight),
+            bowlHeight * 0.5f,
+            bowlHeight * 0.5f,
+            fillPaint
+        )
+        fillPaint.color = picpayGreen
+        val holeRect = RectF(
+            glyphLeft + stemWidth,
+            glyphTop + holeInset,
+            glyphRight - holeInset,
+            glyphTop + bowlHeight - holeInset
+        )
+        val holeRadius = holeRect.height() * 0.5f
+        canvas.drawRoundRect(holeRect, holeRadius, holeRadius, fillPaint)
+
+        out
     }.getOrNull()
 }
 

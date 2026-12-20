@@ -22,12 +22,12 @@ case "${OPT_SETUP_WIZARD_MODE:-OPTIONAL}" in
     DISABLED|disabled|0) SETUP_WIZARD_MODE="DISABLED" ;;
     *) SETUP_WIZARD_MODE="OPTIONAL" ;;
 esac
-case "${OPT_USB_CONFIG:-mtp,adb}" in
+case "${OPT_USB_CONFIG:-system}" in
     mtp|MTP) USB_CONFIG_VALUE="mtp"; USB_CONFIG_LOG_PT="mtp"; USB_CONFIG_LOG_EN="mtp"; USB_CONFIG_LOG_ES="mtp" ;;
     adb|ADB) USB_CONFIG_VALUE="adb"; USB_CONFIG_LOG_PT="adb"; USB_CONFIG_LOG_EN="adb"; USB_CONFIG_LOG_ES="adb" ;;
     mtp,adb|MTP,ADB|both|BOTH) USB_CONFIG_VALUE="mtp,adb"; USB_CONFIG_LOG_PT="mtp,adb"; USB_CONFIG_LOG_EN="mtp,adb"; USB_CONFIG_LOG_ES="mtp,adb" ;;
     system|SYSTEM|default|DEFAULT|none|NONE) USB_CONFIG_VALUE=""; USB_CONFIG_LOG_PT="padrao do sistema"; USB_CONFIG_LOG_EN="system default"; USB_CONFIG_LOG_ES="predeterminado del sistema" ;;
-    *) USB_CONFIG_VALUE="mtp,adb"; USB_CONFIG_LOG_PT="mtp,adb"; USB_CONFIG_LOG_EN="mtp,adb"; USB_CONFIG_LOG_ES="mtp,adb" ;;
+    *) USB_CONFIG_VALUE=""; USB_CONFIG_LOG_PT="padrao do sistema"; USB_CONFIG_LOG_EN="system default"; USB_CONFIG_LOG_ES="predeterminado del sistema" ;;
 esac
 
 if [ "$OPT_BUILD_PROP" = "1" ]; then

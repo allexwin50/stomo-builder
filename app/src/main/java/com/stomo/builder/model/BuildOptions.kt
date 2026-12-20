@@ -59,7 +59,7 @@ data class BuildOptions(
     val enableDebloater: Boolean = true,
     val debloatCarrier: Boolean = true,
     val enableSetupWizard: Boolean = true,
-    val usbConfigMode: UsbConfigMode = UsbConfigMode.MTP_ADB,
+    val usbConfigMode: UsbConfigMode = UsbConfigMode.SYSTEM_DEFAULT,
     val optBuildProp: Boolean = true,
     val optSysconfig: Boolean = true,
     val optXmlGames: Boolean = true,
