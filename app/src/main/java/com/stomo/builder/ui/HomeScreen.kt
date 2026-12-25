@@ -394,12 +394,6 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         } else {
-                            AddonRadioOption(
-                                label = stringResource(R.string.addon_no_version),
-                                selected = vm.selectedBaseVersion == null,
-                                enabled = !vm.isBuilding,
-                                onClick = { vm.selectBaseVersion(null) }
-                            )
                             catalog.androidVersions.forEach { version ->
                                 AddonRadioOption(
                                     label = version,
@@ -409,39 +403,13 @@ fun HomeScreen(vm: StomoViewModel = viewModel()) {
                                 )
                             }
                         }
-
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = stringResource(R.string.addon_device_variant),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        if (catalog.deviceVariants.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.addon_no_device_folders),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            AddonRadioOption(
-                                label = stringResource(R.string.addon_no_device),
-                                selected = vm.selectedDeviceVariant == null,
-                                enabled = !vm.isBuilding,
-                                onClick = { vm.selectDeviceVariant(null) }
-                            )
-                            catalog.deviceVariants.forEach { variant ->
-                                AddonRadioOption(
-                                    label = variant,
-                                    selected = vm.selectedDeviceVariant == variant,
-                                    enabled = !vm.isBuilding,
-                                    onClick = { vm.selectDeviceVariant(variant) }
-                                )
-                            }
-                        }
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = vm::confirmAddonSelection) {
+                    TextButton(
+                        onClick = vm::confirmAddonSelection,
+                        enabled = vm.selectedBaseVersion != null
+                    ) {
                         Text(stringResource(R.string.addon_confirm))
                     }
                 },

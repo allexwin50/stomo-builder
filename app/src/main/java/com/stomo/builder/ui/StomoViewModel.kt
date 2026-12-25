@@ -100,12 +100,11 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var selectedBaseVersion by mutableStateOf<String?>(null)
         private set
-    var selectedDeviceVariant by mutableStateOf<String?>(null)
-        private set
 
     private val addonPreparationMutex = Mutex()
     private var addonPreparationRequest = 0
-    private var preparedAddonUris: Pair<Uri?, Uri?>? = null
+    private var preparedBaseUri: Uri? = null
+    private var verifiedDevicesUri: Uri? = null
     private var addonSelectionConfirmed = false
     private var pendingBuildAfterSelection = false
 
@@ -116,7 +115,8 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
             BuildRuntime.progress.collect { progress ->
                 if (wasBuilding && !progress.isBuilding) {
                     addonCatalog = null
-                    preparedAddonUris = null
+                    preparedBaseUri = null
+                    verifiedDevicesUri = null
                     addonSelectionConfirmed = false
                 }
                 wasBuilding = progress.isBuilding
@@ -145,7 +145,8 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         persistReadPermission(uri)
         stomoDevicesUri = uri
         stomoDevicesName = resolveDisplayName(uri)
-        onAddonPackageChanged()
+        verifiedDevicesUri = null
+        verifyStomoDevicesInBackground(uri)
     }
 
     fun onSelectStomoBase(uri: Uri?) {
@@ -153,7 +154,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         persistReadPermission(uri)
         stomoBaseUri = uri
         stomoBaseName = resolveDisplayName(uri)
-        onAddonPackageChanged()
+        onBasePackageChanged()
     }
 
     fun onSelectPlatformTools(uri: Uri?) {
@@ -255,13 +256,12 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         val currentStock = stockUri ?: return
         if (buildLocked) return
 
-        if (stomoBaseUri != null || stomoDevicesUri != null) {
-            val selectedUris = stomoBaseUri to stomoDevicesUri
-            if (preparedAddonUris != selectedUris || addonCatalog == null) {
-                prepareAddonPackages(afterConfirmationBuild = true)
+        if (stomoBaseUri != null) {
+            if (preparedBaseUri != stomoBaseUri || addonCatalog == null) {
+                prepareBasePackage(afterConfirmationBuild = true)
                 return
             }
-            if (!addonSelectionConfirmed) {
+            if (!addonSelectionConfirmed || selectedBaseVersion.isNullOrBlank()) {
                 pendingBuildAfterSelection = true
                 showAddonSelectionDialog = true
                 return
@@ -290,7 +290,7 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun confirmAddonSelection() {
-        if (buildLocked) return
+        if (buildLocked || selectedBaseVersion.isNullOrBlank()) return
         addonSelectionConfirmed = true
         showAddonSelectionDialog = false
         if (pendingBuildAfterSelection) {
@@ -314,47 +314,87 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
         selectedBaseVersion = version
     }
 
-    fun selectDeviceVariant(variant: String?) {
-        if (buildLocked) return
-        selectedDeviceVariant = variant
-    }
-
-    private fun onAddonPackageChanged() {
+    private fun onBasePackageChanged() {
         addonCatalog = null
-        preparedAddonUris = null
+        preparedBaseUri = null
         addonSelectionConfirmed = false
         selectedBaseVersion = null
-        selectedDeviceVariant = null
         showAddonSelectionDialog = false
         pendingBuildAfterSelection = false
         addonPreparationError = null
-        if (stomoBaseUri != null && stomoDevicesUri != null) {
-            prepareAddonPackages(afterConfirmationBuild = false)
+        if (stomoBaseUri != null) {
+            prepareBasePackage(afterConfirmationBuild = false)
         }
     }
 
-    private fun prepareAddonPackages(afterConfirmationBuild: Boolean) {
-        pendingBuildAfterSelection = afterConfirmationBuild
-        val baseUri = stomoBaseUri
-        val devicesUri = stomoDevicesUri
+    private fun verifyStomoDevicesInBackground(devicesUri: Uri) {
         val request = ++addonPreparationRequest
         viewModelScope.launch {
             addonPreparationMutex.withLock {
-                if (request != addonPreparationRequest) return@withLock
+                if (request != addonPreparationRequest || stomoDevicesUri != devicesUri) return@withLock
                 isPreparingAddons = true
                 addonPreparationError = null
                 try {
-                    val catalog = engine.prepareAddonPackages(baseUri, devicesUri, BuildRuntime::appendLog)
+                    engine.verifyAddonPackage(devicesUri, "Stomo Devices", BuildRuntime::appendLog)
+                    if (stomoDevicesUri == devicesUri) {
+                        verifiedDevicesUri = devicesUri
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (stomoDevicesUri == devicesUri) {
+                        stomoDevicesUri = null
+                        stomoDevicesName = null
+                        verifiedDevicesUri = null
+                        addonPreparationError = e.message ?: stomoTr(
+                            "A base selecionada (Stomo Devices) foi adulterada ou está sem a chave criptográfica válida.",
+                            "The selected package (Stomo Devices) has been tampered with or does not have a valid cryptographic key.",
+                            "El paquete seleccionado (Stomo Devices) fue adulterado o no tiene una clave criptográfica válida."
+                        )
+                        logs.add(stomoTr("[ERRO] ${addonPreparationError}", "[ERROR] ${addonPreparationError}", "[ERROR] ${addonPreparationError}"))
+                    }
+                } finally {
                     if (request == addonPreparationRequest) {
+                        isPreparingAddons = false
+                    }
+                }
+            }
+        }
+    }
+
+    private fun prepareBasePackage(afterConfirmationBuild: Boolean) {
+        pendingBuildAfterSelection = afterConfirmationBuild
+        val baseUri = stomoBaseUri ?: return
+        val request = ++addonPreparationRequest
+        viewModelScope.launch {
+            addonPreparationMutex.withLock {
+                if (request != addonPreparationRequest || stomoBaseUri != baseUri) return@withLock
+                isPreparingAddons = true
+                addonPreparationError = null
+                try {
+                    val catalog = engine.prepareAddonPackages(baseUri, BuildRuntime::appendLog)
+                    if (request == addonPreparationRequest && stomoBaseUri == baseUri) {
                         addonCatalog = catalog
-                        preparedAddonUris = baseUri to devicesUri
+                        preparedBaseUri = baseUri
+                        selectedBaseVersion = if (catalog.androidVersions.size == 1) {
+                            catalog.androidVersions.first()
+                        } else {
+                            null
+                        }
                         showAddonSelectionDialog = true
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (request == addonPreparationRequest) {
-                        addonPreparationError = e.message ?: stomoTr("Falha ao ler os pacotes Stomo.", "Failed to read Stomo packages.", "Error al leer los paquetes Stomo.")
+                    if (request == addonPreparationRequest && stomoBaseUri == baseUri) {
+                        stomoBaseUri = null
+                        stomoBaseName = null
+                        preparedBaseUri = null
+                        addonCatalog = null
+                        selectedBaseVersion = null
+                        showAddonSelectionDialog = false
+                        pendingBuildAfterSelection = false
+                        addonPreparationError = e.message ?: stomoTr("Falha ao ler o pacote Stomo Base.", "Failed to read Stomo Base package.", "Error al leer el paquete Stomo Base.")
                         logs.add(stomoTr("[ERRO] ${addonPreparationError}", "[ERROR] ${addonPreparationError}", "[ERROR] ${addonPreparationError}"))
                     }
                 } finally {
@@ -374,7 +414,6 @@ class StomoViewModel(application: Application) : AndroidViewModel(application) {
             putExtra(BuildForegroundService.EXTRA_BASE_URI, stomoBaseUri?.toString())
             putExtra(BuildForegroundService.EXTRA_DEVICES_URI, stomoDevicesUri?.toString())
             putExtra(BuildForegroundService.EXTRA_BASE_VERSION, selectedBaseVersion)
-            putExtra(BuildForegroundService.EXTRA_DEVICE_VARIANT, selectedDeviceVariant)
             putExtra(BuildForegroundService.EXTRA_PLATFORM_TOOLS_URI, platformToolsUri?.toString())
             putExtra(BuildForegroundService.EXTRA_OPTIONS, options)
         }

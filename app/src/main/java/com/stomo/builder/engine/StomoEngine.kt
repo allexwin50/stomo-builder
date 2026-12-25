@@ -8,6 +8,7 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.system.Os
 import android.system.OsConstants
+import android.util.Base64
 import com.stomo.builder.i18n.stomoScriptLang
 import com.stomo.builder.i18n.stomoTr
 import com.stomo.builder.model.BuildOptions
@@ -37,8 +38,7 @@ import java.util.zip.ZipInputStream
 import kotlin.concurrent.withLock
 
 data class AddonPackageCatalog(
-    val androidVersions: List<String>,
-    val deviceVariants: List<String>
+    val androidVersions: List<String>
 )
 
 private data class PartitionSourceInfo(
@@ -101,36 +101,54 @@ class StomoEngine(private val context: Context) {
         "dump.f2fs" to "libsload.f2fs.so"
     )
 
+    private val encryptedAddonKey: String by lazy {
+        String(
+            Base64.decode("amFoZHVkazJ5ZTczOTJvd2hkZ3Nva3EyaGU=", Base64.NO_WRAP),
+            StandardCharsets.UTF_8
+        )
+    }
+
+    private fun tamperedPackageError(label: String): SecurityException =
+        SecurityException(
+            stomoTr(
+                "A base selecionada ($label) foi adulterada ou está sem a chave criptográfica válida. Baixe novamente o pacote oficial.",
+                "The selected package ($label) has been tampered with or does not have a valid cryptographic key. Please re-download the official package.",
+                "El paquete seleccionado ($label) fue adulterado o no tiene una clave criptográfica válida. Vuelve a descargar el paquete oficial."
+            )
+        )
+
+    private fun maskSecrets(text: String, secrets: List<String>): String {
+        var sanitized = text
+        secrets.forEach { secret ->
+            if (secret.isNotEmpty() && sanitized.contains(secret)) {
+                sanitized = sanitized.replace(secret, "***")
+            }
+        }
+        return sanitized
+    }
+
+    suspend fun verifyAddonPackage(
+        uri: Uri,
+        label: String,
+        onLog: (String) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        cancellationRequested.set(false)
+        verifyEncryptedAddonUri(uri, label, onLog)
+    }
+
     suspend fun prepareAddonPackages(
         stomoBaseUri: Uri?,
-        stomoDevicesUri: Uri?,
         onLog: (String) -> Unit
     ): AddonPackageCatalog = withContext(Dispatchers.IO) {
         cancellationRequested.set(false)
-        val androidVersions = when {
-            stomoBaseUri == null -> emptyList()
-            DocumentsContract.isTreeUri(stomoBaseUri) ->
-                listDirectSubfolderNames(stomoBaseUri, "Stomo Base")
-                    .filter { it.matches(Regex("android_\\d+")) }
-                    .sorted()
-            else ->
-                listTopLevelZipFolders(stomoBaseUri, "Stomo Base")
-                    .filter { it.matches(Regex("android_\\d+")) }
-                    .sorted()
+        if (stomoBaseUri == null) {
+            return@withContext AddonPackageCatalog(androidVersions = emptyList())
         }
-
-        val deviceVariants = when {
-            stomoDevicesUri == null -> emptyList()
-            DocumentsContract.isTreeUri(stomoDevicesUri) ->
-                listDirectSubfolderNames(stomoDevicesUri, "Stomo Devices").sorted()
-            else ->
-                listTopLevelZipFolders(stomoDevicesUri, "Stomo Devices").sorted()
-        }
-
-        AddonPackageCatalog(
-            androidVersions = androidVersions,
-            deviceVariants = deviceVariants
-        )
+        val topFolders = verifyEncryptedAddonUri(stomoBaseUri, "Stomo Base", onLog)
+        val androidVersions = topFolders
+            .filter { it.matches(Regex("android_\\d+")) }
+            .sorted()
+        AddonPackageCatalog(androidVersions = androidVersions)
     }
 
     suspend fun prepareEnvironment(onLog: (String) -> Unit) = withContext(Dispatchers.IO) {
@@ -257,7 +275,6 @@ class StomoEngine(private val context: Context) {
         stomoBaseUri: Uri?,
         stomoDevicesUri: Uri?,
         stomoBaseVersion: String?,
-        stomoDeviceVariant: String?,
         platformToolsUri: Uri? = null,
         options: BuildOptions,
         onLog: (String) -> Unit
@@ -277,6 +294,22 @@ class StomoEngine(private val context: Context) {
             romOutputDir.mkdirs()
             imageWorkDir.mkdirs()
             prepareRomToolLinks(onLog)
+
+            if (stomoBaseUri != null) {
+                verifyEncryptedAddonUri(stomoBaseUri, "Stomo Base", onLog)
+                if (stomoBaseVersion.isNullOrBlank()) {
+                    throw IllegalArgumentException(
+                        stomoTr(
+                            "É obrigatório escolher uma versão do Android para o pacote Stomo Base.",
+                            "Choosing an Android version is mandatory for the Stomo Base package.",
+                            "Es obligatorio elegir una versión de Android para el paquete Stomo Base."
+                        )
+                    )
+                }
+            }
+            if (stomoDevicesUri != null) {
+                verifyEncryptedAddonUri(stomoDevicesUri, "Stomo Devices", onLog)
+            }
 
             val targetPartitions = listOf("product_a", "system_a", "system_ext_a", "vendor_a")
             onLog(stomoTr(">>> [1/11] Preparando a Stock ROM: arquivos originais e imagens de partição...", ">>> [1/11] Preparing Stock ROM: original files and partition images...", ">>> [1/11] Preparando la Stock ROM: archivos originales e imágenes de partición..."))
@@ -467,7 +500,7 @@ class StomoEngine(private val context: Context) {
             copySelectedBaseAddons(stomoBaseUri, stomoBaseVersion, onLog)
 
             onLog(stomoTr(">>> [7/11] Aplicando os arquivos do pacote Stomo Devices...", ">>> [7/11] Applying Stomo Devices package files...", ">>> [7/11] Aplicando los archivos del paquete Stomo Devices..."))
-            copySelectedDeviceAddons(stomoDevicesUri, stomoDeviceVariant, onLog)
+            copySelectedDeviceAddons(stomoDevicesUri, onLog)
 
             onLog(stomoTr(">>> [8/11] Executando a padronização de wallpapers...", ">>> [8/11] Running wallpaper standardization...", ">>> [8/11] Ejecutando la estandarización de wallpapers..."))
             runScript("03-fix_wallpapers.sh", scriptEnv, onLog)
@@ -719,7 +752,8 @@ class StomoEngine(private val context: Context) {
         env: Map<String, String>,
         onLog: (String) -> Unit,
         allowDuringCancellation: Boolean = false,
-        includeNativeLibraryPath: Boolean = true
+        includeNativeLibraryPath: Boolean = true,
+        secretsToMask: List<String> = emptyList()
     ) {
         if (!allowDuringCancellation) checkBuildCancellation()
         val pb = ProcessBuilder(command).redirectErrorStream(true)
@@ -738,8 +772,9 @@ class StomoEngine(private val context: Context) {
             if (cancellationRequested.get() && !allowDuringCancellation) process.destroyForcibly()
             val tailLines = ArrayDeque<String>(6)
             process.inputStream.bufferedReader().useLines { lines ->
-                lines.forEach { line ->
+                lines.forEach { rawLine ->
                     if (!allowDuringCancellation) checkBuildCancellation()
+                    val line = if (secretsToMask.isNotEmpty()) maskSecrets(rawLine, secretsToMask) else rawLine
                     val trimmed = line.trim()
                     if (trimmed.isNotEmpty()) {
                         if (tailLines.size >= 6) tailLines.removeFirst()
@@ -783,7 +818,8 @@ class StomoEngine(private val context: Context) {
         env: Map<String, String>,
         onLog: (String) -> Unit,
         allowDuringCancellation: Boolean = false,
-        additionalPathEntries: List<String> = emptyList()
+        additionalPathEntries: List<String> = emptyList(),
+        secretsToMask: List<String> = emptyList()
     ) {
         val toolPath = listOf(
             "/system/bin",
@@ -805,7 +841,8 @@ class StomoEngine(private val context: Context) {
             toolEnv,
             onLog,
             allowDuringCancellation,
-            includeNativeLibraryPath = true
+            includeNativeLibraryPath = true,
+            secretsToMask = secretsToMask
         )
     }
 
@@ -1575,37 +1612,20 @@ class StomoEngine(private val context: Context) {
             return
         }
         if (DocumentsContract.isTreeUri(stomoBaseUri)) {
-            val stageDir = File(workRoot, "stage_base")
-            forceDeletePath(stageDir, onLog)
-            if (!stageDir.mkdirs() && !stageDir.isDirectory) {
-                throw IllegalStateException("Não foi possível criar ${stageDir.absolutePath}.")
-            }
-            try {
-                val localDir = resolveTreeUriToLocalDir(stomoBaseUri)
-                if (localDir != null) {
-                    onLog(stomoTr("Copiando diretamente da pasta local Stomo Base (arquivos comuns${baseVersion?.let { " + $it" } ?: ""})...", "Copying directly from local Stomo Base folder (common files${baseVersion?.let { " + $it" } ?: ""})...", "Copiando directamente desde la carpeta local Stomo Base (archivos comunes${baseVersion?.let { " + $it" } ?: ""})..."))
-                    localDir.listFiles().orEmpty()
-                        .filterNot { it.isDirectory && it.name.matches(Regex("android_\\d+")) }
-                        .forEach { copyAddonSource(it, stageDir, includeFolderName = true, onLog = onLog) }
-                    if (baseVersion != null) {
-                        val versionDir = selectedAddonDir(localDir, baseVersion)
-                        copyAddonSource(versionDir, stageDir, includeFolderName = false, onLog = onLog)
-                    }
-                } else {
-                    onLog(stomoTr("Copiando somente os arquivos selecionados da pasta Stomo Base...", "Copying only selected files from Stomo Base folder...", "Copiando únicamente los archivos seleccionados de la carpeta Stomo Base..."))
-                    copySelectedSafBaseToStage(stomoBaseUri, baseVersion, stageDir)
-                }
-                mergeNormalizedStageIntoExtracted(stageDir, onLog)
-            } finally {
-                deleteWorkspacePath(stageDir, onLog)
-            }
-            return
+            throw tamperedPackageError("Stomo Base")
+        }
+        if (baseVersion.isNullOrBlank()) {
+            throw IllegalArgumentException(
+                stomoTr(
+                    "É obrigatório escolher uma versão do Android para o pacote Stomo Base.",
+                    "Choosing an Android version is mandatory for the Stomo Base package.",
+                    "Es obligatorio elegir una versión de Android para el paquete Stomo Base."
+                )
+            )
         }
 
-        val excludedVersions = runCatching {
-            listTopLevelZipFolders(stomoBaseUri, "Stomo Base")
-                .filter { it.matches(Regex("android_\\d+")) && it != baseVersion }
-        }.getOrDefault(emptyList())
+        val excludedVersions = verifyEncryptedAddonUri(stomoBaseUri, "Stomo Base", onLog)
+            .filter { it.matches(Regex("android_\\d+")) && it != baseVersion }
         val excludeArgs = excludedVersions.flatMap { version ->
             listOf("-x!$version", "-x!$version/*", "-x!./$version/*")
         }
@@ -1614,66 +1634,72 @@ class StomoEngine(private val context: Context) {
             destination = baseAddonDir,
             label = "Stomo Base",
             onLog = onLog,
-            extraSevenZipArgs = excludeArgs
+            extraSevenZipArgs = excludeArgs,
+            requireEncryptedKey = true
         )
         normalizeAddonTreePermissions(baseAddonDir)
         onLog(stomoTr("Copiando arquivos comuns de Stomo Base...", "Copying common Stomo Base files...", "Copiando archivos comunes de Stomo Base..."))
         baseAddonDir.listFiles().orEmpty()
             .filterNot { it.isDirectory && it.name.matches(Regex("android_\\d+")) }
             .forEach { copyAddonSource(it, extractedDir, includeFolderName = true, onLog = onLog) }
-        if (baseVersion != null) {
-            val versionDir = selectedAddonDir(baseAddonDir, baseVersion)
-            onLog(stomoTr("Copiando arquivos específicos de $baseVersion...", "Copying files specific to $baseVersion...", "Copiando archivos específicos de $baseVersion..."))
-            copyAddonSource(versionDir, extractedDir, includeFolderName = false, onLog = onLog)
-        }
+        val versionDir = selectedAddonDir(baseAddonDir, baseVersion)
+        onLog(stomoTr("Copiando arquivos específicos de $baseVersion...", "Copying files specific to $baseVersion...", "Copiando archivos específicos de $baseVersion..."))
+        copyAddonSource(versionDir, extractedDir, includeFolderName = false, onLog = onLog)
     }
 
     private fun copySelectedDeviceAddons(
         stomoDevicesUri: Uri?,
-        deviceVariant: String?,
         onLog: (String) -> Unit
     ) {
-        if (stomoDevicesUri == null || deviceVariant == null) {
-            onLog(stomoTr("[INFO] Nenhuma variante Stomo Devices foi selecionada.", "[INFO] No Stomo Devices variant was selected.", "[INFO] No se seleccionó ninguna variante de Stomo Devices."))
+        if (stomoDevicesUri == null) {
+            onLog(stomoTr("[INFO] Nenhum pacote Stomo Devices foi selecionado.", "[INFO] No Stomo Devices package was selected.", "[INFO] No se seleccionó ningún paquete de Stomo Devices."))
             return
         }
         if (DocumentsContract.isTreeUri(stomoDevicesUri)) {
-            val stageDir = File(workRoot, "stage_device")
-            forceDeletePath(stageDir, onLog)
-            if (!stageDir.mkdirs() && !stageDir.isDirectory) {
-                throw IllegalStateException("Não foi possível criar ${stageDir.absolutePath}.")
-            }
-            try {
-                val localDir = resolveTreeUriToLocalDir(stomoDevicesUri)
-                if (localDir != null) {
-                    val deviceDir = selectedAddonDir(localDir, deviceVariant)
-                    onLog(stomoTr("Copiando diretamente da pasta local Stomo Devices ($deviceVariant)...", "Copying directly from local Stomo Devices folder ($deviceVariant)...", "Copiando directamente desde la carpeta local Stomo Devices ($deviceVariant)..."))
-                    copyAddonSource(deviceDir, stageDir, includeFolderName = false, onLog = onLog)
-                } else {
-                    onLog(stomoTr("Copiando somente a variante $deviceVariant da pasta Stomo Devices...", "Copying only variant $deviceVariant from Stomo Devices folder...", "Copiando únicamente la variante $deviceVariant de la carpeta Stomo Devices..."))
-                    copySelectedSafDeviceToStage(stomoDevicesUri, deviceVariant, stageDir)
-                }
-                mergeNormalizedStageIntoExtracted(stageDir, onLog)
-            } finally {
-                deleteWorkspacePath(stageDir, onLog)
-            }
-            return
+            throw tamperedPackageError("Stomo Devices")
         }
 
         extractZipFromUri(
             uri = stomoDevicesUri,
             destination = devicesAddonDir,
-            label = "Stomo Devices ($deviceVariant)",
+            label = "Stomo Devices",
             onLog = onLog,
-            includePatterns = listOf(deviceVariant, "$deviceVariant/*")
+            requireEncryptedKey = true
         )
-        if (!File(devicesAddonDir, deviceVariant).isDirectory) {
-            extractZipFromUri(stomoDevicesUri, devicesAddonDir, "Stomo Devices", onLog)
+        val partitionNames = listOf("product", "vendor", "system_ext", "system")
+        val directMatches = partitionNames.filter { File(devicesAddonDir, it).isDirectory }
+        val contentRoot = if (directMatches.isNotEmpty()) {
+            devicesAddonDir
+        } else {
+            val subDirs = devicesAddonDir.listFiles().orEmpty().filter { it.isDirectory }
+            if (subDirs.size == 1 && partitionNames.any { File(subDirs.first(), it).isDirectory }) {
+                subDirs.first()
+            } else {
+                devicesAddonDir
+            }
         }
-        val deviceDir = selectedAddonDir(devicesAddonDir, deviceVariant)
-        normalizeAddonTreePermissions(deviceDir)
-        onLog(stomoTr("Copiando arquivos exclusivos de $deviceVariant...", "Copying exclusive files for $deviceVariant...", "Copiando archivos exclusivos de $deviceVariant..."))
-        copyAddonSource(deviceDir, extractedDir, includeFolderName = false, onLog = onLog)
+        val matchedPartitions = partitionNames.filter { File(contentRoot, it).isDirectory }
+        if (matchedPartitions.isEmpty()) {
+            onLog(
+                stomoTr(
+                    "[AVISO] Nenhuma pasta de partição (product, vendor, system_ext, system) encontrada em Stomo Devices.",
+                    "[WARN] No partition folders (product, vendor, system_ext, system) found in Stomo Devices.",
+                    "[AVISO] No se encontraron carpetas de partición (product, vendor, system_ext, system) en Stomo Devices."
+                )
+            )
+            return
+        }
+        normalizeAddonTreePermissions(contentRoot)
+        matchedPartitions.forEach { partition ->
+            copyAddonSource(File(contentRoot, partition), extractedDir, includeFolderName = true, onLog = onLog)
+        }
+        onLog(
+            stomoTr(
+                "[OK] Stomo Devices aplicado nas partições: ${matchedPartitions.joinToString(", ")}.",
+                "[OK] Stomo Devices applied to partitions: ${matchedPartitions.joinToString(", ")}.",
+                "[OK] Stomo Devices aplicado en las particiones: ${matchedPartitions.joinToString(", ")}."
+            )
+        )
     }
 
     private fun copyAddonSource(
@@ -2128,13 +2154,179 @@ class StomoEngine(private val context: Context) {
         findStockFileOrNull(name)
             ?: throw IllegalStateException(stomoTr("$name não encontrado na Stock ROM.", "$name not found in Stock ROM.", "$name no encontrado en la Stock ROM."))
 
+    private fun verifyEncryptedAddonUri(
+        uri: Uri,
+        label: String,
+        onLog: (String) -> Unit
+    ): List<String> {
+        if (DocumentsContract.isTreeUri(uri)) {
+            throw tamperedPackageError(label)
+        }
+        val localArchive = resolveDocumentUriToLocalFile(uri)
+        val tempArchive = if (localArchive == null) {
+            File.createTempFile("stomo-verify-", ".zip", appFilesDir)
+        } else {
+            null
+        }
+        val archive = localArchive ?: tempArchive!!
+        var failure: Exception? = null
+        try {
+            if (tempArchive != null) {
+                val input = context.contentResolver.openInputStream(uri)
+                    ?: throw tamperedPackageError(label)
+                input.use { source ->
+                    FileOutputStream(tempArchive).use { target ->
+                        copyWithCancellation(source, target)
+                    }
+                }
+            }
+            return verifyEncryptedArchiveFile(archive, label, onLog, runQuickPasswordTest = true)
+        } catch (error: Exception) {
+            failure = error
+            throw error
+        } finally {
+            if (tempArchive != null && tempArchive.exists() && !tempArchive.delete()) {
+                val cleanupFailure = IllegalStateException("Não foi possível remover o ZIP temporário de verificação ($label).")
+                failure?.addSuppressed(cleanupFailure) ?: throw cleanupFailure
+            }
+        }
+    }
+
+    private fun runSilentSevenZip(command: List<String>): Pair<Int, List<String>> {
+        checkBuildCancellation()
+        val pb = ProcessBuilder(command).redirectErrorStream(true)
+        val existingLibraryPath = pb.environment()["LD_LIBRARY_PATH"]
+        pb.environment()["LD_LIBRARY_PATH"] = listOfNotNull(nativeLibDir, existingLibraryPath)
+            .filter { it.isNotBlank() }
+            .joinToString(File.pathSeparator)
+        pb.environment()["TMPDIR"] = workRoot.absolutePath
+        pb.environment()["HOME"] = workRoot.absolutePath
+        val process = pb.start()
+        runningProcess.set(process)
+        val lines = mutableListOf<String>()
+        try {
+            process.inputStream.bufferedReader().useLines { seq ->
+                seq.forEach { rawLine ->
+                    checkBuildCancellation()
+                    lines.add(maskSecrets(rawLine, listOf(encryptedAddonKey)))
+                }
+            }
+            return process.waitFor() to lines
+        } catch (e: CancellationException) {
+            process.destroyForcibly()
+            throw e
+        } finally {
+            runningProcess.compareAndSet(process, null)
+        }
+    }
+
+    private fun verifyEncryptedArchiveFile(
+        archive: File,
+        label: String,
+        onLog: (String) -> Unit,
+        runQuickPasswordTest: Boolean
+    ): List<String> {
+        val (listCode, listLines) = runSilentSevenZip(
+            listOf(sevenZipBin, "l", "-slt", "-p$encryptedAddonKey", archive.absolutePath)
+        )
+        if (listCode != 0) {
+            throw tamperedPackageError(label)
+        }
+
+        val topFolders = LinkedHashSet<String>()
+        var inEntries = false
+        var currentPath: String? = null
+        var currentIsFolder = false
+        var currentSize = 0L
+        var currentEncrypted = false
+        var encryptedFileCount = 0
+        var smallestPath: String? = null
+        var smallestSize = Long.MAX_VALUE
+
+        fun flushEntry() {
+            val path = currentPath ?: return
+            extractTopLevelZipFolderName(path)?.let { topFolders.add(it) }
+            if (!currentIsFolder && currentSize > 0L) {
+                if (!currentEncrypted) {
+                    throw tamperedPackageError(label)
+                }
+                encryptedFileCount++
+                if (currentSize < smallestSize) {
+                    smallestSize = currentSize
+                    smallestPath = path
+                }
+            }
+            currentPath = null
+            currentIsFolder = false
+            currentSize = 0L
+            currentEncrypted = false
+        }
+
+        for (line in listLines) {
+            if (!inEntries) {
+                if (line.trim() == "----------") {
+                    inEntries = true
+                }
+                continue
+            }
+            if (line.isBlank()) {
+                flushEntry()
+                continue
+            }
+            when {
+                line.startsWith("Path = ") -> currentPath = line.removePrefix("Path = ")
+                line.startsWith("Folder = ") -> currentIsFolder = line.removePrefix("Folder = ").trim() == "+"
+                line.startsWith("Attributes = ") && line.removePrefix("Attributes = ").trim().startsWith("D") ->
+                    currentIsFolder = true
+                line.startsWith("Size = ") -> currentSize = line.removePrefix("Size = ").trim().toLongOrNull() ?: 0L
+                line.startsWith("Encrypted = ") -> currentEncrypted = line.removePrefix("Encrypted = ").trim() == "+"
+            }
+        }
+        flushEntry()
+
+        if (encryptedFileCount == 0) {
+            throw tamperedPackageError(label)
+        }
+
+        if (runQuickPasswordTest) {
+            val samplePath = smallestPath
+            val testCommand = buildList {
+                add(sevenZipBin)
+                add("t")
+                add("-y")
+                add("-p$encryptedAddonKey")
+                add(archive.absolutePath)
+                if (samplePath != null &&
+                    !samplePath.startsWith("-") &&
+                    samplePath.none { it in "*?[]\\" }
+                ) {
+                    add(samplePath)
+                }
+            }
+            val (testCode, _) = runSilentSevenZip(testCommand)
+            if (testCode != 0) {
+                throw tamperedPackageError(label)
+            }
+        }
+
+        onLog(
+            stomoTr(
+                "[OK] Integridade criptográfica verificada: $label.",
+                "[OK] Cryptographic integrity verified: $label.",
+                "[OK] Integridad criptográfica verificada: $label."
+            )
+        )
+        return topFolders.toList()
+    }
+
     private fun extractZipFromUri(
         uri: Uri,
         destination: File,
         label: String,
         onLog: (String) -> Unit,
         extraSevenZipArgs: List<String> = emptyList(),
-        includePatterns: List<String> = emptyList()
+        includePatterns: List<String> = emptyList(),
+        requireEncryptedKey: Boolean = false
     ) {
         val localArchive = resolveDocumentUriToLocalFile(uri)
         val tempArchive = if (localArchive == null) {
@@ -2171,16 +2363,36 @@ class StomoEngine(private val context: Context) {
             if (!destination.mkdirs() && !destination.isDirectory) {
                 throw IllegalStateException("Não foi possível criar ${destination.absolutePath}.")
             }
+            if (requireEncryptedKey) {
+                verifyEncryptedArchiveFile(archive, label, onLog, runQuickPasswordTest = false)
+            }
             val command = buildList {
                 add(sevenZipBin)
                 add("x")
                 add("-y")
+                if (requireEncryptedKey) {
+                    add("-p$encryptedAddonKey")
+                }
                 add("-o${destination.absolutePath}")
                 addAll(extraSevenZipArgs)
                 add(archive.absolutePath)
                 addAll(includePatterns)
             }
-            runToolProcess(command, emptyMap(), onLog)
+            try {
+                runToolProcess(
+                    command,
+                    emptyMap(),
+                    onLog,
+                    secretsToMask = if (requireEncryptedKey) listOf(encryptedAddonKey) else emptyList()
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (requireEncryptedKey) {
+                    throw tamperedPackageError(label)
+                }
+                throw e
+            }
         } catch (error: Exception) {
             extractionFailure = error
             throw error

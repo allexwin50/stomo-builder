@@ -14,13 +14,9 @@
     <string name="addon_loading_message">Leyendo los paquetes seleccionados…</string>
     <string name="addon_error_title">No se pudieron leer los paquetes Stomo</string>
     <string name="addon_dialog_title">Elige el contenido Stomo</string>
-    <string name="addon_dialog_description">Los archivos comunes de Stomo Base se aplican a todos los dispositivos. Elige una versión de Android y una variante de dispositivo para combinar con la raíz de la ROM.</string>
+    <string name="addon_dialog_description">Los archivos comunes de Stomo Base se aplican automáticamente. Debes elegir una versión de Android para combinar en la ROM.</string>
     <string name="addon_android_version">Versión de Android</string>
-    <string name="addon_device_variant">Variante del dispositivo</string>
-    <string name="addon_no_version">No añadir archivos específicos de versión</string>
-    <string name="addon_no_device">No añadir archivos específicos del dispositivo</string>
     <string name="addon_no_version_folders">No se encontraron carpetas de versiones de Android.</string>
-    <string name="addon_no_device_folders">No se encontraron carpetas de dispositivos.</string>
     <string name="addon_confirm">Aplicar selección</string>
     <string name="addon_cancel">Cancelar</string>
     <string name="not_selected">Toca para seleccionar el zip</string>
