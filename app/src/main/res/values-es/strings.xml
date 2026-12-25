@@ -8,7 +8,7 @@
     <string name="stock_select_zip">Elegir ZIP</string>
     <string name="stock_select_folder">Elegir carpeta extraída</string>
     <string name="stock_folder_selected">Carpeta: %1$s</string>
-    <string name="btn_stomo_devices">Stomo Devices</string>
+    <string name="btn_stomo_devices">Device</string>
     <string name="btn_stomo_base">Stomo Base</string>
     <string name="addon_loading_title">Leyendo paquetes Stomo</string>
     <string name="addon_loading_message">Leyendo los paquetes seleccionados…</string>
@@ -124,7 +124,7 @@
     <string name="link_telegram_cd">Abrir Telegram</string>
     <string name="link_github_cd">Abrir GitHub</string>
     <string name="link_stomo_base_cd">Descargar Stomo Base</string>
-    <string name="link_stomo_devices_cd">Descargar Stomo Devices</string>
+    <string name="link_stomo_devices_cd">Descargar Device</string>
     <string name="link_releases_cd">Abrir lanzamientos en GitHub</string>
     <string name="link_platform_tools_cd">Abrir Platform-Tools (Android)</string>
     <string name="link_open_error">No se pudo abrir el enlace.</string>
