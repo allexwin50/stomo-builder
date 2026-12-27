@@ -90,6 +90,7 @@ Gmail2
 inmobiStub
 KompasdotcomNice
 Meet
+Photos
 PlayAutoInstallConfig
 PlayAutoInstallExt
 SwitchAccess
