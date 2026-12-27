@@ -182,6 +182,8 @@ gen_fsconfig() {  # <pasta> <prefixo_ou_vazio> <saida>
             lower_path = tolower(full_path)
             if (full_path ~ /(^|\/)(s?bin|xbin)\// || full_path ~ /(^|\/)etc\/init\.d\// || lower_path ~ /\.sh$/) {
               mode = "0755"
+            } else if (owner_exec && lower_path ~ /\/(priv-)?app\/[^\/]+\/lib\/[^\/]+\/[^\/]+\.so$/) {
+              mode = "0755"
             } else if (owner_exec && lower_path !~ /\.(apk|jar|xml|prop|rc|so|odex|vdex|art|prof|dm|idsig|json|conf|cfg|txt|png|jpg|jpeg|webp|svg|ogg|mp3|wav|flac|ttf|otf|ttc|zip|gz|pb|dat|pem|der|crt|key|db|sql|bin|img|mbn|fw|lic|md|html|css|js)$/) {
               mode = "0755"
             } else {

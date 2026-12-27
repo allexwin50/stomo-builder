@@ -50,7 +50,7 @@ private data class PartitionSourceInfo(
 class StomoEngine(private val context: Context) {
 
     private val appFilesDir = context.filesDir
-    private val nativeLibDir = context.applicationInfo.nativeLibraryDir
+    private val nativeLibDir = resolveNativeLibDir(context)
     private val scriptsDir = File(appFilesDir, "scripts")
     val projectDir = File(appFilesDir, "stomo")
     private val stomoRoot = projectDir
@@ -766,7 +766,7 @@ class StomoEngine(private val context: Context) {
         } else {
             pb.environment().remove("LD_LIBRARY_PATH")
         }
-        val process = pb.start()
+        val process = startProcessWithFallback(pb, command)
         runningProcess.set(process)
         try {
             if (cancellationRequested.get() && !allowDuringCancellation) process.destroyForcibly()
@@ -830,7 +830,7 @@ class StomoEngine(private val context: Context) {
             "/vendor/xbin",
             "/apex/com.android.art/bin",
             "/apex/com.android.runtime/bin"
-        ) + additionalPathEntries + nativeLibDir
+        ) + additionalPathEntries + listOfNotNull(nativeLibDir.takeIf { it.isNotBlank() })
         val toolEnv = mapOf(
             "TMPDIR" to workRoot.absolutePath,
             "HOME" to workRoot.absolutePath,
@@ -868,12 +868,16 @@ class StomoEngine(private val context: Context) {
     }
 
     private fun prepareRomToolLinks(onLog: (String) -> Unit) {
-        val missingBinaries = romToolBinaries.values
+        val missingBinaries = (romToolBinaries.values + "lib7z.so")
             .distinct()
             .filter { !File(nativeLibDir, it).isFile }
         if (missingBinaries.isNotEmpty()) {
             throw IllegalStateException(
-                stomoTr("Ferramentas ROM nativas ausentes no APK: ${missingBinaries.joinToString()}.", "Native ROM tools missing from APK: ${missingBinaries.joinToString()}.", "Faltan herramientas ROM nativas en el APK: ${missingBinaries.joinToString()}.")
+                stomoTr(
+                    "Ferramentas ROM nativas ausentes em $nativeLibDir: ${missingBinaries.joinToString()}.",
+                    "Native ROM tools missing in $nativeLibDir: ${missingBinaries.joinToString()}.",
+                    "Faltan herramientas ROM nativas en $nativeLibDir: ${missingBinaries.joinToString()}."
+                )
             )
         }
 
@@ -1584,12 +1588,18 @@ class StomoEngine(private val context: Context) {
                 current.listFiles().orEmpty().forEach { child -> stack.addLast(child) }
             } else if (OsConstants.S_ISREG(st.st_mode)) {
                 val relativePath = "/" + current.relativeTo(targetDir).path.replace(File.separatorChar, '/')
+                val isAppNativeExecutable =
+                    (relativePath.contains("/app/") || relativePath.contains("/priv-app/")) &&
+                        relativePath.contains("/lib/") &&
+                        relativePath.endsWith(".so", ignoreCase = true) &&
+                        (st.st_mode and 0x49) != 0
                 val isExecutable =
                     relativePath.contains("/bin/") ||
                         relativePath.contains("/sbin/") ||
                         relativePath.contains("/xbin/") ||
                         relativePath.contains("/etc/init.d/") ||
-                        relativePath.endsWith(".sh", ignoreCase = true)
+                        relativePath.endsWith(".sh", ignoreCase = true) ||
+                        isAppNativeExecutable
                 val mode = if (isExecutable) 0x1ED else 0x1A4
                 runCatching { Os.chmod(current.absolutePath, mode) }
             }
@@ -2201,7 +2211,7 @@ class StomoEngine(private val context: Context) {
             .joinToString(File.pathSeparator)
         pb.environment()["TMPDIR"] = workRoot.absolutePath
         pb.environment()["HOME"] = workRoot.absolutePath
-        val process = pb.start()
+        val process = startProcessWithFallback(pb, command)
         runningProcess.set(process)
         val lines = mutableListOf<String>()
         try {
@@ -2388,7 +2398,7 @@ class StomoEngine(private val context: Context) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (requireEncryptedKey) {
+                if (requireEncryptedKey && e !is java.io.IOException) {
                     throw tamperedPackageError(label)
                 }
                 throw e
@@ -2540,5 +2550,77 @@ class StomoEngine(private val context: Context) {
 
     private fun resumeBuild() {
         setBuildPaused(false)
+    }
+
+    private fun resolveNativeLibDir(context: Context): String {
+        val reportedDir = context.applicationInfo.nativeLibraryDir
+            ?.takeIf { it.isNotBlank() }
+            ?.let(::File)
+        val candidates = LinkedHashSet<File>()
+        if (reportedDir != null) {
+            candidates.add(reportedDir)
+        }
+        val appDirs = listOfNotNull(
+            context.applicationInfo.sourceDir
+                ?.takeIf { it.isNotBlank() }
+                ?.let { File(it).parentFile }
+        ) + context.applicationInfo.splitSourceDirs
+            .orEmpty()
+            .mapNotNull { path -> path.takeIf(String::isNotBlank)?.let { File(it).parentFile } }
+        val libRelativePaths = listOf(
+            "lib/arm64",
+            "lib/arm64-v8a",
+            "libs/arm64",
+            "libs/arm64-v8a"
+        )
+        for (appDir in appDirs) {
+            for (rel in libRelativePaths) {
+                candidates.add(File(appDir, rel))
+            }
+        }
+        val resolved = candidates.firstOrNull { File(it, "lib7z.so").isFile }
+        if (resolved != null) {
+            return resolved.absolutePath
+        }
+        return reportedDir?.absolutePath
+            ?: candidates.firstOrNull { it.isDirectory }?.absolutePath
+            ?: ""
+    }
+
+    private fun startProcessWithFallback(
+        pb: ProcessBuilder,
+        command: List<String>
+    ): Process {
+        val executable = command.firstOrNull()?.let(::File) ?: return pb.start()
+        val nativeLibDirCanonical = nativeLibDir.takeIf { it.isNotBlank() }?.let {
+            runCatching { File(it).canonicalPath }.getOrDefault(it)
+        }
+        val executableParentCanonical = executable.parentFile?.let {
+            runCatching { it.canonicalPath }.getOrDefault(it.absolutePath)
+        }
+        val isNativeToolBinary = executable.isFile &&
+            executable.name.endsWith(".so") &&
+            nativeLibDirCanonical != null &&
+            executableParentCanonical == nativeLibDirCanonical
+        val linker64 = File("/system/bin/linker64")
+
+        if (isNativeToolBinary && !executable.canExecute() && linker64.isFile) {
+            pb.command(listOf(linker64.absolutePath, executable.absolutePath) + command.drop(1))
+            return pb.start()
+        }
+
+        return try {
+            pb.start()
+        } catch (ioError: java.io.IOException) {
+            val message = ioError.message.orEmpty()
+            val isPermissionDenied = message.contains("error=13", ignoreCase = true) ||
+                message.contains("Permission denied", ignoreCase = true)
+            if (isNativeToolBinary && isPermissionDenied && linker64.isFile) {
+                pb.command(listOf(linker64.absolutePath, executable.absolutePath) + command.drop(1))
+                pb.start()
+            } else {
+                throw ioError
+            }
+        }
     }
 }
