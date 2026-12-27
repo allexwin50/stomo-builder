@@ -137,7 +137,7 @@ jobs:
 
           test -s "$WORK_DIR/system/framework/framework.jar"
           test -s "$WORK_DIR/system/framework/services.jar"
-          test "$(grep -c '^\[SUCESSO\]' "$TEST_ROOT/patch.log")" -eq 2
+          test "$(grep -Ec '^\[(SUCESSO|SUCCESS|ÉXITO)\]' "$TEST_ROOT/patch.log")" -eq 2
           unzip -tq "$WORK_DIR/system/framework/framework.jar"
           unzip -tq "$WORK_DIR/system/framework/services.jar"
 
