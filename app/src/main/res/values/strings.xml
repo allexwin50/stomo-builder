@@ -24,8 +24,8 @@
     <string name="section_patches">Build Patches &amp; Tweaks</string>
     <string name="opt_screen_capture">Unlock Screen Capture / Recording</string>
     <string name="opt_screen_capture_desc">Bypasses FLAG_SECURE in services.jar</string>
-    <string name="opt_games_spoof">Games Spoof v5</string>
-    <string name="opt_games_spoof_desc">Per-game Build spoof via games_spoof.prop</string>
+    <string name="opt_games_spoof">Games Spoof v7</string>
+    <string name="opt_games_spoof_desc">Per-game Build spoof (Settings.Global, Provider &amp; .prop)</string>
     <string name="opt_downgrade">Allow App Downgrade</string>
     <string name="opt_downgrade_desc">Permits installing older versions over newer ones</string>
     <string name="opt_sig_install">Signature Bypass (Install-Time)</string>

@@ -39,7 +39,7 @@ mkdir -p "$TMP" || { echo "Sem permissão para criar $TMP"; exit 1; }
 trap 'find "$TMP" ! -type l -exec chmod u+rwX {} + 2>/dev/null || true; rm -rf "$TMP"' EXIT INT TERM
 
 stomo_tr() {
-  case "${STOMO_LANG:-pt}" in
+  case "${STOMO_LANG:-en}" in
     pt*) printf '%s' "$1" ;;
     es*) printf '%s' "$3" ;;
     *)   printf '%s' "$2" ;;

@@ -1,7 +1,7 @@
 #!/system/bin/sh
 
 stomo_msg() {
-    case "${STOMO_LANG:-pt}" in
+    case "${STOMO_LANG:-en}" in
         pt*) printf '%s\n' "$1" ;;
         es*) printf '%s\n' "$3" ;;
         *)   printf '%s\n' "$2" ;;

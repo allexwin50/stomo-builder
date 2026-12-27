@@ -24,8 +24,8 @@
     <string name="section_patches">Menú de Parches y Optimizaciones</string>
     <string name="opt_screen_capture">Desbloquear Captura y Grabación de Pantalla</string>
     <string name="opt_screen_capture_desc">Elimina el bloqueo FLAG_SECURE en services.jar</string>
-    <string name="opt_games_spoof">Games Spoof v5</string>
-    <string name="opt_games_spoof_desc">Spoof de Build por juego vía games_spoof.prop</string>
+    <string name="opt_games_spoof">Games Spoof v7</string>
+    <string name="opt_games_spoof_desc">Spoof de Build por juego (Settings.Global, Provider y .prop)</string>
     <string name="opt_downgrade">Permitir Downgrade de Apps</string>
     <string name="opt_downgrade_desc">Permite instalar versiones anteriores sobre nuevas</string>
     <string name="opt_sig_install">Bypass de Firma (Instalación)</string>

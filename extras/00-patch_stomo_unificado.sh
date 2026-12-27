@@ -104,7 +104,7 @@ EXCLUDE_CAPTURA="motorola/wrap/"
 MODO_CHECK=0
 
 stomo_msg() {
-    case "${STOMO_LANG:-pt}" in
+    case "${STOMO_LANG:-en}" in
         pt*) printf '%s\n' "$1" ;;
         es*) printf '%s\n' "$3" ;;
         *)   printf '%s\n' "$2" ;;
@@ -244,7 +244,7 @@ END {
 }
 '
 
-# ---- 2b. Hook em Instrumentation.newApplication (Games Spoof v5) ----
+# ---- 2b. Hook em Instrumentation.newApplication (Games Spoof v7) ----
 # Procura, dentro de
 #   Instrumentation.newApplication(ClassLoader, String, Context)
 # a chamada Application.attach(Context) e insere logo depois
@@ -2104,9 +2104,8 @@ aplicar_games_spoof() {
         _utils_ok=1
     fi
     _config_ok=0
-    # A v5 corrigida tem toLowerCase em DOIS lugares: no load() (chave) e no
-    # apply() (nome do pacote, p/ casar jogos com maiuscula no nome). A v5 antiga
-    # so' tinha 1. Exigir >=2 forca a substituicao de um config v5 sem a correcao.
+    # Exige >=2 chamadas a toLowerCase (chave no parse e pacote no lookup)
+    # para forcar a substituicao de versoes antigas sem a correcao.
     if [ -n "$_config_atual" ] \
        && grep -q "RELEASE_OR_CODENAME" "$_config_atual" \
        && grep -q "build_id" "$_config_atual" \

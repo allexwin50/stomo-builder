@@ -77,7 +77,7 @@ Todas as opções abaixo iniciam ativadas por padrão e podem ser ajustadas livr
 | Opção | Variável / Efeito |
 | :--- | :--- |
 | **Bypass de captura de tela** | `PATCH_CAPTURA_TELA` — permite capturas e gravações em telas protegidas. |
-| **Games Spoof v5** | `PATCH_GAMES_SPOOF` — injeta o módulo de spoofing de perfil para jogos. |
+| **Games Spoof v7** | `PATCH_GAMES_SPOOF` — injeta o módulo de spoofing de perfil para jogos. |
 | **Bypass de downgrade** | `PATCH_DOWNGRADE` — autoriza a instalação de versões anteriores de aplicativos. |
 | **Bypass de assinatura na instalação** | `PATCH_ASSINATURA` — flexibiliza a validação de assinatura durante instalações. |
 | **Confiança em tempo de execução** | `PATCH_CONFIANCA_RUNTIME` — compatibiliza a verificação de assinatura em runtime. |
