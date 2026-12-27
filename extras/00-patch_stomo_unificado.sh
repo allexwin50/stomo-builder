@@ -7,7 +7,7 @@
 #    - Captura/gravacao de tela (services.jar): isSecureLocked,
 #      getDisableSecureWindows, hasSecureWindowOnScreen, notifyScreenshotListeners,
 #      isScreenCaptureAllowed, getScreenCaptureDisabled, shouldBlockScreenCaptureForApp.
-#    - Games Spoof v5 (framework.jar): hook em Instrumentation.newApplication +
+#    - Games Spoof v6 (framework.jar): hook em Instrumentation.newApplication +
 #      classes GamesPropsUtils/GamesPropsConfig, lendo
 #      /product/etc/assets/games_spoof.prop (campos: manufacturer, brand, device,
 #      model, name/product, board, fingerprint, id/build_id, type, tags,
@@ -59,8 +59,8 @@ HEAP_FRAMEWORK="-Xmx768m" # heap para framework.jar (maior, multidex - aumente s
 
 # ---- Metodos do script mais moderno (framework_services) - inalterados ----
 PATCH_CAPTURA_TELA=1      # 1 = libera captura/gravacao de tela (services.jar)
-PATCH_GAMES_SPOOF=1       # 1 = aplica o Games Spoof v5 no framework.jar. Depende do arquivo
-                           #     externo /product/etc/assets/games_spoof.prop (0644). Sem ele,
+PATCH_GAMES_SPOOF=1       # 1 = aplica o Games Spoof v6 no framework.jar. Prioridade: Settings.Global
+                           #     -> ContentProvider (Stomo Spoof) -> /product/etc/assets/games_spoof.prop.
                            #     o hook fica instalado mas inerte.
 
 # ---- Metodos fundidos do patch Motorola (unificado_moto_games) ----
@@ -872,7 +872,7 @@ inject_runtime_bypass() {
     return 0
 }
 
-# ---- Games Spoof v5: geracao das classes e helpers de dex ----
+# ---- Games Spoof v6: geracao das classes e helpers de dex ----
 
 # gerar_smali_games_spoof
 # Grava em $WORK os smali das duas classes do Games Spoof.
@@ -891,9 +891,11 @@ gerar_smali_games_spoof() {
     return-void
 .end method
 
-# Everything comes from /product/etc/assets/games_spoof.prop (GamesPropsConfig).
-# No built-in lists: if the file is missing, unreadable or the package is not
-# listed, nothing is changed. Any error is swallowed so app start never breaks.
+# Games Spoof v6: delegates Context + packageName to GamesPropsConfig:
+# 1) Settings.Global ("stomo_games_spoof_live_prop")
+# 2) ContentProvider ("content://com.android.stomo.spoofer.provider", "getPropsForPackage")
+# 3) Fallback to /product/etc/assets/games_spoof.prop
+# Any error is swallowed so app startup never breaks.
 .method public static setProps(Landroid/content/Context;)V
     .locals 2
 
@@ -906,7 +908,7 @@ gerar_smali_games_spoof() {
     if-eqz v0, :cond_end
 
     :try_start_0
-    invoke-static {v0}, Lcom/android/internal/util/GamesPropsConfig;->apply(Ljava/lang/String;)Z
+    invoke-static {p0, v0}, Lcom/android/internal/util/GamesPropsConfig;->apply(Landroid/content/Context;Ljava/lang/String;)Z
     :try_end_0
     .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end_0} :catch_0
 
@@ -929,6 +931,14 @@ SMALI_UTILS_EOF
 # static fields
 .field private static final CFG:Ljava/lang/String; = "/product/etc/assets/games_spoof.prop"
 
+.field private static final GLOBAL_KEY:Ljava/lang/String; = "stomo_games_spoof_live_prop"
+
+.field private static final PROVIDER_METHOD:Ljava/lang/String; = "getPropsForPackage"
+
+.field private static final PROVIDER_PKG:Ljava/lang/String; = "com.android.stomo.spoofer"
+
+.field private static final PROVIDER_URI:Ljava/lang/String; = "content://com.android.stomo.spoofer.provider"
+
 .field private static final TAG:Ljava/lang/String; = "GamesProps"
 
 
@@ -941,10 +951,61 @@ SMALI_UTILS_EOF
     return-void
 .end method
 
-# Returns true when the config file was read (file is then authoritative),
-# false when it is missing/unreadable (caller falls back to the built-in lists).
+# Games Spoof v6 entry point with Context:
+# 1) Settings.Global ("stomo_games_spoof_live_prop"): if non-blank, authoritative.
+# 2) ContentProvider ("content://com.android.stomo.spoofer.provider"):
+#    skipped for com.android.stomo.spoofer itself and isolated processes.
+#    If a non-null Bundle is returned, it is authoritative (even when matched=false).
+# 3) Fallback to /product/etc/assets/games_spoof.prop.
+.method public static apply(Landroid/content/Context;Ljava/lang/String;)Z
+    .locals 3
+
+    const/4 v0, 0x0
+
+    if-nez p1, :cond_pkg_ok
+
+    return v0
+
+    :cond_pkg_ok
+    if-eqz p0, :cond_try_file
+
+    # 1) Settings.Global (instant in-memory cache; authoritative when non-blank)
+    invoke-static {p0}, Lcom/android/internal/util/GamesPropsConfig;->loadFromGlobal(Landroid/content/Context;)Ljava/util/HashMap;
+
+    move-result-object v1
+
+    if-eqz v1, :cond_try_provider
+
+    invoke-static {v1, p1}, Lcom/android/internal/util/GamesPropsConfig;->applyFromMap(Ljava/util/HashMap;Ljava/lang/String;)Z
+
+    const/4 v0, 0x1
+
+    return v0
+
+    # 2) ContentProvider IPC (skipped for self and isolated processes)
+    :cond_try_provider
+    invoke-static {p0, p1}, Lcom/android/internal/util/GamesPropsConfig;->tryApplyFromProvider(Landroid/content/Context;Ljava/lang/String;)Z
+
+    move-result v1
+
+    if-eqz v1, :cond_try_file
+
+    const/4 v0, 0x1
+
+    return v0
+
+    # 3) Fallback to static /product/etc/assets/games_spoof.prop
+    :cond_try_file
+    invoke-static {p1}, Lcom/android/internal/util/GamesPropsConfig;->apply(Ljava/lang/String;)Z
+
+    move-result v0
+
+    return v0
+.end method
+
+# Legacy overload: reads /product/etc/assets/games_spoof.prop directly.
 .method public static apply(Ljava/lang/String;)Z
-    .locals 5
+    .locals 1
 
     invoke-static {}, Lcom/android/internal/util/GamesPropsConfig;->load()Ljava/util/HashMap;
 
@@ -957,17 +1018,35 @@ SMALI_UTILS_EOF
     return v0
 
     :cond_loaded
-    invoke-virtual {p0}, Ljava/lang/String;->toLowerCase()Ljava/lang/String;
+    invoke-static {v0, p0}, Lcom/android/internal/util/GamesPropsConfig;->applyFromMap(Ljava/util/HashMap;Ljava/lang/String;)Z
 
-    move-result-object p0
+    const/4 v0, 0x1
+
+    return v0
+.end method
+
+# Applies profile resolved from a parsed .prop HashMap.
+.method private static applyFromMap(Ljava/util/HashMap;Ljava/lang/String;)Z
+    .locals 5
+
+    if-nez p1, :cond_ok
+
+    const/4 v0, 0x0
+
+    return v0
+
+    :cond_ok
+    invoke-virtual {p1}, Ljava/lang/String;->toLowerCase()Ljava/lang/String;
+
+    move-result-object p1
 
     const-string v1, "map."
 
-    invoke-virtual {v1, p0}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+    invoke-virtual {v1, p1}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
 
     move-result-object v1
 
-    invoke-virtual {v0, v1}, Ljava/util/HashMap;->get(Ljava/lang/Object;)Ljava/lang/Object;
+    invoke-virtual {p0, v1}, Ljava/util/HashMap;->get(Ljava/lang/Object;)Ljava/lang/Object;
 
     move-result-object v1
 
@@ -984,7 +1063,7 @@ SMALI_UTILS_EOF
 
     const-string v3, " -> "
 
-    invoke-virtual {p0, v3}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+    invoke-virtual {p1, v3}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
 
     move-result-object v3
 
@@ -1012,69 +1091,69 @@ SMALI_UTILS_EOF
 
     const-string v3, "manufacturer"
 
-    invoke-static {v0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
 
     const-string v2, "BRAND"
 
     const-string v3, "brand"
 
-    invoke-static {v0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
 
     const-string v2, "DEVICE"
 
     const-string v3, "device"
 
-    invoke-static {v0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
 
     const-string v2, "MODEL"
 
     const-string v3, "model"
 
-    invoke-static {v0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
 
     const-string v2, "PRODUCT"
 
     const-string v3, "name"
 
-    invoke-static {v0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
 
     const-string v3, "product"
 
-    invoke-static {v0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
 
     const-string v2, "BOARD"
 
     const-string v3, "board"
 
-    invoke-static {v0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
 
     const-string v2, "FINGERPRINT"
 
     const-string v3, "fingerprint"
 
-    invoke-static {v0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
 
     const-string v2, "ID"
 
     const-string v3, "id"
 
-    invoke-static {v0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
 
     const-string v3, "build_id"
 
-    invoke-static {v0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
 
     const-string v2, "TYPE"
 
     const-string v3, "type"
 
-    invoke-static {v0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
 
     const-string v2, "TAGS"
 
     const-string v3, "tags"
 
-    invoke-static {v0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
 
     const-class v4, Landroid/os/Build$VERSION;
 
@@ -1082,33 +1161,335 @@ SMALI_UTILS_EOF
 
     const-string v3, "security_patch"
 
-    invoke-static {v0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
 
     const-string v2, "RELEASE"
 
     const-string v3, "release"
 
-    invoke-static {v0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
 
     const-string v2, "RELEASE_OR_CODENAME"
 
-    invoke-static {v0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
 
     const-string v2, "INCREMENTAL"
 
     const-string v3, "incremental"
 
-    invoke-static {v0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
 
     const-string v2, "DEVICE_INITIAL_SDK_INT"
 
     const-string v3, "device_initial_sdk_int"
 
-    invoke-static {v0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyIntKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, v1, v4, v2, v3}, Lcom/android/internal/util/GamesPropsConfig;->applyIntKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
 
     const/4 v0, 0x1
 
     return v0
+.end method
+
+# Queries Stomo Spoof ContentProvider safely.
+# Returns true when the provider responded authoritatively (even matched=false),
+# false when skipped (self/isolated) or unavailable/error (caller falls back to file).
+.method private static tryApplyFromProvider(Landroid/content/Context;Ljava/lang/String;)Z
+    .locals 5
+
+    const/4 v0, 0x0
+
+    const-string v1, "com.android.stomo.spoofer"
+
+    invoke-virtual {v1, p1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+
+    move-result v1
+
+    if-eqz v1, :cond_check_isolated
+
+    return v0
+
+    :cond_check_isolated
+    invoke-static {}, Lcom/android/internal/util/GamesPropsConfig;->isIsolatedProcess()Z
+
+    move-result v1
+
+    if-eqz v1, :cond_query
+
+    return v0
+
+    :cond_query
+    :try_start_0
+    invoke-virtual {p0}, Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;
+
+    move-result-object v1
+
+    if-nez v1, :cond_has_cr
+
+    return v0
+
+    :cond_has_cr
+    const-string v2, "content://com.android.stomo.spoofer.provider"
+
+    invoke-static {v2}, Landroid/net/Uri;->parse(Ljava/lang/String;)Landroid/net/Uri;
+
+    move-result-object v2
+
+    const-string v3, "getPropsForPackage"
+
+    const/4 v4, 0x0
+
+    invoke-virtual {v1, v2, v3, p1, v4}, Landroid/content/ContentResolver;->call(Landroid/net/Uri;Ljava/lang/String;Ljava/lang/String;Landroid/os/Bundle;)Landroid/os/Bundle;
+
+    move-result-object v1
+
+    if-nez v1, :cond_has_bundle
+
+    return v0
+
+    :cond_has_bundle
+    const-string v2, "matched"
+
+    invoke-virtual {v1, v2, v0}, Landroid/os/Bundle;->getBoolean(Ljava/lang/String;Z)Z
+
+    move-result v2
+
+    if-eqz v2, :cond_authoritative
+
+    invoke-static {p1, v1}, Lcom/android/internal/util/GamesPropsConfig;->applyBundle(Ljava/lang/String;Landroid/os/Bundle;)V
+
+    :cond_authoritative
+    const/4 v0, 0x1
+    :try_end_0
+    .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end_0} :catch_0
+
+    return v0
+
+    :catch_0
+    move-exception v1
+
+    return v0
+.end method
+
+# True for normal isolated (99000..99999) and app-zygote isolated (90000..98999) UIDs.
+.method private static isIsolatedProcess()Z
+    .locals 2
+
+    :try_start_0
+    invoke-static {}, Landroid/os/Process;->myUid()I
+
+    move-result v0
+
+    const v1, 0x186a0
+
+    rem-int/2addr v0, v1
+
+    const v1, 0x15f90
+
+    if-lt v0, v1, :cond_false
+
+    const v1, 0x1869f
+
+    if-gt v0, v1, :cond_false
+
+    const/4 v0, 0x1
+    :try_end_0
+    .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end_0} :catch_0
+
+    return v0
+
+    :catch_0
+    move-exception v0
+
+    :cond_false
+    const/4 v0, 0x0
+
+    return v0
+.end method
+
+# Applies Build.* and Build$VERSION.* fields from a Stomo Spoof provider Bundle.
+.method private static applyBundle(Ljava/lang/String;Landroid/os/Bundle;)V
+    .locals 4
+
+    const-string v0, "profile"
+
+    invoke-virtual {p1, v0}, Landroid/os/Bundle;->getString(Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object v0
+
+    if-eqz v0, :cond_skip_log
+
+    invoke-virtual {v0}, Ljava/lang/String;->isEmpty()Z
+
+    move-result v1
+
+    if-nez v1, :cond_skip_log
+
+    const-string v1, "GamesProps"
+
+    const-string v2, " -> "
+
+    invoke-virtual {p0, v2}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object v2
+
+    invoke-virtual {v2, v0}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object v2
+
+    const-string v3, " (provider)"
+
+    invoke-virtual {v2, v3}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object v2
+
+    invoke-static {v1, v2}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
+
+    :cond_skip_log
+    const-class v0, Landroid/os/Build;
+
+    const-string v1, "MANUFACTURER"
+
+    const-string v2, "manufacturer"
+
+    invoke-static {p1, v0, v1, v2}, Lcom/android/internal/util/GamesPropsConfig;->applyBundleKey(Landroid/os/Bundle;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+
+    const-string v1, "BRAND"
+
+    const-string v2, "brand"
+
+    invoke-static {p1, v0, v1, v2}, Lcom/android/internal/util/GamesPropsConfig;->applyBundleKey(Landroid/os/Bundle;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+
+    const-string v1, "DEVICE"
+
+    const-string v2, "device"
+
+    invoke-static {p1, v0, v1, v2}, Lcom/android/internal/util/GamesPropsConfig;->applyBundleKey(Landroid/os/Bundle;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+
+    const-string v1, "MODEL"
+
+    const-string v2, "model"
+
+    invoke-static {p1, v0, v1, v2}, Lcom/android/internal/util/GamesPropsConfig;->applyBundleKey(Landroid/os/Bundle;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+
+    const-string v1, "PRODUCT"
+
+    const-string v2, "name"
+
+    invoke-static {p1, v0, v1, v2}, Lcom/android/internal/util/GamesPropsConfig;->applyBundleKey(Landroid/os/Bundle;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+
+    const-string v2, "product"
+
+    invoke-static {p1, v0, v1, v2}, Lcom/android/internal/util/GamesPropsConfig;->applyBundleKey(Landroid/os/Bundle;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+
+    const-string v1, "BOARD"
+
+    const-string v2, "board"
+
+    invoke-static {p1, v0, v1, v2}, Lcom/android/internal/util/GamesPropsConfig;->applyBundleKey(Landroid/os/Bundle;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+
+    const-string v1, "FINGERPRINT"
+
+    const-string v2, "fingerprint"
+
+    invoke-static {p1, v0, v1, v2}, Lcom/android/internal/util/GamesPropsConfig;->applyBundleKey(Landroid/os/Bundle;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+
+    const-string v1, "ID"
+
+    const-string v2, "id"
+
+    invoke-static {p1, v0, v1, v2}, Lcom/android/internal/util/GamesPropsConfig;->applyBundleKey(Landroid/os/Bundle;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+
+    const-string v2, "build_id"
+
+    invoke-static {p1, v0, v1, v2}, Lcom/android/internal/util/GamesPropsConfig;->applyBundleKey(Landroid/os/Bundle;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+
+    const-string v1, "TYPE"
+
+    const-string v2, "type"
+
+    invoke-static {p1, v0, v1, v2}, Lcom/android/internal/util/GamesPropsConfig;->applyBundleKey(Landroid/os/Bundle;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+
+    const-string v1, "TAGS"
+
+    const-string v2, "tags"
+
+    invoke-static {p1, v0, v1, v2}, Lcom/android/internal/util/GamesPropsConfig;->applyBundleKey(Landroid/os/Bundle;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+
+    const-class v0, Landroid/os/Build$VERSION;
+
+    const-string v1, "SECURITY_PATCH"
+
+    const-string v2, "security_patch"
+
+    invoke-static {p1, v0, v1, v2}, Lcom/android/internal/util/GamesPropsConfig;->applyBundleKey(Landroid/os/Bundle;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+
+    const-string v1, "RELEASE"
+
+    const-string v2, "release"
+
+    invoke-static {p1, v0, v1, v2}, Lcom/android/internal/util/GamesPropsConfig;->applyBundleKey(Landroid/os/Bundle;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+
+    const-string v1, "RELEASE_OR_CODENAME"
+
+    invoke-static {p1, v0, v1, v2}, Lcom/android/internal/util/GamesPropsConfig;->applyBundleKey(Landroid/os/Bundle;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+
+    const-string v1, "INCREMENTAL"
+
+    const-string v2, "incremental"
+
+    invoke-static {p1, v0, v1, v2}, Lcom/android/internal/util/GamesPropsConfig;->applyBundleKey(Landroid/os/Bundle;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+
+    const-string v1, "DEVICE_INITIAL_SDK_INT"
+
+    const-string v2, "device_initial_sdk_int"
+
+    invoke-static {p1, v0, v1, v2}, Lcom/android/internal/util/GamesPropsConfig;->applyIntBundleKey(Landroid/os/Bundle;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+
+    return-void
+.end method
+
+# bundle.getString(key) -> <cls>.<field>, ignoring null/empty values
+.method private static applyBundleKey(Landroid/os/Bundle;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+    .locals 2
+
+    invoke-virtual {p0, p3}, Landroid/os/Bundle;->getString(Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object v0
+
+    if-eqz v0, :cond_end
+
+    invoke-virtual {v0}, Ljava/lang/String;->isEmpty()Z
+
+    move-result v1
+
+    if-nez v1, :cond_end
+
+    invoke-static {p1, p2, v0}, Lcom/android/internal/util/GamesPropsConfig;->setField(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+
+    :cond_end
+    return-void
+.end method
+
+# Same as applyBundleKey, for int fields (DEVICE_INITIAL_SDK_INT).
+.method private static applyIntBundleKey(Landroid/os/Bundle;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+    .locals 2
+
+    invoke-virtual {p0, p3}, Landroid/os/Bundle;->getString(Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object v0
+
+    if-eqz v0, :cond_end
+
+    invoke-virtual {v0}, Ljava/lang/String;->isEmpty()Z
+
+    move-result v1
+
+    if-nez v1, :cond_end
+
+    invoke-static {p1, p2, v0}, Lcom/android/internal/util/GamesPropsConfig;->setIntField(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
+
+    :cond_end
+    return-void
 .end method
 
 # cfg.get(prefix + prop) -> <cls>.<field>, ignoring missing/empty values
@@ -1139,8 +1520,7 @@ SMALI_UTILS_EOF
     return-void
 .end method
 
-# Mesma coisa que applyKey, mas para campos int (hoje so' DEVICE_INITIAL_SDK_INT) -
-# usa setIntField (Integer.parseInt + reflection) em vez de setField.
+# Same as applyKey, for int fields (DEVICE_INITIAL_SDK_INT).
 .method private static applyIntKey(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
     .locals 2
 
@@ -1210,11 +1590,97 @@ SMALI_UTILS_EOF
     return-object v0
 .end method
 
-# Parses the .prop into a flat map: "<section>.<key>" -> value
-# ([map] pkg=profile -> "map.pkg"; [profile.x] model=... -> "profile.x.model").
-# Lines starting with '#' are comments; ro.product. / ro.build.version. / ro.build. prefixes in keys are ignored.
+# Reads dynamic live .prop payload from Settings.Global ("stomo_games_spoof_live_prop").
+.method private static loadFromGlobal(Landroid/content/Context;)Ljava/util/HashMap;
+    .locals 2
+
+    const/4 v0, 0x0
+
+    :try_start_0
+    invoke-virtual {p0}, Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;
+
+    move-result-object v1
+
+    if-nez v1, :cond_has_cr
+
+    return-object v0
+
+    :cond_has_cr
+    const-string p0, "stomo_games_spoof_live_prop"
+
+    invoke-static {v1, p0}, Landroid/provider/Settings$Global;->getString(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object v1
+
+    if-eqz v1, :cond_empty
+
+    invoke-virtual {v1}, Ljava/lang/String;->trim()Ljava/lang/String;
+
+    move-result-object v1
+
+    invoke-virtual {v1}, Ljava/lang/String;->isEmpty()Z
+
+    move-result p0
+
+    if-nez p0, :cond_empty
+
+    invoke-static {v1}, Lcom/android/internal/util/GamesPropsConfig;->loadFromString(Ljava/lang/String;)Ljava/util/HashMap;
+
+    move-result-object v0
+    :try_end_0
+    .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end_0} :catch_0
+
+    return-object v0
+
+    :cond_empty
+    return-object v0
+
+    :catch_0
+    move-exception v1
+
+    return-object v0
+.end method
+
+# Parses a .prop String using the shared parseReader() helper.
+.method private static loadFromString(Ljava/lang/String;)Ljava/util/HashMap;
+    .locals 2
+
+    :try_start_0
+    new-instance v0, Ljava/io/StringReader;
+
+    invoke-direct {v0, p0}, Ljava/io/StringReader;-><init>(Ljava/lang/String;)V
+
+    new-instance v1, Ljava/io/BufferedReader;
+
+    invoke-direct {v1, v0}, Ljava/io/BufferedReader;-><init>(Ljava/io/Reader;)V
+
+    invoke-static {v1}, Lcom/android/internal/util/GamesPropsConfig;->parseReader(Ljava/io/BufferedReader;)Ljava/util/HashMap;
+
+    move-result-object v0
+    :try_end_0
+    .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end_0} :catch_0
+
+    return-object v0
+
+    :catch_0
+    move-exception v0
+
+    const-string v1, "GamesProps"
+
+    invoke-virtual {v0}, Ljava/lang/Throwable;->toString()Ljava/lang/String;
+
+    move-result-object v0
+
+    invoke-static {v1, v0}, Landroid/util/Log;->w(Ljava/lang/String;Ljava/lang/String;)I
+
+    const/4 v0, 0x0
+
+    return-object v0
+.end method
+
+# Reads /product/etc/assets/games_spoof.prop using the shared parseReader() helper.
 .method private static load()Ljava/util/HashMap;
-    .locals 9
+    .locals 3
 
     new-instance v0, Ljava/io/File;
 
@@ -1233,92 +1699,152 @@ SMALI_UTILS_EOF
     return-object v0
 
     :cond_file
-    new-instance v2, Ljava/util/HashMap;
-
-    invoke-direct {v2}, Ljava/util/HashMap;-><init>()V
-
     :try_start_0
-    new-instance v3, Ljava/io/FileReader;
+    new-instance v1, Ljava/io/FileReader;
 
-    invoke-direct {v3, v0}, Ljava/io/FileReader;-><init>(Ljava/io/File;)V
+    invoke-direct {v1, v0}, Ljava/io/FileReader;-><init>(Ljava/io/File;)V
 
-    new-instance v1, Ljava/io/BufferedReader;
+    new-instance v2, Ljava/io/BufferedReader;
 
-    invoke-direct {v1, v3}, Ljava/io/BufferedReader;-><init>(Ljava/io/Reader;)V
+    invoke-direct {v2, v1}, Ljava/io/BufferedReader;-><init>(Ljava/io/Reader;)V
 
-    const-string v4, ""
+    invoke-static {v2}, Lcom/android/internal/util/GamesPropsConfig;->parseReader(Ljava/io/BufferedReader;)Ljava/util/HashMap;
+
+    move-result-object v0
+    :try_end_0
+    .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end_0} :catch_0
+
+    return-object v0
+
+    :catch_0
+    move-exception v0
+
+    const-string v1, "GamesProps"
+
+    invoke-virtual {v0}, Ljava/lang/Throwable;->toString()Ljava/lang/String;
+
+    move-result-object v0
+
+    invoke-static {v1, v0}, Landroid/util/Log;->w(Ljava/lang/String;Ljava/lang/String;)I
+
+    const/4 v0, 0x0
+
+    return-object v0
+.end method
+
+# Parses any BufferedReader (.prop) into a flat map: "<section>.<key>" -> value.
+# ([map] case-insensitive -> "map.<pkg>"; [profile.<id>] preserves <id> casing).
+.method private static parseReader(Ljava/io/BufferedReader;)Ljava/util/HashMap;
+    .locals 7
+
+    new-instance v0, Ljava/util/HashMap;
+
+    invoke-direct {v0}, Ljava/util/HashMap;-><init>()V
+
+    const-string v1, ""
 
     :goto_read
-    invoke-virtual {v1}, Ljava/io/BufferedReader;->readLine()Ljava/lang/String;
+    invoke-virtual {p0}, Ljava/io/BufferedReader;->readLine()Ljava/lang/String;
 
-    move-result-object v3
+    move-result-object v2
 
-    if-eqz v3, :cond_done
+    if-eqz v2, :cond_done
 
-    invoke-virtual {v3}, Ljava/lang/String;->length()I
+    invoke-virtual {v2}, Ljava/lang/String;->length()I
 
-    move-result v5
+    move-result v3
 
-    if-eqz v5, :goto_read
+    if-eqz v3, :goto_read
 
-    const/4 v6, 0x0
+    const/4 v4, 0x0
 
-    invoke-virtual {v3, v6}, Ljava/lang/String;->charAt(I)C
+    invoke-virtual {v2, v4}, Ljava/lang/String;->charAt(I)C
 
-    move-result v6
+    move-result v4
 
-    const v7, 0xfeff
+    const v5, 0xfeff
 
-    if-ne v6, v7, :cond_nobom
+    if-ne v4, v5, :cond_nobom
 
-    const/4 v6, 0x1
+    const/4 v4, 0x1
 
-    invoke-virtual {v3, v6}, Ljava/lang/String;->substring(I)Ljava/lang/String;
+    invoke-virtual {v2, v4}, Ljava/lang/String;->substring(I)Ljava/lang/String;
 
-    move-result-object v3
+    move-result-object v2
 
     :cond_nobom
-    invoke-virtual {v3}, Ljava/lang/String;->trim()Ljava/lang/String;
+    invoke-virtual {v2}, Ljava/lang/String;->trim()Ljava/lang/String;
 
-    move-result-object v3
+    move-result-object v2
 
-    invoke-virtual {v3}, Ljava/lang/String;->isEmpty()Z
+    invoke-virtual {v2}, Ljava/lang/String;->isEmpty()Z
 
-    move-result v5
+    move-result v3
 
-    if-nez v5, :goto_read
+    if-nez v3, :goto_read
 
-    const/4 v5, 0x0
+    const/4 v3, 0x0
 
-    invoke-virtual {v3, v5}, Ljava/lang/String;->charAt(I)C
+    invoke-virtual {v2, v3}, Ljava/lang/String;->charAt(I)C
 
-    move-result v5
+    move-result v3
 
-    const/16 v6, 0x23
+    const/16 v4, 0x23
 
-    if-eq v5, v6, :goto_read
+    if-eq v3, v4, :goto_read
 
-    const/16 v6, 0x5b
+    const/16 v4, 0x5b
 
-    if-ne v5, v6, :cond_kv
+    if-ne v3, v4, :cond_kv
 
-    const-string v5, "]"
+    const-string v3, "]"
 
-    invoke-virtual {v3, v5}, Ljava/lang/String;->endsWith(Ljava/lang/String;)Z
+    invoke-virtual {v2, v3}, Ljava/lang/String;->endsWith(Ljava/lang/String;)Z
 
-    move-result v5
+    move-result v3
 
-    if-eqz v5, :goto_read
+    if-eqz v3, :goto_read
 
-    invoke-virtual {v3}, Ljava/lang/String;->length()I
+    invoke-virtual {v2}, Ljava/lang/String;->length()I
 
-    move-result v5
+    move-result v3
 
-    add-int/lit8 v5, v5, -0x1
+    add-int/lit8 v3, v3, -0x1
 
-    const/4 v6, 0x1
+    const/4 v4, 0x1
 
-    invoke-virtual {v3, v6, v5}, Ljava/lang/String;->substring(II)Ljava/lang/String;
+    invoke-virtual {v2, v4, v3}, Ljava/lang/String;->substring(II)Ljava/lang/String;
+
+    move-result-object v1
+
+    invoke-virtual {v1}, Ljava/lang/String;->trim()Ljava/lang/String;
+
+    move-result-object v1
+
+    const-string v3, "map"
+
+    invoke-virtual {v3, v1}, Ljava/lang/String;->equalsIgnoreCase(Ljava/lang/String;)Z
+
+    move-result v4
+
+    if-eqz v4, :goto_read
+
+    move-object v1, v3
+
+    goto :goto_read
+
+    :cond_kv
+    const/16 v3, 0x3d
+
+    invoke-virtual {v2, v3}, Ljava/lang/String;->indexOf(I)I
+
+    move-result v3
+
+    if-lez v3, :goto_read
+
+    const/4 v4, 0x0
+
+    invoke-virtual {v2, v4, v3}, Ljava/lang/String;->substring(II)Ljava/lang/String;
 
     move-result-object v4
 
@@ -1326,78 +1852,40 @@ SMALI_UTILS_EOF
 
     move-result-object v4
 
-    goto :goto_read
+    add-int/lit8 v3, v3, 0x1
 
-    :cond_kv
-    const/16 v5, 0x3d
-
-    invoke-virtual {v3, v5}, Ljava/lang/String;->indexOf(I)I
-
-    move-result v5
-
-    if-lez v5, :goto_read
-
-    const/4 v6, 0x0
-
-    invoke-virtual {v3, v6, v5}, Ljava/lang/String;->substring(II)Ljava/lang/String;
-
-    move-result-object v6
-
-    invoke-virtual {v6}, Ljava/lang/String;->trim()Ljava/lang/String;
-
-    move-result-object v6
-
-    add-int/lit8 v5, v5, 0x1
-
-    invoke-virtual {v3, v5}, Ljava/lang/String;->substring(I)Ljava/lang/String;
-
-    move-result-object v7
-
-    invoke-virtual {v7}, Ljava/lang/String;->trim()Ljava/lang/String;
-
-    move-result-object v7
-
-    invoke-static {v6}, Lcom/android/internal/util/GamesPropsConfig;->normKey(Ljava/lang/String;)Ljava/lang/String;
-
-    move-result-object v6
-
-    invoke-virtual {v6}, Ljava/lang/String;->toLowerCase()Ljava/lang/String;
-
-    move-result-object v6
-
-    const-string v5, "."
-
-    invoke-virtual {v4, v5}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+    invoke-virtual {v2, v3}, Ljava/lang/String;->substring(I)Ljava/lang/String;
 
     move-result-object v5
 
-    invoke-virtual {v5, v6}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+    invoke-virtual {v5}, Ljava/lang/String;->trim()Ljava/lang/String;
 
     move-result-object v5
 
-    invoke-virtual {v2, v5, v7}, Ljava/util/HashMap;->put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+    invoke-static {v4}, Lcom/android/internal/util/GamesPropsConfig;->normKey(Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object v4
+
+    invoke-virtual {v4}, Ljava/lang/String;->toLowerCase()Ljava/lang/String;
+
+    move-result-object v4
+
+    const-string v3, "."
+
+    invoke-virtual {v1, v3}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object v3
+
+    invoke-virtual {v3, v4}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object v3
+
+    invoke-virtual {v0, v3, v5}, Ljava/util/HashMap;->put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
 
     goto :goto_read
 
     :cond_done
-    invoke-virtual {v1}, Ljava/io/BufferedReader;->close()V
-    :try_end_0
-    .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end_0} :catch_0
-
-    return-object v2
-
-    :catch_0
-    move-exception v3
-
-    const-string v4, "GamesProps"
-
-    invoke-virtual {v3}, Ljava/lang/Throwable;->toString()Ljava/lang/String;
-
-    move-result-object v3
-
-    invoke-static {v4, v3}, Landroid/util/Log;->w(Ljava/lang/String;Ljava/lang/String;)I
-
-    const/4 v0, 0x0
+    invoke-virtual {p0}, Ljava/io/BufferedReader;->close()V
 
     return-object v0
 .end method
@@ -1429,9 +1917,6 @@ SMALI_UTILS_EOF
     goto :goto_0
 .end method
 
-# Mesma coisa que setField, mas para um campo int (ex.: Build$VERSION.DEVICE_INITIAL_SDK_INT).
-# Integer.parseInt(valor) + Field.set(null, Integer) - a JVM faz o unboxing sozinha
-# para o campo primitivo. Entrada invalida (nao numerica) e' engolida igual ao resto.
 .method private static setIntField(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V
     .locals 3
 
@@ -1489,7 +1974,7 @@ dex_para_dir() {
 
 # aplicar_games_spoof
 # Aplica (ou detecta que ja esta aplicado) o hook + as duas classes do
-# Games Spoof v5 dentro da arvore $WORK/jar ja descompilada (framework.jar).
+# Games Spoof v6 dentro da arvore $WORK/jar ja descompilada (framework.jar).
 # Em erro fatal devolve 1 - quem chama deve abortar o jar inteiro.
 aplicar_games_spoof() {
     [ "$PATCH_GAMES_SPOOF" = "1" ] || return 0
@@ -1509,7 +1994,7 @@ aplicar_games_spoof() {
 
     _utils_ok=0
     if [ -n "$_utils_atual" ] \
-       && grep -q "GamesPropsConfig;->apply" "$_utils_atual" \
+       && grep -q "GamesPropsConfig;->apply(Landroid/content/Context;Ljava/lang/String;)Z" "$_utils_atual" \
        && ! grep -q "legacyProps" "$_utils_atual" \
        && ! grep -q "applyRedMagic11Pro" "$_utils_atual"; then
         _utils_ok=1
@@ -1523,25 +2008,27 @@ aplicar_games_spoof() {
        && grep -q "build_id" "$_config_atual" \
        && grep -q "DEVICE_INITIAL_SDK_INT" "$_config_atual" \
        && grep -q "/product/etc/assets/games_spoof.prop" "$_config_atual" \
+       && grep -q "stomo_games_spoof_live_prop" "$_config_atual" \
+       && grep -q "com.android.stomo.spoofer.provider" "$_config_atual" \
        && [ "$(grep -c 'toLowerCase' "$_config_atual")" -ge 2 ]; then
         _config_ok=1
     fi
 
     echo "   [i] Games Spoof - hook no Instrumentation ($GS_INSTR_DIR): $([ "$_hook_ok" = 1 ] && echo presente || echo ausente)"
     if [ -n "$_utils_atual" ]; then
-        echo "   [i] Games Spoof - GamesPropsUtils: $(dir_de "$_utils_atual") - $([ "$_utils_ok" = 1 ] && echo 'v5' || echo 'versao antiga (sera substituida)')"
+        echo "   [i] Games Spoof - GamesPropsUtils: $(dir_de "$_utils_atual") - $([ "$_utils_ok" = 1 ] && echo 'v6' || echo 'versao antiga (sera substituida)')"
     else
         echo "   [i] Games Spoof - GamesPropsUtils: ausente"
     fi
     if [ -n "$_config_atual" ]; then
-        echo "   [i] Games Spoof - GamesPropsConfig: $(dir_de "$_config_atual") - $([ "$_config_ok" = 1 ] && echo 'v5' || echo 'v4 ou mais antiga (sera substituida - novos campos: PRODUCT/TYPE/TAGS/INCREMENTAL/DEVICE_INITIAL_SDK_INT)')"
+        echo "   [i] Games Spoof - GamesPropsConfig: $(dir_de "$_config_atual") - $([ "$_config_ok" = 1 ] && echo 'v6' || echo 'v5 ou mais antiga (sera substituida - Settings.Global + ContentProvider + fallback .prop)')"
     else
         echo "   [i] Games Spoof - GamesPropsConfig: ausente"
     fi
 
     GS_HOOK_FALTAVA=0
     if [ "$_hook_ok" = 1 ] && [ "$_utils_ok" = 1 ] && [ "$_config_ok" = 1 ]; then
-        echo "   [==] Games Spoof v5 - ja estava totalmente aplicado"
+        echo "   [==] Games Spoof v6 - ja estava totalmente aplicado"
         J_ALREADY=$((J_ALREADY + 1))
         GS_CLS_DIR=$(dir_de "$_utils_atual")
         return 0
@@ -1616,17 +2103,17 @@ aplicar_games_spoof() {
         cp -f "$WORK/novo_GamesPropsUtils.smali" "$_dest/GamesPropsUtils.smali"
         marcar_dir "$GS_CLS_DIR"
         J_PATCHED=$((J_PATCHED + 1))
-        echo "   [OK] Games Spoof - GamesPropsUtils.smali (v5) gravado em $GS_CLS_DIR"
+        echo "   [OK] Games Spoof - GamesPropsUtils.smali (v6) gravado em $GS_CLS_DIR"
     else
-        echo "   [==] Games Spoof - GamesPropsUtils ja estava na v5"
+        echo "   [==] Games Spoof - GamesPropsUtils ja estava na v6"
     fi
     if [ "$_config_ok" = 0 ]; then
         cp -f "$WORK/novo_GamesPropsConfig.smali" "$_dest/GamesPropsConfig.smali"
         marcar_dir "$GS_CLS_DIR"
         J_PATCHED=$((J_PATCHED + 1))
-        echo "   [OK] Games Spoof - GamesPropsConfig.smali (v5) gravado em $GS_CLS_DIR"
+        echo "   [OK] Games Spoof - GamesPropsConfig.smali (v6) gravado em $GS_CLS_DIR"
     else
-        echo "   [==] Games Spoof - GamesPropsConfig ja estava na v5"
+        echo "   [==] Games Spoof - GamesPropsConfig ja estava na v6"
     fi
     return 0
 }
@@ -1828,7 +2315,7 @@ process_jar() {
         fi
 
         if [ "$PATCH_GAMES_SPOOF" = "1" ]; then
-            stomo_msg "  > Games Spoof v5 - spoof de Build por jogo (framework.jar)" "  > Games Spoof v5 - per-game Build spoof (framework.jar)" "  > Games Spoof v5 - spoof de Build por juego (framework.jar)"
+            stomo_msg "  > Games Spoof v6 - spoof de Build por jogo (framework.jar)" "  > Games Spoof v6 - per-game Build spoof (framework.jar)" "  > Games Spoof v6 - spoof de Build por juego (framework.jar)"
             if ! aplicar_games_spoof; then
                 rm -rf "$WORK"
                 return 1
@@ -1988,7 +2475,7 @@ process_jar() {
 # ==========================================
 echo "=================================================="
 stomo_msg " Patch STOMO Unificado - Captura de tela + Downgrade + Assinatura +" " Unified STOMO Patch - Screen Capture + Downgrade + Signature +" " Parche STOMO Unificado - Captura de pantalla + Downgrade + Firma +"
-stomo_msg " Games Spoof v5 em $BASE_DIR" " Games Spoof v5 in $BASE_DIR" " Games Spoof v5 en $BASE_DIR"
+stomo_msg " Games Spoof v6 em $BASE_DIR" " Games Spoof v6 in $BASE_DIR" " Games Spoof v6 en $BASE_DIR"
 [ "$MODO_CHECK" = "1" ] && echo " Modo --check: nada sera alterado"
 echo "=================================================="
 _npkgs_banner=$(conta_lista "$BYPASS_PACKAGES")
@@ -2022,7 +2509,7 @@ fi
 if [ "$PATCH_GAMES_SPOOF" = "1" ]; then
     echo
     echo "[INFO] PATCH_GAMES_SPOOF=1: o framework.jar recebe o hook + classes do Games"
-    echo "       Spoof v5, que le' /product/etc/assets/games_spoof.prop (0644). Sem esse"
+    echo "       Spoof v6 (Settings.Global -> ContentProvider -> /product/etc/assets/games_spoof.prop)."
     echo "       arquivo o hook fica instalado mas inerte."
     echo
 fi
