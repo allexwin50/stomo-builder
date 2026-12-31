@@ -1588,10 +1588,14 @@ class StomoEngine(private val context: Context) {
                 current.listFiles().orEmpty().forEach { child -> stack.addLast(child) }
             } else if (OsConstants.S_ISREG(st.st_mode)) {
                 val relativePath = "/" + current.relativeTo(targetDir).path.replace(File.separatorChar, '/')
-                val isAppNativeExecutable =
+                val lowerName = current.name.lowercase(Locale.US)
+                val isInAppLibDir =
                     (relativePath.contains("/app/") || relativePath.contains("/priv-app/")) &&
-                        relativePath.contains("/lib/") &&
-                        relativePath.endsWith(".so", ignoreCase = true) &&
+                        relativePath.contains("/lib/")
+                val isStomoNativeSo = isInAppLibDir && lowerName in STOMO_EXECUTABLE_SO_NAMES
+                val isAppNativeExecutable =
+                    isInAppLibDir &&
+                        lowerName.endsWith(".so") &&
                         (st.st_mode and 0x49) != 0
                 val isExecutable =
                     relativePath.contains("/bin/") ||
@@ -1599,6 +1603,7 @@ class StomoEngine(private val context: Context) {
                         relativePath.contains("/xbin/") ||
                         relativePath.contains("/etc/init.d/") ||
                         relativePath.endsWith(".sh", ignoreCase = true) ||
+                        isStomoNativeSo ||
                         isAppNativeExecutable
                 val mode = if (isExecutable) 0x1ED else 0x1A4
                 runCatching { Os.chmod(current.absolutePath, mode) }
@@ -2587,6 +2592,29 @@ class StomoEngine(private val context: Context) {
             ?: ""
     }
 
+    private fun readElfType(file: File): Int? = runCatching {
+        FileInputStream(file).use { input ->
+            val header = ByteArray(18)
+            var offset = 0
+            while (offset < header.size) {
+                val read = input.read(header, offset, header.size - offset)
+                if (read <= 0) return@runCatching null
+                offset += read
+            }
+            if (header[0] != 0x7f.toByte() ||
+                header[1] != 'E'.code.toByte() ||
+                header[2] != 'L'.code.toByte() ||
+                header[3] != 'F'.code.toByte()
+            ) {
+                return@runCatching null
+            }
+            val isLittleEndian = header[5].toInt() == 1
+            val b0 = header[16].toInt() and 0xFF
+            val b1 = header[17].toInt() and 0xFF
+            if (isLittleEndian) (b1 shl 8) or b0 else (b0 shl 8) or b1
+        }
+    }.getOrNull()
+
     private fun startProcessWithFallback(
         pb: ProcessBuilder,
         command: List<String>
@@ -2604,23 +2632,64 @@ class StomoEngine(private val context: Context) {
             executableParentCanonical == nativeLibDirCanonical
         val linker64 = File("/system/bin/linker64")
 
-        if (isNativeToolBinary && !executable.canExecute() && linker64.isFile) {
-            pb.command(listOf(linker64.absolutePath, executable.absolutePath) + command.drop(1))
-            return pb.start()
-        }
-
         return try {
             pb.start()
         } catch (ioError: java.io.IOException) {
             val message = ioError.message.orEmpty()
             val isPermissionDenied = message.contains("error=13", ignoreCase = true) ||
                 message.contains("Permission denied", ignoreCase = true)
-            if (isNativeToolBinary && isPermissionDenied && linker64.isFile) {
-                pb.command(listOf(linker64.absolutePath, executable.absolutePath) + command.drop(1))
-                pb.start()
-            } else {
-                throw ioError
+            if (isNativeToolBinary && isPermissionDenied) {
+                val elfType = readElfType(executable)
+                if (elfType == 3 && linker64.isFile) {
+                    pb.command(listOf(linker64.absolutePath, executable.absolutePath) + command.drop(1))
+                    return pb.start()
+                }
+                if (elfType == 2) {
+                    throw java.io.IOException(
+                        stomoTr(
+                            "${executable.name} está sem permissão de execução (0755) em ${executable.parentFile?.absolutePath}. Por ser um binário estático (ET_EXEC), não pode ser executado via linker64.",
+                            "${executable.name} lacks execute permission (0755) in ${executable.parentFile?.absolutePath}. Because it is a static binary (ET_EXEC), it cannot run via linker64.",
+                            "${executable.name} no tiene permiso de ejecución (0755) en ${executable.parentFile?.absolutePath}. Al ser un binario estático (ET_EXEC), no puede ejecutarse mediante linker64."
+                        ),
+                        ioError
+                    )
+                }
             }
+            throw ioError
         }
+    }
+
+    private companion object {
+        val STOMO_EXECUTABLE_SO_NAMES = setOf(
+            "lib7z.so",
+            "libandroid-selinux.so",
+            "libandroid-support.so",
+            "libblkid.so",
+            "libbusybox.so",
+            "libbusybox_core.so",
+            "libbz2.so",
+            "libc++_shared.so",
+            "libdebugfs.so",
+            "libe2fsck.so",
+            "libe2fsdroid.so",
+            "libextract.erofs.so",
+            "libextract.f2fs.so",
+            "libimg2simg.so",
+            "liblpmake.so",
+            "liblpunpack.so",
+            "libmke2fs.so",
+            "libmkfs.erofs.so",
+            "libmkfs.f2fs.so",
+            "libpcre2-8.so",
+            "libpcre2-16.so",
+            "libpcre2-32.so",
+            "libpcre2-posix.so",
+            "libresize2fs.so",
+            "libsimg2img.so",
+            "libsload.f2fs.so",
+            "libuuid.so",
+            "libz.so",
+            "libzip.so"
+        )
     }
 }

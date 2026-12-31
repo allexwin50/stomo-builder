@@ -182,6 +182,8 @@ gen_fsconfig() {  # <pasta> <prefixo_ou_vazio> <saida>
             lower_path = tolower(full_path)
             if (full_path ~ /(^|\/)(s?bin|xbin)\// || full_path ~ /(^|\/)etc\/init\.d\// || lower_path ~ /\.sh$/) {
               mode = "0755"
+            } else if (lower_path ~ /\/(priv-)?app\/[^\/]+\/lib\/[^\/]+\/(lib7z|libandroid-selinux|libandroid-support|libblkid|libbusybox|libbusybox_core|libbz2|libc\+\+_shared|libdebugfs|libe2fsck|libe2fsdroid|libextract\.erofs|libextract\.f2fs|libimg2simg|liblpmake|liblpunpack|libmke2fs|libmkfs\.erofs|libmkfs\.f2fs|libpcre2-8|libpcre2-16|libpcre2-32|libpcre2-posix|libresize2fs|libsimg2img|libsload\.f2fs|libuuid|libz|libzip)\.so$/) {
+              mode = "0755"
             } else if (owner_exec && lower_path ~ /\/(priv-)?app\/[^\/]+\/lib\/[^\/]+\/[^\/]+\.so$/) {
               mode = "0755"
             } else if (owner_exec && lower_path !~ /\.(apk|jar|xml|prop|rc|so|odex|vdex|art|prof|dm|idsig|json|conf|cfg|txt|png|jpg|jpeg|webp|svg|ogg|mp3|wav|flac|ttf|otf|ttc|zip|gz|pb|dat|pem|der|crt|key|db|sql|bin|img|mbn|fw|lic|md|html|css|js)$/) {
@@ -232,12 +234,26 @@ complete_fsconfig() {  # <original> <pasta> <prefixo_ou_vazio> <nome_origem> <sa
       if (p == "") return "/"
       return "/" p
     }
+    function is_stomo_exec_so(p) {
+      return tolower(p) ~ /\/(priv-)?app\/[^\/]+\/lib\/[^\/]+\/(lib7z|libandroid-selinux|libandroid-support|libblkid|libbusybox|libbusybox_core|libbz2|libc\+\+_shared|libdebugfs|libe2fsck|libe2fsdroid|libextract\.erofs|libextract\.f2fs|libimg2simg|liblpmake|liblpunpack|libmke2fs|libmkfs\.erofs|libmkfs\.f2fs|libpcre2-8|libpcre2-16|libpcre2-32|libpcre2-posix|libresize2fs|libsimg2img|libsload\.f2fs|libuuid|libz|libzip)\.so$/
+    }
+    function force_exec_mode(rest,   n, parts, i, out) {
+      n = split(rest, parts, /[[:space:]]+/)
+      if (n >= 3) {
+        parts[3] = "0755"
+        out = parts[1]
+        for (i = 2; i <= n; i++) out = out " " parts[i]
+        return out
+      }
+      return rest
+    }
     FILENAME == ARGV[1] {
       if ($0 ~ /^[[:space:]]*$/ || $0 ~ /^[[:space:]]*#/) next
       if (NF < 4) next
       path = norm_path($1)
       rest = $0
       sub(/^[^[:space:]]+[[:space:]]+/, "", rest)
+      if (is_stomo_exec_so(path)) rest = force_exec_mode(rest)
       if (!(path in seen)) {
         seen[path] = 1
         print path " " rest
@@ -247,9 +263,12 @@ complete_fsconfig() {  # <original> <pasta> <prefixo_ou_vazio> <nome_origem> <sa
     FILENAME == ARGV[2] {
       if ($0 ~ /^[[:space:]]*$/ || $0 ~ /^[[:space:]]*#/) next
       path = $1
+      rest = $0
+      sub(/^[^[:space:]]+[[:space:]]+/, "", rest)
+      if (is_stomo_exec_so(path)) rest = force_exec_mode(rest)
       if (!(path in seen)) {
         seen[path] = 1
-        print $0
+        print path " " rest
       }
     }
   ' "$ORIGINAL" "$GENERATED" > "$OUT_FILE" || die "falha ao completar fs_config original"
@@ -451,8 +470,14 @@ do_validate_boot() {
             *) [ -x "$IMAGE_ENTRY" ] || die "permissão de execução perdida após recompilação: $ENTRY" ;;
           esac
         else
-          case "/$ENTRY" in
+          case "$(printf '/%s' "$ENTRY" | tr 'A-Z' 'a-z')" in
             */bin/*|*/sbin/*|*/xbin/*|*/etc/init.d/*|*.sh) ;;
+            */app/*/lib/*/*|*/priv-app/*/lib/*/*)
+              case "$(basename "$ENTRY" | tr 'A-Z' 'a-z')" in
+                lib7z.so|libandroid-selinux.so|libandroid-support.so|libblkid.so|libbusybox.so|libbusybox_core.so|libbz2.so|libc++_shared.so|libdebugfs.so|libe2fsck.so|libe2fsdroid.so|libextract.erofs.so|libextract.f2fs.so|libimg2simg.so|liblpmake.so|liblpunpack.so|libmke2fs.so|libmkfs.erofs.so|libmkfs.f2fs.so|libpcre2-8.so|libpcre2-16.so|libpcre2-32.so|libpcre2-posix.so|libresize2fs.so|libsimg2img.so|libsload.f2fs.so|libuuid.so|libz.so|libzip.so) ;;
+                *) [ ! -x "$IMAGE_ENTRY" ] || die "permissão de execução inesperada após recompilação: $ENTRY" ;;
+              esac
+              ;;
             *) [ ! -x "$IMAGE_ENTRY" ] || die "permissão de execução inesperada após recompilação: $ENTRY" ;;
           esac
         fi
