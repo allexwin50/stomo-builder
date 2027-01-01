@@ -81,6 +81,7 @@ vm-system
 preinstall
 AudioRecorder
 CalendarGoogle
+CallRedirectionService
 Drive
 EtalaseAppsNice
 expressweatherStub
