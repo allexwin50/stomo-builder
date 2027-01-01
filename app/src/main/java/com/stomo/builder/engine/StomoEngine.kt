@@ -1588,23 +1588,17 @@ class StomoEngine(private val context: Context) {
                 current.listFiles().orEmpty().forEach { child -> stack.addLast(child) }
             } else if (OsConstants.S_ISREG(st.st_mode)) {
                 val relativePath = "/" + current.relativeTo(targetDir).path.replace(File.separatorChar, '/')
-                val lowerName = current.name.lowercase(Locale.US)
-                val isInAppLibDir =
-                    (relativePath.contains("/app/") || relativePath.contains("/priv-app/")) &&
-                        relativePath.contains("/lib/")
-                val isStomoNativeSo = isInAppLibDir && lowerName in STOMO_EXECUTABLE_SO_NAMES
-                val isAppNativeExecutable =
-                    isInAppLibDir &&
-                        lowerName.endsWith(".so") &&
-                        (st.st_mode and 0x49) != 0
+                val lowerPath = relativePath.lowercase(Locale.US)
+                val isAppSo =
+                    (lowerPath.contains("/app/") || lowerPath.contains("/priv-app/")) &&
+                        lowerPath.endsWith(".so")
                 val isExecutable =
                     relativePath.contains("/bin/") ||
                         relativePath.contains("/sbin/") ||
                         relativePath.contains("/xbin/") ||
                         relativePath.contains("/etc/init.d/") ||
                         relativePath.endsWith(".sh", ignoreCase = true) ||
-                        isStomoNativeSo ||
-                        isAppNativeExecutable
+                        isAppSo
                 val mode = if (isExecutable) 0x1ED else 0x1A4
                 runCatching { Os.chmod(current.absolutePath, mode) }
             }
@@ -2657,39 +2651,5 @@ class StomoEngine(private val context: Context) {
             }
             throw ioError
         }
-    }
-
-    private companion object {
-        val STOMO_EXECUTABLE_SO_NAMES = setOf(
-            "lib7z.so",
-            "libandroid-selinux.so",
-            "libandroid-support.so",
-            "libblkid.so",
-            "libbusybox.so",
-            "libbusybox_core.so",
-            "libbz2.so",
-            "libc++_shared.so",
-            "libdebugfs.so",
-            "libe2fsck.so",
-            "libe2fsdroid.so",
-            "libextract.erofs.so",
-            "libextract.f2fs.so",
-            "libimg2simg.so",
-            "liblpmake.so",
-            "liblpunpack.so",
-            "libmke2fs.so",
-            "libmkfs.erofs.so",
-            "libmkfs.f2fs.so",
-            "libpcre2-8.so",
-            "libpcre2-16.so",
-            "libpcre2-32.so",
-            "libpcre2-posix.so",
-            "libresize2fs.so",
-            "libsimg2img.so",
-            "libsload.f2fs.so",
-            "libuuid.so",
-            "libz.so",
-            "libzip.so"
-        )
     }
 }

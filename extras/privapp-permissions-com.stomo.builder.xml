@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copy this file to /product/etc/permissions/privapp-permissions-com.stomo.builder.xml -->
+<!-- Install APK to /product/priv-app/StomoEngine/StomoEngine.apk -->
+<permissions>
+    <privapp-permissions package="com.stomo.builder">
+        <permission name="android.permission.WRITE_SECURE_SETTINGS" />
+        <permission name="android.permission.WRITE_SETTINGS" />
+        <!-- Have full network access -->
+        <permission name="android.permission.INTERNET" />
+        <!-- View network connections -->
+        <permission name="android.permission.ACCESS_NETWORK_STATE" />
+        <!-- Request install packages -->
+        <permission name="android.permission.REQUEST_INSTALL_PACKAGES" />
+        <!-- Ask to ignore battery optimizations -->
+        <permission name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+        <!-- Allow access to manage all files -->
+        <permission name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+        <!-- Run foreground service -->
+        <permission name="android.permission.FOREGROUND_SERVICE" />
+        <!-- Run foreground service with the type "dataSync" -->
+        <permission name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+        <!-- Show notifications -->
+        <permission name="android.permission.POST_NOTIFICATIONS" />
+        <!-- Prevent phone from sleeping -->
+        <permission name="android.permission.WAKE_LOCK" />
+        <permission name="com.stomo.builder.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
+    </privapp-permissions>
+</permissions>
